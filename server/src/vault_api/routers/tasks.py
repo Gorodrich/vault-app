@@ -1,0 +1,153 @@
+"""タスク（requirements 3.2）。台帳の書き換えは task_cards.py の関数だけで行う。"""
+from __future__ import annotations
+
+import datetime as dt
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from ..config import JST
+from ..context import Ctx, get_ctx, write_op
+
+router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+@router.get("")
+def list_tasks(status: Literal["open", "all"] = "open", ctx: Ctx = Depends(get_ctx)):
+    """台帳のタスク（status=all でもアーカイブは含めない）。group・プロジェクトつき。"""
+    ledger, _ = ctx.vault.tasks()
+    view = ctx.task_view()
+    return {"tasks": [view(t) for t in ledger if t.id and (status == "all" or t.status == "open")]}
+
+
+@router.get("/{task_id}")
+def get_task(task_id: str, ctx: Ctx = Depends(get_ctx)):
+    t, archived = ctx.vault.find_task(task_id)
+    if t is None:
+        raise HTTPException(404, f"🆔 {task_id} がない")
+    return dict(ctx.task_view()(t, archived), events=ctx.db.task_events(task_id))
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(JST)
+
+
+class ActionBody(BaseModel):
+    reason: str | None = Field(default=None, max_length=300)
+    at: dt.datetime | None = None   # 操作した時刻（オフラインで操作したとき）。なければ受けた時刻
+
+
+def _conflict(ctx: Ctx, task_id: str, what: str):
+    """書き換える行が見つからないとき: タスクがあれば 409 と今のタスク、なければ 404（requirements 3.1 の食い違い）。"""
+    t, archived = ctx.vault.find_task(task_id)
+    if t is None:
+        return 404, {"detail": f"🆔 {task_id} がない"}
+    return 409, {"detail": what, "task": ctx.task_view()(t, archived)}
+
+
+def _refused(e: Exception):
+    return 422, {"detail": f"断られた: {e}"}
+
+
+def _after(ctx: Ctx, task_id: str):
+    t, archived = ctx.vault.find_task(task_id)
+    return ctx.task_view()(t, archived) if t else None
+
+
+def _close(kind: Literal["done", "cancelled"]):
+    def handler(task_id: str, body: ActionBody, request: Request, ctx: Ctx = Depends(get_ctx)):
+        at = (body.at or _now()).astimezone(JST)
+        day = ctx.settings.activity_day(at)
+
+        def run():
+            try:
+                line = ctx.vault.tc.close_task(task_id, kind, day, reason=body.reason)
+            except ctx.vault.tc.Refused as e:
+                return _refused(e)
+            if line is None:
+                return _conflict(ctx, task_id, "未完了ではない（ほかで先に済み・取りやめにされた可能性）")
+            ctx.db.add_task_event(task_id, kind, at.isoformat(timespec="seconds"))
+            return 200, {"task": _after(ctx, task_id)}
+        return write_op(ctx, request, run)
+    return handler
+
+
+router.post("/{task_id}/done")(_close("done"))
+router.post("/{task_id}/cancel")(_close("cancelled"))
+
+
+@router.post("/{task_id}/reopen")
+def reopen(task_id: str, body: ActionBody, request: Request, ctx: Ctx = Depends(get_ctx)):
+    day = ctx.settings.activity_day((body.at or _now()).astimezone(JST))
+
+    def run():
+        line = ctx.vault.tc.reopen_task(task_id, day, reason=body.reason)
+        if line is None:
+            return _conflict(ctx, task_id, "済み・取りやめではない")
+        ctx.db.add_task_event(task_id, "reopen", (body.at or _now()).astimezone(JST).isoformat(timespec="seconds"))
+        return 200, {"task": _after(ctx, task_id)}
+    return write_op(ctx, request, run)
+
+
+class DueBody(ActionBody):
+    due: dt.date | None
+
+
+@router.put("/{task_id}/due")
+def put_due(task_id: str, body: DueBody, request: Request, ctx: Ctx = Depends(get_ctx)):
+    """期限の変更。null（期限を外す）は、Vault 側に関数ができるまで使えない（requirements 7節の1）。"""
+    if body.due is None:
+        raise HTTPException(501, "期限を外す関数が task_cards.py にまだない（requirements 7節の1）")
+    day = ctx.settings.activity_day((body.at or _now()).astimezone(JST))
+
+    def run():
+        line = ctx.vault.tc.postpone_task(task_id, body.due.isoformat(), day, reason=body.reason)
+        if line is None:
+            return _conflict(ctx, task_id, "未完了ではない")
+        return 200, {"task": _after(ctx, task_id)}
+    return write_op(ctx, request, run)
+
+
+class WaitBody(BaseModel):
+    what: str = Field(min_length=1, max_length=300)
+    at: dt.datetime | None = None
+
+
+@router.put("/{task_id}/wait")
+def put_wait(task_id: str, body: WaitBody, request: Request, ctx: Ctx = Depends(get_ctx)):
+    day = ctx.settings.activity_day((body.at or _now()).astimezone(JST))
+
+    def run():
+        try:
+            line = ctx.vault.tc.mark_wait(task_id, day, body.what)
+        except ctx.vault.tc.Refused as e:
+            return _refused(e)
+        if line is None:
+            return _conflict(ctx, task_id, "未完了ではない")
+        return 200, {"task": _after(ctx, task_id)}
+    return write_op(ctx, request, run)
+
+
+@router.delete("/{task_id}/wait")
+def delete_wait(task_id: str, request: Request, reason: str | None = None, ctx: Ctx = Depends(get_ctx)):
+    day = ctx.settings.activity_day()
+
+    def run():
+        line = ctx.vault.tc.unmark_wait(task_id, day, reason=reason)
+        if line is None:
+            return _conflict(ctx, task_id, "待ちの印がない")
+        return 200, {"task": _after(ctx, task_id)}
+    return write_op(ctx, request, run)
+
+
+@router.delete("/{task_id}/candidate")
+def delete_candidate(task_id: str, request: Request, reason: str | None = None, ctx: Ctx = Depends(get_ctx)):
+    day = ctx.settings.activity_day()
+
+    def run():
+        line = ctx.vault.tc.reject_candidate(task_id, day, reason=reason)
+        if line is None:
+            return _conflict(ctx, task_id, "完了候補の印がない")
+        return 200, {"task": _after(ctx, task_id)}
+    return write_op(ctx, request, run)

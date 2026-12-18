@@ -1,0 +1,22 @@
+# /etc/systemd/system/vault-api.service（obsidian）。手順は server/README.md
+# routine-bot.service と同じく、システムのサービスを akihiro で動かす（/opt/vault の書き込みと claude のログインをそろえる）
+[Unit]
+Description=Vault連携アプリの API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=akihiro
+WorkingDirectory=/home/akihiro/vault-app/server
+EnvironmentFile=/home/akihiro/.config/vault-api/env
+Environment=HOME=/home/akihiro
+Environment=LANG=C.UTF-8
+# ~/.local/bin を入れる（routine_bot で claude が見つからなかったことがあるため。uv もここに入る）
+Environment=PATH=/home/akihiro/.local/bin:/usr/local/bin:/usr/bin:/bin
+# 待つのは 127.0.0.1 だけ（cloudflared が同じ機械から渡す）。プロセスは1つ（ワーカーを増やさない。requirements 5節）
+ExecStart=/home/akihiro/.local/bin/uv run --locked --no-dev fastapi run src/vault_api/asgi.py --host 127.0.0.1 --port ${VAULT_API_PORT} --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

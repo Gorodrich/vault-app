@@ -1,0 +1,57 @@
+"""リクエストから使う部品（設定・Vault・SQLite）と、書き込みの共通の手順。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from . import triage
+from .config import Settings
+from .db import Db
+from .vault import Vault
+
+
+@dataclass
+class Ctx:
+    settings: Settings
+    vault: Vault
+    db: Db
+
+    def task_view(self):
+        """タスクを画面の形にする関数。group の材料（プロジェクトの group・タグ辞書）を1回だけ読む。"""
+        groups = self.vault.project_groups()
+        rules = self.vault.group_rules()
+
+        def view(t, archived=False):
+            return triage.task_json(self.vault, t, archived, self.vault.group_of(t, groups, rules))
+        return view
+
+
+def get_ctx(request: Request) -> Ctx:
+    return request.app.state.ctx
+
+
+def write_op(ctx: Ctx, request: Request, fn: Callable[[], tuple[int, object]]) -> JSONResponse:
+    """書き込みの共通の手順。
+
+    - Idempotency-Key が前と同じなら、前と同じ結果を返す（オフラインでためた操作の送り直し。requirements 3.1）
+    - 書き込みを止めている間は 503（アプリは送信待ちに残し、後で送り直す）
+    - Vault の読み書きは1本ずつ
+    """
+    key = request.headers.get("Idempotency-Key")
+    scope = f"{request.method} {request.url.path}"
+    with ctx.vault.lock:
+        if key:
+            hit = ctx.db.idem_get(key)
+            if hit:
+                if hit[0] != scope:
+                    raise HTTPException(422, "同じ Idempotency-Key が別の操作に使われている")
+                return JSONResponse(hit[2], status_code=hit[1])
+        if ctx.settings.read_only:
+            raise HTTPException(503, "書き込みは止めてある（VAULT_API_READ_ONLY）")
+        status, body = fn()
+        if key:
+            ctx.db.idem_put(key, scope, status, body)
+        return JSONResponse(body, status_code=status)

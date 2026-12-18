@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+
+from fastapi.testclient import TestClient
+
+from vault_api.main import create_app
+from vault_api.triage import weekly_slot
+from vault_api.vault import fm_list, set_fm_list
+
+from .conftest import ledger
+
+DAY = "2026-12-19"   # 土曜
+SAT = 5
+
+
+def ids(cards):
+    return [c["task"]["id"] for c in cards]
+
+
+# ---------- 朝のカード ----------
+def test_morning_cards_follow_the_rules(client):
+    r = client.get(f"/v1/days/{DAY}/cards", params={"kind": "morning"}).json()
+    reasons = {c["task"]["id"]: c["reason"] for c in r["cards"]}
+    assert reasons["ovr001"] == "overdue"
+    assert reasons["near01"] == "due_soon"
+    assert reasons["cand01"] == "due_soon"
+    assert reasons["strt01"] == "started"
+    assert "futr01" not in reasons            # 🛫 が明日以降は、期限が近くても出さない
+    assert "wait01" not in reasons            # 待ちはカードにせず、待ちの一覧へ
+    assert "old001" not in reasons            # 済みは「## 未完了」節に残っていても出さない
+    for tid in ("far001", "nodue1"):           # 週1回のものは割り当てた曜日だけ
+        assert (tid in reasons) == (weekly_slot(tid) == SAT)
+    assert ids(r["cards"])[0] == "ovr001"      # 期限切れが先頭
+    assert [w["id"] for w in r["waiting"]] == ["wait01"]
+    assert r["waiting"][0]["wait_days"] == 4
+
+
+def test_plan_hold_and_held_cards(client, vault_dir):
+    # 前の日に保留にしたものは、翌朝カードに出る
+    assert client.put("/v1/days/2026-12-18/plan", json={"plan": ["strt01"], "hold": ["far001"]}).status_code == 200
+    note = (vault_dir / "10_メモ/日記/2026/2026-12-18.md").read_text(encoding="utf-8")
+    assert "plan: [strt01]" in note and "hold: [far001]" in note
+    r = client.get(f"/v1/days/{DAY}/cards").json()
+    reasons = {c["task"]["id"]: c["reason"] for c in r["cards"]}
+    assert reasons["far001"] == "held"
+
+    # 今日振り分けたものは、カードから消え、帯に出る
+    client.put(f"/v1/days/{DAY}/plan", json={"plan": ["near01", "ovr001"], "hold": ["far001"]})
+    r = client.get(f"/v1/days/{DAY}/cards").json()
+    assert not {"near01", "ovr001", "far001"} & set(ids(r["cards"]))
+    s = client.get(f"/v1/days/{DAY}/summary").json()
+    assert [t["id"] for t in s["plan_tasks"]] == ["near01", "ovr001"]
+    assert s["morning_done"] is False
+    client.put(f"/v1/days/{DAY}/triage/morning")
+    assert client.get(f"/v1/days/{DAY}/summary").json()["morning_done"] is True
+
+    # 夜は plan のうち未完了のもの
+    client.post("/v1/tasks/near01/done", json={})
+    r = client.get(f"/v1/days/{DAY}/cards", params={"kind": "night"}).json()
+    assert ids(r["cards"]) == ["ovr001"]
+
+
+def test_plan_rejects_overlap_and_bad_ids(client):
+    assert client.put(f"/v1/days/{DAY}/plan", json={"plan": ["a1"], "hold": ["a1"]}).status_code == 422
+    assert client.put(f"/v1/days/{DAY}/plan", json={"plan": ["../x"], "hold": []}).status_code == 422
+
+
+def test_summary(client):
+    s = client.get("/v1/days/2026-12-19/summary").json()
+    assert s["overdue"] == 1                   # ovr001（wait01 は待ちなので数えない）
+    assert s["due_soon"] == 3                  # near01・futr01・cand01
+    assert s["waiting"] == 1
+    assert s["yesterday_notes"] == 2
+    s18 = client.get("/v1/days/2026-12-18/summary").json()
+    assert "試験の予定" in s18["auto"] and "<!--" not in s18["auto"]
+    assert s18["plan"] == [] and s18["hold"] == []   # キーがないノートは空として扱う
+
+
+# ---------- タスクの書き換え ----------
+def test_done_is_idempotent_and_conflicts(client, vault_dir):
+    h = {"Idempotency-Key": "op-1"}
+    body = {"at": "2026-12-19T01:30:00+09:00", "reason": "アプリから"}   # 朝4時より前は前日の活動日
+    r1 = client.post("/v1/tasks/near01/done", json=body, headers=h)
+    assert r1.status_code == 200
+    assert r1.json()["task"]["status"] == "done" and r1.json()["task"]["done"] == "2026-12-18"
+    text = ledger(vault_dir)
+    assert "- [x] 近い期限 🆔 near01" in text and "（本人・済 2026-12-18: アプリから）" in text
+
+    r2 = client.post("/v1/tasks/near01/done", json=body, headers=h)   # 送り直し: 同じ結果
+    assert r2.status_code == 200 and r2.json() == r1.json()
+    assert ledger(vault_dir) == text
+
+    r3 = client.post("/v1/tasks/near01/done", json=body, headers={"Idempotency-Key": "op-2"})
+    assert r3.status_code == 409 and r3.json()["task"]["status"] == "done"
+
+    assert client.post("/v1/tasks/nothere/done", json={}).status_code == 404
+    detail = client.get("/v1/tasks/near01").json()
+    assert detail["events"] == [{"kind": "done", "at": "2026-12-19T01:30:00+09:00"}]
+
+
+def test_idempotency_key_reused_for_other_operation(client):
+    h = {"Idempotency-Key": "same"}
+    assert client.post("/v1/tasks/near01/done", json={}, headers=h).status_code == 200
+    assert client.post("/v1/tasks/ovr001/done", json={}, headers=h).status_code == 422
+
+
+def test_cancel_reopen_due_wait_candidate(client, vault_dir):
+    assert client.post("/v1/tasks/ovr001/cancel", json={"reason": "不要"}).json()["task"]["status"] == "cancelled"
+    assert client.post("/v1/tasks/ovr001/reopen", json={}).json()["task"]["status"] == "open"
+    assert client.post("/v1/tasks/ovr001/reopen", json={}).status_code == 409
+
+    r = client.put("/v1/tasks/far001/due", json={"due": "2027-04-01"})
+    assert r.status_code == 200 and r.json()["task"]["due"] == "2027-04-01"
+    assert client.put("/v1/tasks/far001/due", json={"due": None}).status_code == 501
+
+    r = client.put("/v1/tasks/nodue1/wait", json={"what": "佐藤・返事"})
+    assert r.json()["task"]["wait"]["what"] == "佐藤・返事"
+    assert client.delete("/v1/tasks/nodue1/wait").json()["task"]["wait"] is None
+    assert client.delete("/v1/tasks/nodue1/wait").status_code == 409
+
+    assert client.delete("/v1/tasks/cand01/candidate").json()["task"]["candidate"] is None
+    assert "（本人・候補却下" in ledger(vault_dir)
+
+
+def test_read_only_blocks_writes(settings):
+    c = TestClient(create_app(dataclasses.replace(settings, read_only=True)))
+    assert c.post("/v1/tasks/near01/done", json={}).status_code == 503
+    assert c.post(f"/v1/days/{DAY}/notes", json={"text": "x"}).status_code == 503
+    assert c.get(f"/v1/days/{DAY}/cards").status_code == 200
+    assert c.get("/v1/status").json()["read_only"] is True
+
+
+# ---------- 一言 ----------
+def test_note_appends_to_manual_section(client, vault_dir):
+    r = client.post(f"/v1/days/{DAY}/notes", json={"text": "一行目\n二行目", "at": "2026-12-19T21:05:00+09:00"})
+    assert r.status_code == 201
+    note = (vault_dir / "10_メモ/日記/2026/2026-12-19.md").read_text(encoding="utf-8")   # テンプレートから作られる
+    assert note.endswith("## 手動\n<!-- ここに1行1項目で書く -->\n21:05 一行目\n  二行目\n")
+    assert "created: 2026-12-19" in note
+
+
+# ---------- タスクの一覧・group ----------
+def test_task_groups(client):
+    tasks = {t["id"]: t for t in client.get("/v1/tasks").json()["tasks"]}
+    assert tasks["near01"]["group"] == "Vault・AI秘書"     # 📁 のプロジェクトの group
+    assert tasks["nodue1"]["group"] == "DS鯖の運営"        # タグ #サーバー/* で補う
+    assert tasks["ovr001"]["group"] == "生活"
+    assert tasks["far001"]["group"] == "その他"
+    assert tasks["ovr001"]["title"] == "期限切れのタスク"
+    assert "old001" not in tasks and "done01" not in tasks
+    assert "done01" in {t["id"] for t in client.get("/v1/tasks", params={"status": "all"}).json()["tasks"]}
+
+
+# ---------- プロジェクト ----------
+def test_projects(client):
+    groups = client.get("/v1/projects").json()["groups"]
+    assert [g["group"] for g in groups] == ["DS鯖の運営", "Vault・AI秘書", "生活", "PC・ツール", "その他"]
+    p = groups[1]["projects"][0]
+    assert p["name"] == "テスト計画" and p["current"] == "試験用の現状の文。"
+    assert p["last_moved"] == "2026-12-12"                 # 相談記録の更新日（完了日 12-05 より新しい）
+    assert p["open_tasks"] == 1
+    assert all(pp["name"] != "終わった計画" for g in groups for pp in g["projects"])
+    d = client.get("/v1/projects/テスト計画").json()
+    assert [m["done"] for m in d["milestones"]] == [False, True]
+    assert {t["id"] for t in d["tasks"]} == {"near01", "done01"}
+    assert client.get("/v1/projects/ない").status_code == 404
+
+
+# ---------- 認証 ----------
+def test_access_jwt_required(settings):
+    s = dataclasses.replace(settings, auth_disabled=False, team_domain="https://example.cloudflareaccess.com",
+                            aud="dummy")
+    c = TestClient(create_app(s))
+    assert c.get("/v1/status").status_code == 403
+    assert c.get("/v1/status", headers={"Cf-Access-Jwt-Assertion": "not-a-jwt"}).status_code == 403
+
+
+# ---------- frontmatter ----------
+def test_fm_list_styles():
+    text = "---\nplan: [a1, 'b2']\nhold:\n  - c3\n  - d4\nmood: 3\n---\n本文\n"
+    assert fm_list(text, "plan") == ["a1", "b2"]
+    assert fm_list(text, "hold") == ["c3", "d4"]
+    assert fm_list(text, "none") == []
+    new = set_fm_list(text, "hold", ["e5"])
+    assert new == "---\nplan: [a1, 'b2']\nhold: [e5]\nmood: 3\n---\n本文\n"
+    assert set_fm_list("---\nmood: 3\n---\n", "plan", []) == "---\nmood: 3\nplan: []\n---\n"
+
+
+def test_activity_day(settings):
+    jst = dt.timezone(dt.timedelta(hours=9))
+    assert settings.activity_day(dt.datetime(2026, 12, 20, 3, 59, tzinfo=jst)) == dt.date(2026, 12, 19)
+    assert settings.activity_day(dt.datetime(2026, 12, 20, 4, 0, tzinfo=jst)) == dt.date(2026, 12, 20)
