@@ -16,3 +16,6 @@ local.properties
 # 試験の記録（位置を含む）
 probe.csv
 sent.csv
+
+# Python
+__pycache__/
