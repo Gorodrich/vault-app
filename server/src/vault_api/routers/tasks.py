@@ -96,12 +96,15 @@ class DueBody(ActionBody):
 
 @router.put("/{task_id}/due")
 def put_due(task_id: str, body: DueBody, request: Request, ctx: Ctx = Depends(get_ctx)):
-    """期限の変更。null（期限を外す）は、Vault 側に関数ができるまで使えない（requirements 7節の1）。"""
-    if body.due is None:
-        raise HTTPException(501, "期限を外す関数が task_cards.py にまだない（requirements 7節の1）")
+    """期限の変更。null は期限を外して寝かせる（task_cards.unset_due。「## 未完了」の末尾へ移り、注記が残る）。"""
     day = ctx.settings.activity_day((body.at or _now()).astimezone(JST))
 
     def run():
+        if body.due is None:
+            line = ctx.vault.tc.unset_due(task_id, day, reason=body.reason)
+            if line is None:
+                return _conflict(ctx, task_id, "未完了ではないか、期限がない")
+            return 200, {"task": _after(ctx, task_id)}
         line = ctx.vault.tc.postpone_task(task_id, body.due.isoformat(), day, reason=body.reason)
         if line is None:
             return _conflict(ctx, task_id, "未完了ではない")
@@ -137,6 +140,19 @@ def delete_wait(task_id: str, request: Request, reason: str | None = None, ctx: 
         line = ctx.vault.tc.unmark_wait(task_id, day, reason=reason)
         if line is None:
             return _conflict(ctx, task_id, "待ちの印がない")
+        return 200, {"task": _after(ctx, task_id)}
+    return write_op(ctx, request, run)
+
+
+@router.delete("/{task_id}/unwait-candidate")
+def delete_unwait_candidate(task_id: str, request: Request, reason: str | None = None, ctx: Ctx = Depends(get_ctx)):
+    """待ちを外す候補を退ける（待ちは続く）。同じ根拠は mail が再提案しない。外すときは DELETE /wait（候補も消える）。"""
+    day = ctx.settings.activity_day()
+
+    def run():
+        line = ctx.vault.tc.reject_unwait_candidate(task_id, day, reason=reason)
+        if line is None:
+            return _conflict(ctx, task_id, "待ち解除候補の印がない")
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)
 

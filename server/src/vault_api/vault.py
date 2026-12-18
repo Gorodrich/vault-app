@@ -119,7 +119,8 @@ class Vault:
         Vault._seq += 1
         self.tc = _load_module(f"_vault_task_cards_{Vault._seq}", scripts / "task_cards.py")
         self.st = _load_module(f"_vault_status_{Vault._seq}", scripts / "status.py")
-        # API の中での読み書きを1本にする（Vault のほかのプロセスとの間は requirements 7節の2）
+        # API の中での読み書きを1本にする。Vault のほかのプロセス（routine_bot など）とは、
+        # task_cards.file_lock のファイルロックで排他にする（構築方針 決定事項41。台帳は task_cards の関数の中で取る）
         self.lock = threading.RLock()
         self.diary_dir = self.root / "10_メモ" / "日記"
         self.template = self.root / "90_システム" / "テンプレート" / "日次ノート.md"
@@ -167,8 +168,9 @@ class Vault:
         return fm_list(text, "plan"), fm_list(text, "hold")
 
     def write_plan_hold(self, d: dt.date, plan: list[str], hold: list[str]) -> None:
-        with self.lock:
-            p = self.ensure_note(d)
+        p = self.note_path(d)
+        with self.lock, self.tc.file_lock(p):   # routine_bot の append_manual と同じロック
+            self.ensure_note(d)
             text = read_text(p)
             text = set_fm_list(text, "plan", plan)
             text = set_fm_list(text, "hold", hold)
@@ -176,8 +178,9 @@ class Vault:
 
     def append_manual(self, d: dt.date, lines: list[str]) -> None:
         """「## 手動」欄の末尾に足す（routine_bot の append_manual と同じ）。"""
-        with self.lock:
-            p = self.ensure_note(d)
+        p = self.note_path(d)
+        with self.lock, self.tc.file_lock(p):   # routine_bot の append_manual と同じロック
+            self.ensure_note(d)
             text = read_text(p)
             if "## 手動" not in text:
                 text = text.rstrip("\n") + "\n\n## 手動\n"

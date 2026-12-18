@@ -3,9 +3,21 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import re
 
 NEAR_DAYS = 7        # 毎朝出す期限の範囲（status.py の /today と同じ）
 HOLD_LOOKBACK = 7    # 何日前までの保留を見るか
+NEXT_ID_RE = re.compile(r"🆔\s*([A-Za-z0-9_-]+)")
+ORDER = {"overdue": 0, "due_soon": 1, "next": 2, "started": 3, "held": 4, "weekly": 5}
+
+
+def next_ids(vault) -> dict[str, str]:
+    """進行中のプロジェクトの next に書かれた 🆔 → プロジェクト名（構築方針 決定事項41。🆔 のない next はカードにしない）。"""
+    out: dict[str, str] = {}
+    for p in vault.projects():
+        for i in NEXT_ID_RE.findall(p.next or ""):
+            out.setdefault(i, p.name)
+    return out
 
 
 def weekly_slot(task_id: str) -> int:
@@ -30,6 +42,8 @@ def task_json(vault, t, archived: bool, group: str) -> dict:
         "group": group,
         "wait": {"since": t.wait[0], "what": t.wait[1]} if t.wait else None,
         "candidate": {"date": t.candidate[0], "reason": t.candidate[1]} if t.candidate else None,
+        "unwait_candidate": ({"date": t.unwait_candidate[0], "reason": t.unwait_candidate[1]}
+                             if getattr(t, "unwait_candidate", None) else None),
         "archived": archived,
     }
 
@@ -51,6 +65,7 @@ def morning_cards(vault, day: dt.date, open_tasks: list) -> tuple[list[tuple[obj
     plan, hold = vault.plan_hold(day)
     sorted_today = set(plan) | set(hold)
     previous = last_triage(vault, day)
+    nexts = next_ids(vault)
     near = day + dt.timedelta(days=NEAR_DAYS)
     cards, waiting = [], []
     for t in open_tasks:
@@ -68,6 +83,8 @@ def morning_cards(vault, day: dt.date, open_tasks: list) -> tuple[list[tuple[obj
             reason = "overdue"
         elif due and due <= near:
             reason = "due_soon"
+        elif t.id in nexts:
+            reason = "next"                            # プロジェクトの次の一手
         elif start:
             reason = "started"                         # 🛫 が今日以前
         elif previous.get(t.id) == "hold":
@@ -77,9 +94,8 @@ def morning_cards(vault, day: dt.date, open_tasks: list) -> tuple[list[tuple[obj
         else:
             continue
         cards.append((t, reason))
-    order = {"overdue": 0, "due_soon": 1, "started": 2, "held": 3, "weekly": 4}
     far = dt.date.max
-    cards.sort(key=lambda c: (order[c[1]], c[0].dates.get("due") or far))
+    cards.sort(key=lambda c: (ORDER[c[1]], c[0].dates.get("due") or far))
     waiting.sort(key=lambda t: t.wait[0])
     return cards, waiting
 

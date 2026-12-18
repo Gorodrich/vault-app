@@ -38,7 +38,8 @@ def write_op(ctx: Ctx, request: Request, fn: Callable[[], tuple[int, object]]) -
 
     - Idempotency-Key が前と同じなら、前と同じ結果を返す（オフラインでためた操作の送り直し。requirements 3.1）
     - 書き込みを止めている間は 503（アプリは送信待ちに残し、後で送り直す）
-    - Vault の読み書きは1本ずつ
+    - Vault の読み書きは1本ずつ。ほかのプロセスが台帳・日次ノートのロックを持ち続けて取れなければ 503
+      （アプリは送信待ちに残して送り直す。task_cards.file_lock の TimeoutError）
     """
     key = request.headers.get("Idempotency-Key")
     scope = f"{request.method} {request.url.path}"
@@ -51,7 +52,10 @@ def write_op(ctx: Ctx, request: Request, fn: Callable[[], tuple[int, object]]) -
                 return JSONResponse(hit[2], status_code=hit[1])
         if ctx.settings.read_only:
             raise HTTPException(503, "書き込みは止めてある（VAULT_API_READ_ONLY）")
-        status, body = fn()
+        try:
+            status, body = fn()
+        except TimeoutError:
+            raise HTTPException(503, "Vault のファイルのロックが取れない（ほかの書き込みの最中）。後で送り直す") from None
         if key:
             ctx.db.idem_put(key, scope, status, body)
         return JSONResponse(body, status_code=status)

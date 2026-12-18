@@ -9,9 +9,11 @@
 | `scripts/dev_snapshot.py` | 開発用。Vault の写しを一時フォルダに作る |
 | `deploy/` | obsidian に置く systemd のファイルと設定の見本 |
 
-今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・candidate）、`/v1/projects`。
+今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・unwait-candidate・candidate）、`/v1/projects`。
 
-書き込みは `VAULT_API_READ_ONLY=1`（既定）のあいだ 503 を返す。Vault 側で台帳のロックが入るまで、本物の Vault には書かない。
+書き込みは `VAULT_API_READ_ONLY=1`（既定）のあいだ 503 を返す。
+
+台帳・日次ノートは routine_bot も書くので、Vault の task_cards.py の `file_lock`（fcntl のファイルロック）で排他にする。台帳のロックは task_cards.py の関数が中で取り、日次ノートのロックは API が取る（Vault の構築方針 決定事項41）。ロックが10秒取れなければ 503 を返し、アプリが送り直す。Windows では fcntl がないのでロックしない（メインPCの試験では効かない）。
 
 ## メインPCで試す
 Windows では `PYTHONUTF8=1` が要る（Vault の task_cards.py が文字コードを指定せずに読むため）。
@@ -34,6 +36,8 @@ PYTHONUTF8=1 VAULT_API_VAULT_DIR=<写し先> VAULT_API_STATE_DIR=<写し先>/../
 ## obsidian に置く（1回だけ）
 順番が大事: **Access のアプリを作ってから**トンネルに経路を足す（経路だけだと誰でも届くため）。
 
+uv が既にあれば（`command -v uv`）、下の uv を入れる行は飛ばす。
+
 1. Cloudflare（ダッシュボード）
    1. Zero Trust の Access > Applications で「Self-hosted and private」を作る。ホスト名 `vault.56dri.ch`。ポリシーは動作を **Service Auth** にし、このアプリ用に作ったサービストークンだけを含める。「401 Response for Service Auth policies」を有効にする。できたアプリの **AUD タグ** を控える。
    2. サービストークンの ID・シークレットは Bitwarden に保存する（requirements 2節の設定）。
@@ -43,7 +47,7 @@ PYTHONUTF8=1 VAULT_API_VAULT_DIR=<写し先> VAULT_API_STATE_DIR=<写し先>/../
 
    ```sh
    ss -ltn                                   # 空いている番号を選ぶ
-   curl -LsSf https://astral.sh/uv/install.sh | sh   # uv（~/.local/bin に入る）
+   curl -LsSf https://astral.sh/uv/install.sh | sh   # uv（~/.local/bin に入る）。既にあれば飛ばす
    git clone https://github.com/Gorodrich/vault-app.git ~/vault-app
    mkdir -p ~/.config/vault-api && cp ~/vault-app/server/deploy/vault-api.env.example ~/.config/vault-api/env
    nano ~/.config/vault-api/env              # チームのドメイン・AUD・番号を入れる
@@ -57,15 +61,23 @@ PYTHONUTF8=1 VAULT_API_VAULT_DIR=<写し先> VAULT_API_STATE_DIR=<写し先>/../
    ```
 
    家のフォルダが `/home/akihiro` でなければ、`vault-api.service` の中のパスを直す。
-3. 確かめる（メインPCから。トークンは Bitwarden の値）
+3. 確かめる（トークンは Bitwarden の値。履歴に残さないよう `read -s` で入れる）
 
    ```sh
    curl -i https://vault.56dri.ch/v1/status                       # 401（トークンなし）になること
-   curl -H "CF-Access-Client-Id: <ID>" -H "CF-Access-Client-Secret: <シークレット>" https://vault.56dri.ch/v1/status
+   read -s CF_ID; read -s CF_SECRET                               # 貼り付けても画面に出ない
+   curl -H "CF-Access-Client-Id: $CF_ID" -H "CF-Access-Client-Secret: $CF_SECRET" https://vault.56dri.ch/v1/status
+   unset CF_ID CF_SECRET
    ```
 
 ## 更新
 ```sh
 cd ~/vault-app && git pull
+cd server && uv sync --locked --no-dev
 sudo systemctl restart vault-api
 ```
+
+API は Vault の task_cards.py・status.py を起動時に読み込む。Vault 側でこれらが変わったときも `vault-api` を再起動する。
+
+## 書き込みを有効にする
+`~/.config/vault-api/env` の `VAULT_API_READ_ONLY=1` を `0` にして `sudo systemctl restart vault-api`。`/v1/status` の `read_only` が `false` になる。止めるときは `1` に戻して再起動する。
