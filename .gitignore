@@ -1,1 +1,18 @@
 plan/
+docs/
+# Firebase / Google の鍵（リポジトリに入れない）
+google-services.json
+*service-account*.json
+*-firebase-adminsdk-*.json
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+
+# 試験の記録（位置を含む）
+probe.csv
+sent.csv

@@ -1,0 +1,11 @@
+[Unit]
+Description=FCM の届き方の試験: 30分ごとに送る
+
+[Timer]
+OnCalendar=*:00,30
+# 機が止まっていた間の分はまとめて送らない（連番の欠けを「送っていない」と区別するため、sent.csv を見る）
+Persistent=false
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

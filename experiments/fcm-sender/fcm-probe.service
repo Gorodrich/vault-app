@@ -1,0 +1,8 @@
+[Unit]
+Description=FCM の届き方の試験: 13T へ1通送る
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/fcm-probe/venv/bin/python %h/.local/share/fcm-probe/fcm_probe_send.py
