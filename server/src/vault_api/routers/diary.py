@@ -2,8 +2,10 @@
 
 - 一言は日次ノートの「## 手動」欄の項目（diary スキルの「項目の単位」と同じ切り方）。行は手動欄の中の順番で指し、
   読んだときの形（raw）を一緒に送らせて、ほかで書き換えられていたら 409 にする。
-- 習慣の値は frontmatter（構築方針 4.3 の形）。起床・就寝を直したときは、手動欄に「訂正: 起床 HH:MM」も足す
-  （diary スキルは「訂正」を Health Sync の CSV より優先する。frontmatter だけ直すと、次の反映で CSV の値に戻るため）。
+- 習慣の値は frontmatter（構築方針 4.3 の形）。直したときは手動欄にも「HH:MM 訂正: 起床 07:30」「訂正: 気分 4」
+  「訂正: 運動 あり／なし」「訂正: 勉強 3h」を足し、消したときは「訂正: 〜 なし」を足す（構築方針 決定事項42）。
+  diary スキルは反映のたびに値を手動欄と Health Sync の CSV から計算し直し、「訂正」をそれより優先するため。
+  睡眠時間は直させない（diary が就寝と起床から計算する）。
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..config import JST
 from ..context import Ctx, get_ctx, write_op
-from ..vault import FALSE_WORDS, HABIT_KEYS, entry_lines
+from ..vault import FALSE_WORDS, HABIT_FIX_LABELS, HABIT_KEYS, entry_lines
 
 router = APIRouter(prefix="/days/{day}", tags=["diary"])
 
@@ -156,6 +158,17 @@ def _fmt_num(v: float) -> str:
     return f"{round(v, 1):g}"
 
 
+def _fix_value(key: str, v) -> str:
+    """「訂正: 〜」の値の書き方（diary スキルの frontmatter の節。構築方針 決定事項42）。None（消した）は「なし」。"""
+    if v is None:
+        return "なし"
+    if key == "exercise":
+        return "あり" if v else "なし"
+    if key == "study_h":
+        return f"{_fmt_num(v)}h"
+    return str(v)
+
+
 @router.patch("/habits")
 def patch_habits(day: dt.date, body: HabitsBody, request: Request, ctx: Ctx = Depends(get_ctx)):
     sent = body.model_fields_set - {"at"}
@@ -175,8 +188,8 @@ def patch_habits(day: dt.date, body: HabitsBody, request: Request, ctx: Ctx = De
         else:
             values[k] = str(v)
     at = (body.at or dt.datetime.now(JST)).astimezone(JST)
-    manual = [f"{at:%H:%M} 訂正: {label} {getattr(body, k)}"
-              for k, label in (("wake", "起床"), ("bedtime", "就寝")) if k in sent and getattr(body, k)]
+    manual = [f"{at:%H:%M} 訂正: {label} {_fix_value(k, getattr(body, k))}"
+              for k, label in HABIT_FIX_LABELS.items() if k in sent]
 
     def run():
         raw = ctx.vault.write_habits(day, values, manual)

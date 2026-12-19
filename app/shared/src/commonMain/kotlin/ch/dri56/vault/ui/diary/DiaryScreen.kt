@@ -337,6 +337,7 @@ private fun NoteEditDialog(vm: DiaryViewModel, day: LocalDate, n: DiaryNote, onD
 
 /**
  * 習慣の値（要件 2 の日記タブ）: 気分 1〜5・運動 ○×・勉強時間（0.5 時間刻み）。起床・就寝はタップで直す。
+ * どれも直す・消すと、API が手動欄に「訂正: 〜」を足す（diary スキルが計算した値より優先する。構築方針 決定事項42）。
  * 睡眠時間は表示だけ（diary スキルが就寝と起床から計算し直すので、直すときは起床・就寝を直す）。
  */
 @Composable
@@ -374,9 +375,10 @@ private fun HabitsBlock(vm: DiaryViewModel, day: LocalDate, h: Habits) {
             Text("勉強")
             val study = h.studyH
             TextButton(onClick = {
-                val nv = ((study ?: 0.0) - 0.5).coerceAtLeast(0.0)
-                vm.setHabit(day, "study_h", JsonPrimitive(nv)) { it.copy(studyH = nv) }
-            }, enabled = study != null && study > 0) { Text("−") }
+                // 0 からさらに押すと空に戻す（「訂正: 勉強 なし」）
+                val nv = study?.let { if (it <= 0.0) null else (it - 0.5).coerceAtLeast(0.0) }
+                vm.setHabit(day, "study_h", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(studyH = nv) }
+            }, enabled = study != null) { Text("−") }
             Text(study?.let { hours(it) } ?: "--")
             TextButton(onClick = {
                 val nv = (study ?: 0.0) + 0.5
@@ -395,7 +397,7 @@ private fun HabitsBlock(vm: DiaryViewModel, day: LocalDate, h: Habits) {
             title = if (key == "wake") "起床の時刻を直す" else "就寝の時刻を直す",
             initial = if (key == "wake") h.wake else h.bedtime,
             onSave = { t ->
-                vm.setHabit(day, key, JsonPrimitive(t)) { if (key == "wake") it.copy(wake = t) else it.copy(bedtime = t) }
+                vm.setHabit(day, key, t?.let { JsonPrimitive(it) } ?: JsonNull) { if (key == "wake") it.copy(wake = t) else it.copy(bedtime = t) }
                 editingTime = null
             },
             onDismiss = { editingTime = null },
@@ -419,9 +421,9 @@ internal fun normalizeTime(s: String): String? {
     return "${hh.toString().padStart(2, '0')}:${m}"
 }
 
-/** 起床・就寝の時刻を直す。直すと手動欄に「訂正: 起床 HH:MM」も残る（API が足す） */
+/** 起床・就寝の時刻を直す・消す（onSave(null)）。手動欄に「訂正: 起床 HH:MM」「訂正: 起床 なし」も残る（API が足す） */
 @Composable
-private fun TimeEditDialog(title: String, initial: String?, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+private fun TimeEditDialog(title: String, initial: String?, onSave: (String?) -> Unit, onDismiss: () -> Unit) {
     val field = remember { TextFieldState(initial ?: "") }
     val parsed = normalizeTime(field.text.toString())
     AlertDialog(
@@ -431,6 +433,9 @@ private fun TimeEditDialog(title: String, initial: String?, onSave: (String) -> 
             Column {
                 OutlinedTextField(state = field, placeholder = { Text("例 7:30") }, lineLimits = TextFieldLineLimits.SingleLine)
                 Text("日記の手動欄にも「訂正」の行が残り、時計の記録より優先される", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                if (initial != null) {
+                    TextButton(onClick = { onSave(null) }) { Text("消す", color = MaterialTheme.colorScheme.error) }
+                }
             }
         },
         confirmButton = { TextButton(onClick = { parsed?.let(onSave) }, enabled = parsed != null) { Text("直す") } },

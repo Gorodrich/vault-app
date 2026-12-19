@@ -23,6 +23,9 @@ NOTE_TIME_RE = re.compile(r"^(\d{1,2}:\d{2})[ \t]+(.*)$")
 DONE_FLAG = "#処理済み"   # status.DONE_FLAG と同じ。diary スキルが反映した項目の1行目の末尾に付ける
 HABIT_KEYS = ("wake", "bedtime", "sleep", "exercise", "study_h", "mood")   # status.HABITS と同じ順
 FALSE_WORDS = ("false", "no", "0", "いいえ", "×")   # status.TRUE_WORDS の反対
+# API が手動欄に足す習慣の値の訂正の行（diary スキルの形。構築方針 決定事項42）
+HABIT_FIX_LABELS = {"wake": "起床", "bedtime": "就寝", "mood": "気分", "exercise": "運動", "study_h": "勉強"}
+FIX_RE = re.compile(r"^\d{1,2}:\d{2}[ \t]+訂正:[ \t]*(起床|就寝|気分|運動|勉強)[ \t]+\S+$")
 CURRENT_RE = re.compile(r"^# 現状[ \t]*\r?\n(.*?)(?=^# |\Z)", re.S | re.M)
 MILESTONE_SECTION_RE = re.compile(r"^# 締切・マイルストーン[ \t]*\r?\n(.*?)(?=^# |\Z)", re.S | re.M)
 GROUP_SECTION_RE = re.compile(r"^## group[ \t]*\r?\n(.*?)(?=^## |\Z)", re.S | re.M)
@@ -185,6 +188,21 @@ def manual_entries(text: str) -> list[ManualEntry]:
     return out
 
 
+def _drop_trailing_fixes(text: str, labels: set[str]) -> str:
+    """手動欄の末尾に続く、反映前の習慣の値の訂正の行（API が足したもの）のうち、labels のものを消す。"""
+    lines = text.split("\n")
+    drop: list[ManualEntry] = []
+    for e in reversed(manual_entries(text)):
+        m = FIX_RE.match(e.raw)
+        if e.processed or len(e.lines) > 1 or not m:
+            break
+        if m.group(1) in labels:
+            drop.append(e)
+    for e in drop:   # 後ろから消すので、前の項目の行番号はずれない
+        del lines[e.start:e.end]
+    return "\n".join(lines)
+
+
 def entry_lines(time: str | None, body: str) -> list[str]:
     """本文（複数行あり）を手動欄の行にする。2行目以降は字下げ（POST notes と同じ）。"""
     parts = [l.rstrip() for l in body.splitlines() if l.strip()]
@@ -341,7 +359,9 @@ class Vault:
     def write_habits(self, d: dt.date, values: dict[str, str], manual: list[str] | None = None) -> dict[str, str]:
         """frontmatter の習慣の値を書く（values は書く形の文字列。"" で空にする）。書いた後の習慣の値を返す。
 
-        manual があれば、同じロックの中で「## 手動」欄の末尾に足す（起床・就寝の「訂正: 〜」）。
+        manual があれば、同じロックの中で「## 手動」欄の末尾に足す（「HH:MM 訂正: 気分 4」など。構築方針 決定事項42）。
+        手動欄の末尾に続いている、反映前の同じ値の訂正の行は、足す前に消す（勉強の −／＋ を続けて押しても行が増えないように。
+        diary は下の訂正を使うので、消さなくても結果は同じ）。
         """
         p = self.note_path(d)
         with self.lock, self.tc.file_lock(p):
@@ -350,6 +370,7 @@ class Vault:
             for k, v in values.items():
                 text = set_fm_scalar(text, k, v)
             if manual:
+                text = _drop_trailing_fixes(text, {m.group(1) for m in map(FIX_RE.match, manual) if m})
                 if "## 手動" not in text:
                     text = text.rstrip("\n") + "\n\n## 手動\n"
                 text = text.rstrip("\n") + "\n" + "\n".join(manual) + "\n"

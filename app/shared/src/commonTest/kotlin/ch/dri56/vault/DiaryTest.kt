@@ -1,5 +1,6 @@
 package ch.dri56.vault
 
+import ch.dri56.vault.data.api.DiaryNote
 import ch.dri56.vault.data.api.DiaryResponse
 import ch.dri56.vault.data.api.DoneTask
 import ch.dri56.vault.data.api.Habits
@@ -51,6 +52,17 @@ class DiaryTest {
             listOf("☀起床", "一言:朝ごはん", "一言:時刻のない一言", "一言:昼", "✓近い期限", "☾就寝", "✓ボタンで済ませた"),
             labels,
         )
+    }
+
+    /** 習慣の値の訂正の行（API が足す）は列に出さない。「訂正: 「〜」を消す」は一言として出す */
+    @Test
+    fun timelineHidesHabitFixes() {
+        val base = json.decodeFromString<DiaryResponse>(sample)
+        val fixes = listOf("訂正: 起床 07:30", "訂正: 気分 なし", "訂正: 勉強 1.5h", "訂正: 「昼」を消す")
+            .mapIndexed { i, t -> DiaryNote(3 + i, "14:0$i", t, false, "14:0$i $t") }
+        val notes = buildTimeline(base.copy(notes = base.notes + fixes))
+            .filterIsInstance<DiaryItem.Note>().map { it.note.text.lineSequence().first() }
+        assertEquals(listOf("朝ごはん", "時刻のない一言", "昼", "訂正: 「昼」を消す"), notes)
     }
 
     @Test

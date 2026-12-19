@@ -344,11 +344,25 @@ def test_patch_habits(client, vault_dir):
     assert (h["mood"], h["study_h"], h["exercise"], h["wake"]) == (4, 1.5, False, "07:30")
     text = (vault_dir / "10_メモ" / "日記" / "2026" / "2026-12-21.md").read_text(encoding="utf-8")
     assert 'wake: "07:30"' in text and "mood: 4" in text and "study_h: 1.5" in text and "exercise: false" in text
-    # テンプレートにない項目は frontmatter の末尾に足す。起床の訂正は手動欄にも残す
-    assert text.rstrip().endswith("08:00 訂正: 起床 07:30")
-    # null で空にする。送らなかった項目は変えない
-    h = client.patch("/v1/days/2026-12-21/habits", json={"mood": None}).json()["habits"]
+    # 直した値は手動欄にも「訂正: 〜」で残す（構築方針 決定事項42）
+    assert text.rstrip().endswith(
+        "08:00 訂正: 起床 07:30\n08:00 訂正: 気分 4\n08:00 訂正: 運動 なし\n08:00 訂正: 勉強 1.5h")
+    # null で空にし、「訂正: 〜 なし」を足す。送らなかった項目は変えない。
+    # 末尾に続く反映前の同じ値の訂正は消してから足す（ほかの値の訂正は残す）
+    r = client.patch("/v1/days/2026-12-21/habits", json={"mood": None, "at": "2026-12-21T09:00:00+09:00"})
+    h = r.json()["habits"]
     assert h["mood"] is None and h["study_h"] == 1.5
+    assert r.json()["notes_added"] == ["09:00 訂正: 気分 なし"]
+    text = (vault_dir / "10_メモ" / "日記" / "2026" / "2026-12-21.md").read_text(encoding="utf-8")
+    assert text.rstrip().endswith(
+        "08:00 訂正: 起床 07:30\n08:00 訂正: 運動 なし\n08:00 訂正: 勉強 1.5h\n09:00 訂正: 気分 なし")
+    # 反映済みの訂正や一言より前のものは消さない（diary は下の訂正を使う）
+    p = vault_dir / "10_メモ" / "日記" / "2026" / "2026-12-21.md"
+    p.write_text(p.read_text(encoding="utf-8").replace("09:00 訂正: 気分 なし", "09:00 訂正: 気分 なし #処理済み")
+                 + "09:30 散歩した\n", encoding="utf-8")
+    client.patch("/v1/days/2026-12-21/habits", json={"study_h": 2, "at": "2026-12-21T10:00:00+09:00"})
+    text = p.read_text(encoding="utf-8")
+    assert "08:00 訂正: 勉強 1.5h" in text and text.rstrip().endswith("09:30 散歩した\n10:00 訂正: 勉強 2h")
     assert client.patch("/v1/days/2026-12-21/habits", json={"mood": 6}).status_code == 422
     assert client.patch("/v1/days/2026-12-21/habits", json={"wake": "25:00"}).status_code == 422
     assert client.patch("/v1/days/2026-12-21/habits", json={}).status_code == 422
