@@ -1,0 +1,158 @@
+package ch.dri56.vault.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import ch.dri56.vault.AppContainer
+import ch.dri56.vault.data.activityDay
+import ch.dri56.vault.data.api.ApiResult
+import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.data.settings.SettingsRepository
+import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+
+/** 設定の「接続」（要件 2「設定」）。Google カレンダー・期限・通知は後の版で足す */
+class ConnectionViewModel(
+    private val settings: SettingsRepository,
+    private val api: VaultApi,
+) : ViewModel() {
+    var baseUrl by mutableStateOf("")
+    var clientId by mutableStateOf("")
+    /** 空のまま保存すると、保存済みのシークレットを変えない */
+    var clientSecret by mutableStateOf("")
+    var tokenIssuedOn by mutableStateOf("")
+    var hasSecret by mutableStateOf(false)
+        private set
+    var loaded by mutableStateOf(false)
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+
+    init {
+        viewModelScope.launch {
+            val f = settings.loadForm()
+            baseUrl = f.baseUrl
+            clientId = f.clientId
+            tokenIssuedOn = f.tokenIssuedOn
+            hasSecret = f.hasSecret
+            loaded = true
+        }
+    }
+
+    private fun problem(): String? = when {
+        !baseUrl.trim().startsWith("https://") -> "URL は https:// で始める"
+        clientId.isBlank() -> "Client ID を入れる"
+        clientSecret.isBlank() && !hasSecret -> "Client Secret を入れる"
+        tokenIssuedOn.isNotBlank() && runCatching { LocalDate.parse(tokenIssuedOn.trim()) }.isFailure ->
+            "発行日は YYYY-MM-DD で書く"
+        else -> null
+    }
+
+    /** 保存してから /v1/status で試す */
+    fun saveAndTest() {
+        problem()?.let { message = it; return }
+        viewModelScope.launch {
+            busy = true
+            settings.saveConnection(baseUrl, clientId, clientSecret, tokenIssuedOn)
+            if (clientSecret.isNotBlank()) hasSecret = true
+            clientSecret = ""
+            message = "保存した。試しています…"
+            message = when (val r = api.status()) {
+                is ApiResult.Ok -> {
+                    val s = r.value
+                    val day = activityDay().toString()
+                    buildString {
+                        append("保存した。つながった（API ${s.version}、今日 ${s.today}")
+                        append(if (s.readOnly) "、書き込みは止めてある" else "、書き込みできる")
+                        append(if (s.vaultReachable) "）" else "、Vault が見えない）")
+                        if (s.today != day) append("\n⚠ アプリの今日（$day）と食い違う。端末の時計を確かめる")
+                    }
+                }
+                is ApiResult.Failure -> "保存した。つながらない: ${r.message}"
+                ApiResult.NotConfigured -> "保存できていない"
+            }
+            busy = false
+        }
+    }
+}
+
+@Composable
+fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
+    val vm = viewModel { ConnectionViewModel(container.settings, container.api) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row {
+            TextButton(onClick = onBack) { Text("← 戻る") }
+        }
+        Text("設定・接続", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "サービストークンは Bitwarden からコピーして貼り付ける。端末の中で暗号化して保存する。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (!vm.loaded) return@Column
+        OutlinedTextField(
+            value = vm.baseUrl,
+            onValueChange = { vm.baseUrl = it },
+            label = { Text("API の URL") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = vm.clientId,
+            onValueChange = { vm.clientId = it },
+            label = { Text("CF-Access-Client-Id") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = vm.clientSecret,
+            onValueChange = { vm.clientSecret = it },
+            label = { Text("CF-Access-Client-Secret") },
+            placeholder = { if (vm.hasSecret) Text("保存済み（変えるときだけ入れる）") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = vm.tokenIssuedOn,
+            onValueChange = { vm.tokenIssuedOn = it },
+            label = { Text("トークンの発行日（YYYY-MM-DD）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = vm::saveAndTest, enabled = !vm.busy) { Text("保存して試す") }
+            OutlinedButton(onClick = onBack) { Text("閉じる") }
+        }
+        vm.message?.let { Text(it) }
+    }
+}

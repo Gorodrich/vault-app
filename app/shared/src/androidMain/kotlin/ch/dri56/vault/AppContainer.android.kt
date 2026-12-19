@@ -2,8 +2,13 @@ package ch.dri56.vault
 
 import android.content.Context
 import ch.dri56.vault.data.db.createVaultDatabase
+import ch.dri56.vault.data.settings.SettingsRepository
+import ch.dri56.vault.data.settings.createSettingsDataStore
+import ch.dri56.vault.platform.SecretStore
 
-fun createAppContainer(context: Context): AppContainer =
+/** 1つのアプリで1回だけ呼ぶ（DataStore は同じファイルに2つ作ると壊れる） */
+fun createAppContainer(context: Context, secretStore: SecretStore): AppContainer =
     AppContainer(
         database = createVaultDatabase(context),
+        settings = SettingsRepository(createSettingsDataStore(context), secretStore),
     )

@@ -43,6 +43,16 @@ kotlin {
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
+            implementation(libs.kotlinx.datetime)
+            implementation(libs.ktor.client.core)
+            implementation(libs.ktor.client.contentNegotiation)
+            implementation(libs.ktor.serialization.kotlinxJson)
+            implementation(libs.androidx.datastore.core)
+            implementation(libs.androidx.datastore.preferencesCore)
+        }
+        androidMain.dependencies {
+            // Ktor の Android のエンジン。HTTP/2 と SSE（相談タブ）に対応する OkHttp にする（要件 4.4）
+            implementation(libs.ktor.client.okhttp)
         }
     }
 }

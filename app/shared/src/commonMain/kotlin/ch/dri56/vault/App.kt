@@ -9,9 +9,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -20,6 +18,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import ch.dri56.vault.ui.settings.ConnectionSettingsScreen
+import ch.dri56.vault.ui.today.TodayScreen
 import kotlinx.serialization.Serializable
 
 // 下のタブ4つ（要件 2「大枠」）。行き先は型つき（Navigation 2.x）
@@ -27,6 +27,7 @@ import kotlinx.serialization.Serializable
 @Serializable object ProjectsRoute
 @Serializable object DiaryRoute
 @Serializable object ChatRoute
+@Serializable object SettingsRoute
 
 private data class Tab(val label: String, val mark: String, val route: Any)
 
@@ -70,21 +71,18 @@ fun App(container: AppContainer) {
                 startDestination = TodayRoute,
                 modifier = Modifier.padding(padding),
             ) {
-                composable<TodayRoute> { TodayPlaceholder(container) }
+                composable<TodayRoute> {
+                    TodayScreen(container, onOpenSettings = { navController.navigate(SettingsRoute) })
+                }
+                composable<SettingsRoute> {
+                    ConnectionSettingsScreen(container, onBack = { navController.popBackStack() })
+                }
                 composable<ProjectsRoute> { Placeholder("プロジェクト") }
                 composable<DiaryRoute> { Placeholder("日記") }
                 composable<ChatRoute> { Placeholder("相談") }
             }
         }
     }
-}
-
-@Composable
-private fun TodayPlaceholder(container: AppContainer) {
-    // Room が動くことを見るため、送信待ちの件数だけ出す
-    val countFlow = remember { container.database.outboxDao().countFlow() }
-    val count by countFlow.collectAsState(initial = 0)
-    Placeholder("今日（送信待ち $count 件）")
 }
 
 @Composable
