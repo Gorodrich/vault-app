@@ -1,0 +1,15 @@
+package ch.dri56.vault.android
+
+import android.app.Application
+import ch.dri56.vault.AppContainer
+import ch.dri56.vault.createAppContainer
+
+class VaultApplication : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = createAppContainer(this)
+    }
+}
