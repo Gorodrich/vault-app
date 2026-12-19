@@ -6,6 +6,7 @@ import ch.dri56.vault.data.api.DoneTask
 import ch.dri56.vault.data.api.Habits
 import ch.dri56.vault.ui.diary.DiaryItem
 import ch.dri56.vault.ui.diary.buildTimeline
+import ch.dri56.vault.ui.diary.dayStartMinutes
 import ch.dri56.vault.ui.diary.isHabitFix
 import ch.dri56.vault.ui.diary.minutesInDay
 import ch.dri56.vault.ui.diary.normalizeTime
@@ -80,6 +81,22 @@ class DiaryTest {
         assertEquals(9 * 60 + 5, minutesInDay("09:05"))
         assertEquals(24 * 60 + 75, minutesInDay("01:15"))
         assertNull(minutesInDay("x"))
+        assertEquals(24 * 60 + 5 * 60 + 38, minutesInDay("05:38", startMin = 15 * 60 + 59))
+    }
+
+    /** 寝ずに4時を過ぎて書いた一言・訂正は、昼の一言より下に出る（2026-12-19 の夜の締め。活動日は起きてから寝るまで） */
+    @Test
+    fun timelineKeepsLateNightAfterDay() {
+        fun n(i: Int, time: String, text: String) = DiaryNote(i, time, text, false, "$time $text")
+        val d = DiaryResponse(
+            date = "2026-12-19", exists = true,
+            notes = listOf(n(0, "15:59", "API の書き込みの試験"), n(1, "05:38", "訂正: 気分 3"), n(2, "05:39", "就寝")),
+        )
+        assertEquals(15 * 60 + 59, dayStartMinutes(d))
+        assertEquals(listOf("API の書き込みの試験", "訂正: 気分 3", "就寝"),
+            buildTimeline(d).filterIsInstance<DiaryItem.Note>().map { it.note.text })
+        // 訂正の行の時刻は活動日の始まりに使わない
+        assertEquals(15 * 60 + 59, dayStartMinutes(d.copy(notes = listOf(n(0, "05:38", "訂正: 気分 3")) + d.notes)))
     }
 
     @Test
