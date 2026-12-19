@@ -1,12 +1,12 @@
 package ch.dri56.vault.ui.today
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,13 +56,19 @@ class TodayViewModel(private val api: VaultApi) : ViewModel() {
                 is ApiResult.Ok -> SummaryState.Loaded(r.value)
                 ApiResult.NotConfigured -> SummaryState.NotConfigured
                 is ApiResult.Failure -> SummaryState.Failed(r.message)
+                is ApiResult.Conflict -> SummaryState.Failed(r.message)   // GET では起きない
             }
         }
     }
 }
 
 @Composable
-fun TodayScreen(container: AppContainer, onOpenSettings: () -> Unit) {
+fun TodayScreen(
+    container: AppContainer,
+    onOpenSettings: () -> Unit,
+    onOpenTriage: () -> Unit,
+    onOpenWaiting: () -> Unit,
+) {
     val vm = viewModel { TodayViewModel(container.api) }
     LifecycleResumeEffect(Unit) {
         vm.refresh()
@@ -74,13 +80,19 @@ fun TodayScreen(container: AppContainer, onOpenSettings: () -> Unit) {
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onOpenSettings) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
         }
-        SummaryLine(vm.summary, onRetry = vm::refresh, onOpenSettings = onOpenSettings)
+        SummaryLine(vm.summary, onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting)
     }
 }
 
 /** 要約1行（要件 2 の今日タブ）。予定の数は Google カレンダーをつなぐ版で足す */
 @Composable
-private fun SummaryLine(state: SummaryState, onRetry: () -> Unit, onOpenSettings: () -> Unit) {
+private fun SummaryLine(
+    state: SummaryState,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenTriage: () -> Unit,
+    onOpenWaiting: () -> Unit,
+) {
     when (state) {
         SummaryState.Loading -> Text("読み込み中…", style = MaterialTheme.typography.bodyMedium)
         SummaryState.NotConfigured -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -91,10 +103,20 @@ private fun SummaryLine(state: SummaryState, onRetry: () -> Unit, onOpenSettings
             Text(state.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             TextButton(onClick = onRetry) { Text("再読み込み") }
         }
-        is SummaryState.Loaded -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(summaryText(state.summary), style = MaterialTheme.typography.bodyLarge)
-            if (!state.summary.morningDone) {
-                Text("朝の振り分け（未）", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+        is SummaryState.Loaded -> Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "期限切れ ${state.summary.overdue} ・ 7日以内 ${state.summary.dueSoon} ・ ",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                // 「待ち N」をタップすると待ちの一覧（要件 2「待ちの一覧」）
+                TextButton(onClick = onOpenWaiting) { Text("待ち ${state.summary.waiting}", style = MaterialTheme.typography.bodyLarge) }
+            }
+            // 朝の振り分けの入口。しなかった日は「（未）」を出し続ける。済んだ後も、残りのカードを見に入れる
+            if (state.summary.morningDone) {
+                TextButton(onClick = onOpenTriage) { Text("朝の振り分け（済）") }
+            } else {
+                Button(onClick = onOpenTriage) { Text("朝の振り分け（未）") }
             }
         }
     }

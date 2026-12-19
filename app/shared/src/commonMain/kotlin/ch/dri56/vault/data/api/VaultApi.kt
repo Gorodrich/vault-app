@@ -7,6 +7,9 @@ import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.http.HttpMethod
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -17,6 +20,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlin.time.Instant
 
 /** API の呼び出しの結果。画面はこれを見て文を出す */
 sealed interface ApiResult<out T> {
@@ -25,7 +32,14 @@ sealed interface ApiResult<out T> {
     /** 設定の「接続」がまだそろっていない */
     data object NotConfigured : ApiResult<Nothing>
 
-    data class Failure(val message: String) : ApiResult<Nothing>
+    /**
+     * 失敗。retryable は「同じ操作（同じ Idempotency-Key）を後で送り直せば通りうる」
+     * （つながらない・5xx。503 は書き込みを止めてある・ロックが取れない）
+     */
+    data class Failure(val message: String, val retryable: Boolean = false) : ApiResult<Nothing>
+
+    /** 409: 操作した時点からタスクが変わっていた（例 Discord で先に済みにした）。上書きせず、今のタスクを見せる（要件 3.1） */
+    data class Conflict(val message: String, val task: TaskView?) : ApiResult<Nothing>
 }
 
 /**
@@ -34,6 +48,9 @@ sealed interface ApiResult<out T> {
  * エンジンは指定せず、androidMain の依存にある OkHttp が使われる（Ktor は依存にあるエンジンを自動で選ぶ）。
  */
 class VaultApi internal constructor(private val settings: SettingsRepository) {
+    // API が項目を足しても、アプリが古いままで読めるようにする
+    private val json = Json { ignoreUnknownKeys = true }
+
     private val client = HttpClient {
         // Access を通れないと、ログインの画面へのリダイレクト（HTML）が返る。追いかけずに失敗として扱う
         followRedirects = false
@@ -42,10 +59,7 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
             requestTimeoutMillis = 20_000
             connectTimeoutMillis = 10_000
         }
-        install(ContentNegotiation) {
-            // API が項目を足しても、アプリが古いままで読めるようにする
-            json(Json { ignoreUnknownKeys = true })
-        }
+        install(ContentNegotiation) { json(json) }
     }
 
     /** GET /v1/days/{date}/summary（今日の要約） */
@@ -53,6 +67,53 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
 
     /** GET /v1/status（設定の「接続を試す」） */
     suspend fun status(): ApiResult<ApiStatus> = get("/v1/status")
+
+    /** GET /v1/days/{date}/cards */
+    suspend fun cards(date: LocalDate, kind: String): ApiResult<CardsResponse> =
+        get("/v1/days/$date/cards?kind=$kind")
+
+    // ---------- 書き込み。key は Idempotency-Key（送り直すときは同じものを使う。要件 3.1） ----------
+
+    /** PUT /v1/days/{date}/plan（plan・hold を、送った一覧で置き換える） */
+    suspend fun putPlan(date: LocalDate, plan: List<String>, hold: List<String>, key: String): ApiResult<Unit> =
+        write<PlanBody, Unit>(HttpMethod.Put, "/v1/days/$date/plan", PlanBody(plan, hold), key)
+
+    /** PUT /v1/days/{date}/triage/{kind}（振り分けを終えた印） */
+    suspend fun putTriageDone(date: LocalDate, kind: String, key: String): ApiResult<Unit> =
+        write<Unit?, Unit>(HttpMethod.Put, "/v1/days/$date/triage/$kind", null, key)
+
+    /** POST /v1/tasks/{id}/done・cancel・reopen。at は本人が操作した時刻 */
+    suspend fun taskAction(id: String, action: String, at: Instant, key: String): ApiResult<TaskView?> =
+        write<ActionBody, TaskResponse>(HttpMethod.Post, "/v1/tasks/$id/$action", ActionBody(at = at.toString()), key)
+            .map { it.task }
+
+    /** PUT /v1/tasks/{id}/due。due が null なら期限を外して寝かせる（unset_due） */
+    suspend fun putDue(id: String, due: LocalDate?, at: Instant, key: String): ApiResult<TaskView?> =
+        write<DueBody, TaskResponse>(HttpMethod.Put, "/v1/tasks/$id/due", DueBody(due?.toString(), at.toString()), key)
+            .map { it.task }
+
+    /** DELETE /v1/tasks/{id}/wait（待ちの印を外す。待ち解除候補の印も消える） */
+    suspend fun deleteWait(id: String, key: String): ApiResult<TaskView?> =
+        write<Unit?, TaskResponse>(HttpMethod.Delete, "/v1/tasks/$id/wait", null, key).map { it.task }
+
+    /** DELETE /v1/tasks/{id}/unwait-candidate（待ちを外す候補を退ける。待ちは続く） */
+    suspend fun deleteUnwaitCandidate(id: String, key: String): ApiResult<TaskView?> =
+        write<Unit?, TaskResponse>(HttpMethod.Delete, "/v1/tasks/$id/unwait-candidate", null, key).map { it.task }
+
+    private suspend inline fun <reified B, reified T> write(method: HttpMethod, path: String, body: B, key: String): ApiResult<T> {
+        val conn = settings.connection.first() ?: return ApiResult.NotConfigured
+        return call {
+            client.request(conn.baseUrl + path) {
+                this.method = method
+                access(conn)
+                header("Idempotency-Key", key)
+                if (body != null) {
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
+            }
+        }
+    }
 
     private suspend inline fun <reified T> get(path: String): ApiResult<T> {
         val conn = settings.connection.first() ?: return ApiResult.NotConfigured
@@ -67,14 +128,25 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return ApiResult.Failure("つながらない（${e.message ?: e::class.simpleName}）")
+            return ApiResult.Failure("つながらない（${e.message ?: e::class.simpleName}）", retryable = true)
         }
         val status = response.status.value
         return when {
             status in 300..399 || status == 401 || status == 403 ->
                 ApiResult.Failure("Cloudflare Access に通らない（$status）。設定のサービストークンを確かめる")
+            status == 409 -> {
+                val e = errorOf(response)
+                ApiResult.Conflict(e?.detail?.text() ?: "タスクが変わっていた", e?.task)
+            }
             status !in 200..299 ->
-                ApiResult.Failure("API の応答が $status（${detailOf(response)}）")
+                ApiResult.Failure(
+                    "API の応答が $status（${errorOf(response)?.detail?.text() ?: ""}）",
+                    retryable = status >= 500,
+                )
+            T::class == Unit::class -> {
+                @Suppress("UNCHECKED_CAST")
+                ApiResult.Ok(Unit as T)
+            }
             response.contentType()?.match(ContentType.Application.Json) != true ->
                 ApiResult.Failure("API ではない応答（${response.contentType()}）。URL を確かめる")
             else -> try {
@@ -87,8 +159,18 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
         }
     }
 
-    private suspend fun detailOf(response: HttpResponse): String =
-        runCatching { response.bodyAsText().take(200) }.getOrDefault("")
+    private suspend fun errorOf(response: HttpResponse): ErrorBody? =
+        runCatching { json.decodeFromString<ErrorBody>(response.bodyAsText()) }.getOrNull()
+}
+
+/** FastAPI の detail は文字列か、検証のエラーの一覧 */
+private fun JsonElement.text(): String = ((this as? JsonPrimitive)?.contentOrNull ?: toString()).take(200)
+
+inline fun <T, R> ApiResult<T>.map(f: (T) -> R): ApiResult<R> = when (this) {
+    is ApiResult.Ok -> ApiResult.Ok(f(value))
+    is ApiResult.Failure -> this
+    is ApiResult.Conflict -> this
+    ApiResult.NotConfigured -> ApiResult.NotConfigured
 }
 
 private fun io.ktor.client.request.HttpRequestBuilder.access(conn: Connection) {

@@ -12,7 +12,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,7 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -42,7 +44,7 @@ class ConnectionViewModel(
     var baseUrl by mutableStateOf("")
     var clientId by mutableStateOf("")
     /** 空のまま保存すると、保存済みのシークレットを変えない */
-    var clientSecret by mutableStateOf("")
+    val clientSecret = TextFieldState()
     var tokenIssuedOn by mutableStateOf("")
     var hasSecret by mutableStateOf(false)
         private set
@@ -67,7 +69,7 @@ class ConnectionViewModel(
     private fun problem(): String? = when {
         !baseUrl.trim().startsWith("https://") -> "URL は https:// で始める"
         clientId.isBlank() -> "Client ID を入れる"
-        clientSecret.isBlank() && !hasSecret -> "Client Secret を入れる"
+        clientSecret.text.isBlank() && !hasSecret -> "Client Secret を入れる"
         tokenIssuedOn.isNotBlank() && runCatching { LocalDate.parse(tokenIssuedOn.trim()) }.isFailure ->
             "発行日は YYYY-MM-DD で書く"
         else -> null
@@ -78,9 +80,10 @@ class ConnectionViewModel(
         problem()?.let { message = it; return }
         viewModelScope.launch {
             busy = true
-            settings.saveConnection(baseUrl, clientId, clientSecret, tokenIssuedOn)
-            if (clientSecret.isNotBlank()) hasSecret = true
-            clientSecret = ""
+            val secret = clientSecret.text.toString()
+            settings.saveConnection(baseUrl, clientId, secret, tokenIssuedOn)
+            if (secret.isNotBlank()) hasSecret = true
+            clientSecret.clearText()
             message = "保存した。試しています…"
             message = when (val r = api.status()) {
                 is ApiResult.Ok -> {
@@ -94,6 +97,7 @@ class ConnectionViewModel(
                     }
                 }
                 is ApiResult.Failure -> "保存した。つながらない: ${r.message}"
+                is ApiResult.Conflict -> "保存した。つながらない: ${r.message}"   // GET では起きない
                 ApiResult.NotConfigured -> "保存できていない"
             }
             busy = false
@@ -132,14 +136,10 @@ fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
-            value = vm.clientSecret,
-            onValueChange = { vm.clientSecret = it },
+        OutlinedSecureTextField(
+            state = vm.clientSecret,
             label = { Text("CF-Access-Client-Secret") },
             placeholder = { if (vm.hasSecret) Text("保存済み（変えるときだけ入れる）") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
