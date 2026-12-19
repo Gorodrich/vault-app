@@ -10,32 +10,62 @@ import ch.dri56.vault.data.activityDay
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.Card
 import ch.dri56.vault.data.api.DaySummary
+import ch.dri56.vault.data.api.Habits
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.plus
+import kotlinx.serialization.json.JsonElement
 
-/** スワイプの向き（Vault 側の決定: 右＝今日やる・左＝保留・上＝済み・下＝取りやめ） */
-enum class Swipe(val label: String) {
-    Right("今日やる"), Left("保留"), Up("済み"), Down("取りやめ"),
+/**
+ * スワイプの向き（Vault 側の決定: 右＝今日やる・左＝保留・上＝済み・下＝取りやめ）。
+ * 夜の締めでは、右は「明日やる」（翌日のノートの plan）、左は「保留」（明日の朝のカードに出す）。
+ */
+enum class Swipe(val label: String, val nightLabel: String) {
+    Right("今日やる", "明日やる"), Left("保留", "保留"), Up("済み", "済み"), Down("取りやめ", "取りやめ"),
 }
 
-/** 朝の振り分けの流れ（要件 2: 要約 → カード → 待ちの一覧 → 終わり）。WaitingOnly は今日タブの「待ち N」から開いたとき */
-enum class Step { Loading, Summary, Cards, Waiting, End }
+/**
+ * 振り分けの流れ（要件 2）。
+ * - 朝: 要約 → カード → 待ちの一覧 → 終わり。WaitingOnly は今日タブの「待ち N」から開いたとき
+ * - 夜: やり残しのカード → 習慣の値（まだ入っていないものだけ）→ 終わり（就寝）。日記の下書きの確認は AI の版で
+ */
+enum class Step { Loading, Summary, Cards, Waiting, Habits, End }
 
-/** 振り分けた1枚（「戻す」のため） */
-private data class Sorted(val card: Card, val swipe: Swipe, val op: Op? = null)
+/** 振り分けた1枚（「戻す」のため）。planIndex は夜の左（今日の plan から外した位置） */
+private data class Sorted(val card: Card, val swipe: Swipe, val op: Op? = null, val planIndex: Int = -1)
 
 class TriageViewModel(
     private val api: VaultApi,
     private val sender: OpSender,
     /** true なら待ちの一覧だけ（今日タブの「待ち N」から） */
     val waitingOnly: Boolean,
+    /** true なら夜の締め */
+    val night: Boolean = false,
 ) : ViewModel() {
     val day: LocalDate = activityDay()
+    val tomorrow: LocalDate = day.plus(DatePeriod(days = 1))
+
+    fun label(s: Swipe): String = if (night) s.nightLabel else s.label
+
+    /** 夜: 今日の習慣の値（GET /diary）と、開いたときに空だった項目（それだけを聞く） */
+    var habits by mutableStateOf(Habits())
+        private set
+    var askHabits by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** 夜: 明日の plan・hold（右＝明日やる で plan に足す） */
+    private val tPlan = mutableListOf<String>()
+    private val tHold = mutableListOf<String>()
+    var tomorrowCount by mutableStateOf(0)
+        private set
+    var heldCount by mutableStateOf(0)
+        private set
 
     var step by mutableStateOf(Step.Loading)
         private set
@@ -78,12 +108,18 @@ class TriageViewModel(
         loadError = null
         viewModelScope.launch {
             val s = async { api.daySummary(day) }
-            val c = async { api.cards(day, "morning") }
+            val c = async { api.cards(day, if (night) "night" else "morning") }
+            val t = if (night) async { api.daySummary(tomorrow) } else null
+            val d = if (night) async { api.diary(day) } else null
             val sr = s.await()
             val cr = c.await()
-            val err = listOf(sr, cr).filterIsInstance<ApiResult.Failure>().firstOrNull()?.message
-                ?: if (sr is ApiResult.NotConfigured) "API につながっていない。設定で接続を入れる" else null
-            if (err != null || sr !is ApiResult.Ok || cr !is ApiResult.Ok) {
+            val tr = t?.await()
+            val dr = d?.await()
+            val results = listOfNotNull(sr, cr, tr, dr)
+            val err = results.filterIsInstance<ApiResult.Failure>().firstOrNull()?.message
+                ?: if (results.any { it is ApiResult.NotConfigured }) "API につながっていない。設定で接続を入れる" else null
+            if (err != null || sr !is ApiResult.Ok || cr !is ApiResult.Ok ||
+                (night && (tr !is ApiResult.Ok || dr !is ApiResult.Ok))) {
                 loadError = err ?: "読み込めなかった"
                 return@launch
             }
@@ -94,27 +130,70 @@ class TriageViewModel(
             deck.clear(); deck += cr.value.cards
             waiting.clear(); waiting += cr.value.waiting
             history.clear()
-            step = if (waitingOnly) Step.Waiting else Step.Summary
+            if (night && tr is ApiResult.Ok && dr is ApiResult.Ok) {
+                tPlan.clear(); tPlan += tr.value.plan
+                tHold.clear(); tHold += tr.value.hold
+                tomorrowCount = tPlan.size
+                heldCount = 0
+                val h = dr.value.habits
+                habits = h
+                askHabits = missingHabits(h)
+                step = if (deck.isEmpty()) afterCards() else Step.Cards
+            } else {
+                step = if (waitingOnly) Step.Waiting else Step.Summary
+            }
         }
     }
 
     fun start() {
-        step = if (deck.isEmpty()) Step.Waiting else Step.Cards
+        step = if (deck.isEmpty()) afterCards() else Step.Cards
+    }
+
+    /** カードが尽きたあと: 朝は待ちの一覧、夜は習慣の値（聞くものがなければ終わり） */
+    private fun afterCards(): Step = when {
+        !night -> Step.Waiting
+        askHabits.isNotEmpty() -> Step.Habits
+        else -> Step.End
+    }
+
+    /** 夜: 習慣の値を1つ書く（日記タブと同じ PATCH。API が手動欄に「訂正: 〜」も足す） */
+    fun setHabit(key: String, value: JsonElement, apply: (Habits) -> Habits) {
+        habits = apply(habits)
+        enqueue(Op.Habits(day, mapOf(key to value)))
+    }
+
+    fun habitsDone() {
+        step = Step.End
+    }
+
+    /** 夜の終わり。sleep なら「就寝」の一言を足す（diary の「就寝 〜」の項目。時計の記録のほうが優先される） */
+    fun finishNight(sleep: Boolean, onDone: () -> Unit) {
+        if (sleep) enqueue(Op.Note(day, "就寝"))
+        enqueue(Op.TriageDone(day, "night"))
+        onDone()
     }
 
     fun swipe(dir: Swipe) {
         val card = deck.firstOrNull() ?: return
         deck.removeAt(0)
         val id = card.task.id
-        val op = when (dir) {
-            Swipe.Right -> { hold -= id; if (id !in plan) plan += id; enqueuePlan(); null }
+        var planIndex = -1
+        val op = when {
+            // 夜の右: 明日のノートの plan に足す（今日の plan はそのまま。今日やると決めた記録を残す）
+            night && dir == Swipe.Right -> { tHold -= id; if (id !in tPlan) tPlan += id; enqueueTomorrow(); null }
+            // 夜の左: 今日の plan から hold へ移す（翌朝「前に保留にした」でカードに出る）
+            night && dir == Swipe.Left -> {
+                planIndex = plan.indexOf(id)
+                plan -= id; if (id !in hold) hold += id; heldCount++; enqueuePlan(); null
+            }
+            dir == Swipe.Right -> { hold -= id; if (id !in plan) plan += id; enqueuePlan(); null }
             // 保留は台帳を変えず、hold に書くだけ（翌朝また候補に出る）
-            Swipe.Left -> { plan -= id; if (id !in hold) hold += id; enqueuePlan(); null }
-            Swipe.Up -> Op.Action(card.task, "done").also(::enqueue)
-            Swipe.Down -> Op.Action(card.task, "cancel").also(::enqueue)
+            dir == Swipe.Left -> { plan -= id; if (id !in hold) hold += id; enqueuePlan(); null }
+            dir == Swipe.Up -> Op.Action(card.task, "done").also(::enqueue)
+            else -> Op.Action(card.task, "cancel").also(::enqueue)
         }
-        history += Sorted(card, dir, op)
-        if (deck.isEmpty()) step = Step.Waiting
+        history += Sorted(card, dir, op, planIndex)
+        if (deck.isEmpty()) step = afterCards()
     }
 
     /** 直前の1枚を戻す。台帳を変えたもの（済み・取りやめ）は reopen を送る */
@@ -122,7 +201,15 @@ class TriageViewModel(
         val last = history.removeLastOrNull() ?: return
         val id = last.card.task.id
         when (last.swipe) {
-            Swipe.Right, Swipe.Left -> { plan -= id; hold -= id; enqueuePlan() }
+            Swipe.Right, Swipe.Left -> when {
+                night && last.swipe == Swipe.Right -> { tPlan -= id; enqueueTomorrow() }
+                night -> {
+                    hold -= id; heldCount--
+                    if (id !in plan) plan.add(last.planIndex.coerceIn(0, plan.size), id)
+                    enqueuePlan()
+                }
+                else -> { plan -= id; hold -= id; enqueuePlan() }
+            }
             Swipe.Up, Swipe.Down -> {
                 val op = last.op!!
                 viewModelScope.launch {
@@ -142,7 +229,7 @@ class TriageViewModel(
     fun changeDue(card: Card, due: LocalDate?) {
         deck.remove(card)
         enqueue(Op.Due(card.task, due))
-        if (deck.isEmpty() && step == Step.Cards) step = Step.Waiting
+        if (deck.isEmpty() && step == Step.Cards) step = afterCards()
     }
 
     fun unwait(task: TaskView) {
@@ -168,6 +255,11 @@ class TriageViewModel(
         enqueue(Op.Plan(day, plan.toList(), hold.toList()))
     }
 
+    private fun enqueueTomorrow() {
+        tomorrowCount = tPlan.size
+        enqueue(Op.Plan(tomorrow, tPlan.toList(), tHold.toList()))
+    }
+
     private fun enqueue(op: Op) {
         sending++
         val result = sender.submit(op)
@@ -184,6 +276,13 @@ class TriageViewModel(
             sending--
         }
     }
+}
+
+/** 夜の締めで聞く習慣の値: まだ入っていないもの（要件 2 の日記タブ）。起床・就寝・睡眠は自動で入るので聞かない */
+internal fun missingHabits(h: Habits): List<String> = buildList {
+    if (h.mood == null) add("mood")
+    if (h.exercise == null) add("exercise")
+    if (h.studyH == null) add("study_h")
 }
 
 internal fun statusLabel(t: TaskView): String = when (t.status) {

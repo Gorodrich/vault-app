@@ -148,6 +148,7 @@ fun TodayScreen(
     onOpenTask: (String) -> Unit,
     onOpenTriage: () -> Unit,
     onOpenWaiting: () -> Unit,
+    onOpenNight: () -> Unit,
 ) {
     val vm = viewModel { TodayViewModel(container.api, container.sender) }
     LifecycleResumeEffect(Unit) {
@@ -162,7 +163,7 @@ fun TodayScreen(
             TextButton(onClick = onOpenSettings) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
         }
         OutboxLine(container)
-        SummaryLine(vm.summary, onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting)
+        SummaryLine(vm.summary, onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting, onOpenNight = onOpenNight)
         // 「今日やる」の帯（タイムラインを作るまでは、ここが今日タブの主）
         Box(Modifier.weight(1f).fillMaxWidth()) {
             (vm.summary as? SummaryState.Loaded)?.let { PlanBand(it.summary, vm.band(it.summary), vm.doneTasks.keys, onOpenTask, vm::markDone) }
@@ -275,6 +276,7 @@ private fun SummaryLine(
     onOpenSettings: () -> Unit,
     onOpenTriage: () -> Unit,
     onOpenWaiting: () -> Unit,
+    onOpenNight: () -> Unit,
 ) {
     when (state) {
         SummaryState.Loading -> Text("読み込み中…", style = MaterialTheme.typography.bodyMedium)
@@ -295,11 +297,16 @@ private fun SummaryLine(
                 // 「待ち N」をタップすると待ちの一覧（要件 2「待ちの一覧」）
                 TextButton(onClick = onOpenWaiting) { Text("待ち ${state.summary.waiting}", style = MaterialTheme.typography.bodyLarge) }
             }
-            // 朝の振り分けの入口。しなかった日は「（未）」を出し続ける。済んだ後も、残りのカードを見に入れる
-            if (state.summary.morningDone) {
-                TextButton(onClick = onOpenTriage) { Text("朝の振り分け（済）") }
-            } else {
-                Button(onClick = onOpenTriage) { Text("朝の振り分け（未）") }
+            // 朝の振り分けの入口。しなかった日は「（未）」を出し続ける。済んだ後も、残りのカードを見に入れる。
+            // 夜の締めの入口（要件 2: 今日タブのボタン。夜の声かけの通知は後の版）。昼でも開ける
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (state.summary.morningDone) {
+                    TextButton(onClick = onOpenTriage) { Text("朝の振り分け（済）") }
+                } else {
+                    Button(onClick = onOpenTriage) { Text("朝の振り分け（未）") }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onOpenNight) { Text(if (state.summary.nightDone) "夜の締め（済）" else "夜の締め") }
             }
         }
     }

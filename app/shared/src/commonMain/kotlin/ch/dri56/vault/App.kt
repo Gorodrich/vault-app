@@ -34,8 +34,8 @@ import kotlinx.serialization.Serializable
 @Serializable object DiaryRoute
 @Serializable object ChatRoute
 @Serializable object SettingsRoute
-/** 朝の振り分け（全画面）。waitingOnly なら待ちの一覧だけ（今日タブの「待ち N」から） */
-@Serializable data class TriageRoute(val waitingOnly: Boolean = false)
+/** 朝の振り分け・夜の締め（全画面）。waitingOnly なら待ちの一覧だけ（今日タブの「待ち N」から） */
+@Serializable data class TriageRoute(val waitingOnly: Boolean = false, val night: Boolean = false)
 /** タスクの詳細（どのタブからも開く） */
 @Serializable data class TaskRoute(val id: String)
 /** プロジェクトの詳細 */
@@ -92,6 +92,7 @@ fun App(container: AppContainer) {
                         onOpenTask = { navController.navigate(TaskRoute(it)) },
                         onOpenTriage = { navController.navigate(TriageRoute()) },
                         onOpenWaiting = { navController.navigate(TriageRoute(waitingOnly = true)) },
+                        onOpenNight = { navController.navigate(TriageRoute(night = true)) },
                     )
                 }
                 composable<TriageRoute> { entry ->
@@ -99,6 +100,7 @@ fun App(container: AppContainer) {
                     TriageScreen(
                         container,
                         route.waitingOnly,
+                        route.night,
                         onOpenTask = { navController.navigate(TaskRoute(it)) },
                         onClose = { navController.popBackStack() },
                     )

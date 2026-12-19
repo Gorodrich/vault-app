@@ -101,7 +101,12 @@ def morning_cards(vault, day: dt.date, open_tasks: list) -> tuple[list[tuple[obj
 
 
 def night_cards(vault, day: dt.date, open_tasks: list) -> list:
-    """今日の plan のうち、まだ済んでいないもの（plan の順）。"""
+    """今日の plan のうち、まだ済んでいないもの（plan の順）。
+
+    夜の締めで振り分けたものは出さない（開き直したら残りから続ける）: 右（明日やる）は翌日の plan に入り、
+    今日の plan にも残るので、翌日の plan にあるものを除く。左（保留）は今日の plan から hold へ移るので、もともと出ない。
+    """
     plan, _ = vault.plan_hold(day)
+    tomorrow, _ = vault.plan_hold(day + dt.timedelta(days=1))
     by_id = {t.id: t for t in open_tasks if t.id}
-    return [by_id[i] for i in plan if i in by_id]
+    return [by_id[i] for i in plan if i in by_id and i not in tomorrow]

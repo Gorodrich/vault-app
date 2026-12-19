@@ -8,6 +8,7 @@ import ch.dri56.vault.ui.diary.DiaryItem
 import ch.dri56.vault.ui.diary.buildTimeline
 import ch.dri56.vault.ui.diary.minutesInDay
 import ch.dri56.vault.ui.diary.normalizeTime
+import ch.dri56.vault.ui.triage.missingHabits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -63,6 +64,14 @@ class DiaryTest {
         val notes = buildTimeline(base.copy(notes = base.notes + fixes))
             .filterIsInstance<DiaryItem.Note>().map { it.note.text.lineSequence().first() }
         assertEquals(listOf("朝ごはん", "時刻のない一言", "昼", "訂正: 「昼」を消す"), notes)
+    }
+
+    /** 夜の締めで聞くのは、まだ入っていない気分・運動・勉強だけ（起床・就寝・睡眠は聞かない） */
+    @Test
+    fun nightAsksOnlyMissingHabits() {
+        assertEquals(listOf("mood", "exercise", "study_h"), missingHabits(Habits(wake = "07:00", sleep = 6.5)))
+        assertEquals(listOf("study_h"), missingHabits(Habits(mood = 3, exercise = false)))
+        assertEquals(emptyList(), missingHabits(Habits(mood = 3, exercise = true, studyH = 0.0)))
     }
 
     @Test

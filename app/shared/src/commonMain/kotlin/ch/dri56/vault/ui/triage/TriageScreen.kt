@@ -23,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -54,21 +55,27 @@ import ch.dri56.vault.ui.task.DuePickerDialog
 import ch.dri56.vault.ui.today.dayTitle
 import ch.dri56.vault.ui.today.summaryText
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** 朝の振り分け（全画面）。waitingOnly なら待ちの一覧だけ */
+/** 朝の振り分け・夜の締め（全画面）。waitingOnly なら待ちの一覧だけ */
 @Composable
-fun TriageScreen(container: AppContainer, waitingOnly: Boolean, onOpenTask: (String) -> Unit, onClose: () -> Unit) {
-    val vm = viewModel(key = "triage-$waitingOnly") { TriageViewModel(container.api, container.sender, waitingOnly) }
+fun TriageScreen(container: AppContainer, waitingOnly: Boolean, night: Boolean, onOpenTask: (String) -> Unit, onClose: () -> Unit) {
+    val vm = viewModel(key = "triage-$waitingOnly-$night") { TriageViewModel(container.api, container.sender, waitingOnly, night) }
     val pending by container.sender.pendingCount.collectAsState(initial = 0)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (waitingOnly) "待ちの一覧" else "朝の振り分け・${dayTitle(vm.day)}",
+                when {
+                    waitingOnly -> "待ちの一覧"
+                    night -> "夜の締め・${dayTitle(vm.day)}"
+                    else -> "朝の振り分け・${dayTitle(vm.day)}"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
@@ -80,7 +87,9 @@ fun TriageScreen(container: AppContainer, waitingOnly: Boolean, onOpenTask: (Str
                 Step.Summary -> SummaryStep(vm)
                 Step.Cards -> CardsStep(vm, onOpenTask)
                 Step.Waiting -> WaitingStep(vm, onOpenTask, onClose)
-                Step.End -> EndStep(vm, pending, container.sender::kick, onClose)
+                Step.Habits -> HabitsStep(vm)
+                Step.End -> if (vm.night) NightEndStep(vm, pending, container.sender::kick, onClose)
+                else EndStep(vm, pending, container.sender::kick, onClose)
             }
         }
         SendStatus(vm)
@@ -123,13 +132,16 @@ private fun SummaryStep(vm: TriageViewModel) {
 private fun CardsStep(vm: TriageViewModel, onOpenTask: (String) -> Unit) {
     var tapped by remember { mutableStateOf<TriageCard?>(null) }
     Column(Modifier.fillMaxSize()) {
-        Text("残り ${vm.deck.size} 枚", style = MaterialTheme.typography.bodyMedium)
+        Text(
+            if (vm.night) "やり残し ${vm.deck.size} 枚（右＝明日やる・左＝保留で明日の朝のカードに）" else "残り ${vm.deck.size} 枚",
+            style = MaterialTheme.typography.bodyMedium,
+        )
         Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
             vm.deck.getOrNull(1)?.let { next ->
                 key(next.task.id) { TaskCard(next, Modifier.graphicsLayer { scaleX = 0.95f; scaleY = 0.95f; alpha = 0.6f }) }
             }
             vm.deck.firstOrNull()?.let { top ->
-                key(top.task.id) { SwipeCard(top, onSwipe = vm::swipe, onTap = { tapped = top }) }
+                key(top.task.id) { SwipeCard(top, label = vm::label, onSwipe = vm::swipe, onTap = { tapped = top }) }
             }
         }
         // スワイプと同じ操作のボタン（片手で届かないときや、誤スワイプを避けたいとき）
@@ -137,7 +149,7 @@ private fun CardsStep(vm: TriageViewModel, onOpenTask: (String) -> Unit) {
             OutlinedButton(onClick = { vm.swipe(Swipe.Left) }) { Text("← 保留") }
             OutlinedButton(onClick = { vm.swipe(Swipe.Up) }) { Text("↑ 済み") }
             OutlinedButton(onClick = { vm.swipe(Swipe.Down) }) { Text("↓ 取りやめ") }
-            Button(onClick = { vm.swipe(Swipe.Right) }) { Text("今日 →") }
+            Button(onClick = { vm.swipe(Swipe.Right) }) { Text(if (vm.night) "明日 →" else "今日 →") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = vm::undo, enabled = vm.canUndo) { Text("↶ 1枚戻す") }
@@ -172,7 +184,7 @@ private fun Swipe.color(): Color = when (this) {
 }
 
 @Composable
-private fun SwipeCard(card: TriageCard, onSwipe: (Swipe) -> Unit, onTap: () -> Unit) {
+private fun SwipeCard(card: TriageCard, label: (Swipe) -> String, onSwipe: (Swipe) -> Unit, onTap: () -> Unit) {
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     val threshold = with(LocalDensity.current) { 110.dp.toPx() }
@@ -213,7 +225,7 @@ private fun SwipeCard(card: TriageCard, onSwipe: (Swipe) -> Unit, onTap: () -> U
         TaskCard(card)
         if (hint != null) {
             Text(
-                hint.label,
+                label(hint),
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier
@@ -354,6 +366,81 @@ private fun EndStep(vm: TriageViewModel, pending: Int, onRetry: () -> Unit, onCl
         }
         Spacer(Modifier.weight(1f))
         Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("今日へ戻る") }
+    }
+}
+
+// ---------- 夜: 習慣の値（まだ入っていないものだけ）・終わり ----------
+
+/** 夜の締めで、開いたときに空だった習慣の値だけを聞く（要件 2 の日記タブ）。押すとすぐ送る（日記タブと同じ PATCH） */
+@Composable
+private fun HabitsStep(vm: TriageViewModel) {
+    val h = vm.habits
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("今日のこと（まだ入っていないものだけ）", style = MaterialTheme.typography.titleMedium)
+        if ("mood" in vm.askHabits) {
+            Text("気分")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                (1..5).forEach { v ->
+                    FilterChip(
+                        selected = h.mood == v,
+                        onClick = {
+                            val nv = if (h.mood == v) null else v
+                            vm.setHabit("mood", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(mood = nv) }
+                        },
+                        label = { Text("$v") },
+                    )
+                }
+            }
+        }
+        if ("exercise" in vm.askHabits) {
+            Text("運動")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(true to "した", false to "しなかった").forEach { (v, label) ->
+                    FilterChip(
+                        selected = h.exercise == v,
+                        onClick = {
+                            val nv = if (h.exercise == v) null else v
+                            vm.setHabit("exercise", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(exercise = nv) }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        }
+        if ("study_h" in vm.askHabits) {
+            Text("勉強時間（その日の合計）")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val study = h.studyH
+                TextButton(onClick = {
+                    val nv = study?.let { if (it <= 0.0) null else (it - 0.5).coerceAtLeast(0.0) }
+                    vm.setHabit("study_h", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(studyH = nv) }
+                }, enabled = study != null) { Text("−") }
+                Text(study?.let { if (it == it.toLong().toDouble()) "${it.toLong()}h" else "${it}h" } ?: "--")
+                TextButton(onClick = {
+                    val nv = (study ?: 0.0) + 0.5
+                    vm.setHabit("study_h", JsonPrimitive(nv)) { it.copy(studyH = nv) }
+                }) { Text("＋") }
+            }
+        }
+        Text("入れなくても先へ進める。あとから日記タブでも直せる", style = MaterialTheme.typography.bodySmall)
+        Button(onClick = vm::habitsDone, modifier = Modifier.fillMaxWidth()) { Text("次へ") }
+    }
+}
+
+/** 夜の終わり。日記の下書き（AI）は後の版。就寝は一言「就寝」で残す（時計の記録があればそちらが優先） */
+@Composable
+private fun NightEndStep(vm: TriageViewModel, pending: Int, onRetry: () -> Unit, onClose: () -> Unit) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("おつかれさま", style = MaterialTheme.typography.headlineSmall)
+        Text("振り分けた ${vm.sortedCount} 枚・明日やる ${vm.tomorrowCount} 件・保留 ${vm.heldCount} 件")
+        if (pending > 0) {
+            Text("送信待ち $pending 件。つながったら自動で送る（閉じてもよい）")
+            OutlinedButton(onClick = onRetry) { Text("今すぐ送る") }
+        }
+        Spacer(Modifier.weight(1f))
+        Text("「寝る」で日記の手動欄に「HH:MM 就寝」を足す（時計の記録が届けば、そちらが使われる）", style = MaterialTheme.typography.bodySmall)
+        Button(onClick = { vm.finishNight(sleep = true, onDone = onClose) }, modifier = Modifier.fillMaxWidth()) { Text("寝る（就寝を記録して終える）") }
+        OutlinedButton(onClick = { vm.finishNight(sleep = false, onDone = onClose) }, modifier = Modifier.fillMaxWidth()) { Text("記録せずに終える") }
     }
 }
 

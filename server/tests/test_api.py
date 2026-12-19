@@ -67,6 +67,20 @@ def test_plan_hold_and_held_cards(client, vault_dir):
     r = client.get(f"/v1/days/{DAY}/cards", params={"kind": "night"}).json()
     assert ids(r["cards"]) == ["ovr001"]
 
+    # 夜の締め: 右（明日やる）は翌日の plan に書き、夜のカードから消え、翌朝はカードでなく帯に出る
+    client.put(f"/v1/days/{DAY}/plan", json={"plan": ["near01", "ovr001", "strt01"], "hold": ["far001"]})
+    client.put("/v1/days/2026-12-20/plan", json={"plan": ["ovr001"], "hold": []})
+    r = client.get(f"/v1/days/{DAY}/cards", params={"kind": "night"}).json()
+    assert ids(r["cards"]) == ["strt01"]
+    assert "ovr001" not in ids(client.get("/v1/days/2026-12-20/cards").json()["cards"])
+    assert [t["id"] for t in client.get("/v1/days/2026-12-20/summary").json()["plan_tasks"]] == ["ovr001"]
+    # 左（保留）は今日の plan から hold へ移し、翌朝「前に保留にした」で出る
+    client.put(f"/v1/days/{DAY}/plan", json={"plan": ["near01", "ovr001"], "hold": ["far001", "strt01"]})
+    assert ids(client.get(f"/v1/days/{DAY}/cards", params={"kind": "night"}).json()["cards"]) == []
+    client.put("/v1/days/2026-12-20/plan", json={"plan": [], "hold": []})
+    reasons = {c["task"]["id"]: c["reason"] for c in client.get("/v1/days/2026-12-20/cards").json()["cards"]}
+    assert reasons["far001"] == "held"
+
 
 def test_plan_rejects_overlap_and_bad_ids(client):
     assert client.put(f"/v1/days/{DAY}/plan", json={"plan": ["a1"], "hold": ["a1"]}).status_code == 422
