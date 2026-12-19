@@ -379,7 +379,7 @@ private fun HabitsBlock(vm: DiaryViewModel, day: LocalDate, h: Habits) {
             Text("勉強")
             val study = h.studyH
             TextButton(onClick = {
-                // 0 からさらに押すと空に戻す（「訂正: 勉強 なし」）
+                // 0 からさらに押すと空に戻す（消せる訂正の行がなければ「訂正: 勉強 空」）
                 val nv = study?.let { if (it <= 0.0) null else (it - 0.5).coerceAtLeast(0.0) }
                 vm.setHabit(day, "study_h", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(studyH = nv) }
             }, enabled = study != null) { Text("−") }
@@ -425,7 +425,7 @@ internal fun normalizeTime(s: String): String? {
     return "${hh.toString().padStart(2, '0')}:${m}"
 }
 
-/** 起床・就寝の時刻を直す・消す（onSave(null)）。手動欄に「訂正: 起床 HH:MM」「訂正: 起床 なし」も残る（API が足す） */
+/** 起床・就寝の時刻を直す・消す（onSave(null)）。手動欄に「訂正: 起床 HH:MM」「訂正: 起床 空」も残る（API が足す） */
 @Composable
 private fun TimeEditDialog(title: String, initial: String?, onSave: (String?) -> Unit, onDismiss: () -> Unit) {
     val field = remember { TextFieldState(initial ?: "") }

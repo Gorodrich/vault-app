@@ -60,11 +60,11 @@ class DiaryTest {
     @Test
     fun timelineKeepsHabitFixesAndMarksThem() {
         val base = json.decodeFromString<DiaryResponse>(sample)
-        val fixes = listOf("訂正: 起床 07:30", "訂正: 気分 なし", "訂正: 勉強 1.5h", "訂正: 「昼」を消す")
+        val fixes = listOf("訂正: 起床 07:30", "訂正: 気分 空", "訂正: 勉強 1.5h", "訂正: 「昼」を消す")
             .mapIndexed { i, t -> DiaryNote(3 + i, "14:0$i", t, false, "14:0$i $t") }
         val notes = buildTimeline(base.copy(notes = base.notes + fixes)).filterIsInstance<DiaryItem.Note>().map { it.note }
         assertEquals(7, notes.size)
-        assertEquals(listOf("訂正: 起床 07:30", "訂正: 気分 なし", "訂正: 勉強 1.5h"), notes.filter(::isHabitFix).map { it.text })
+        assertEquals(listOf("訂正: 起床 07:30", "訂正: 気分 空", "訂正: 勉強 1.5h"), notes.filter(::isHabitFix).map { it.text })
     }
 
     /** 夜の締めで聞くのは、まだ入っていない気分・運動・勉強だけ（起床・就寝・睡眠は聞かない） */
