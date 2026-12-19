@@ -1,0 +1,174 @@
+package ch.dri56.vault.data.sync
+
+import ch.dri56.vault.data.api.ActionBody
+import ch.dri56.vault.data.api.ApiResult
+import ch.dri56.vault.data.api.DueBody
+import ch.dri56.vault.data.api.PlanBody
+import ch.dri56.vault.data.api.TaskView
+import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.data.api.WaitBody
+import ch.dri56.vault.data.db.OutboxDao
+import ch.dri56.vault.data.db.OutboxEntry
+import ch.dri56.vault.platform.OutboxScheduler
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.LocalDate
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+/**
+ * API への書き込み1つ。key は Idempotency-Key（送り直しでも変えない。要件 3.1）、at は本人が操作した時刻。
+ */
+sealed class Op(val label: String) {
+    @OptIn(ExperimentalUuidApi::class)
+    val key: String = Uuid.random().toString()
+    val at: Instant = Clock.System.now()
+
+    class Plan(val day: LocalDate, val plan: List<String>, val hold: List<String>) : Op("今日やる・保留の一覧")
+    /** action は done・cancel・reopen */
+    class Action(val task: TaskView, val action: String) : Op("「${task.title}」を${actionLabel(action)}")
+    class Due(val task: TaskView, val due: LocalDate?) :
+        Op(if (due == null) "「${task.title}」の期限を外す" else "「${task.title}」の期限を $due に")
+    class Wait(val task: TaskView, val what: String) : Op("「${task.title}」に待ちの印")
+    class Unwait(val task: TaskView) : Op("「${task.title}」の待ちを外す")
+    class RejectUnwait(val task: TaskView) : Op("「${task.title}」の待ち解除候補を退ける")
+    class RejectCandidate(val task: TaskView) : Op("「${task.title}」の完了候補を却下")
+    class TriageDone(val day: LocalDate, val kind: String) : Op("振り分けを終えた印")
+}
+
+private fun actionLabel(action: String) = when (action) {
+    "done" -> "済みに"
+    "cancel" -> "取りやめに"
+    "reopen" -> "未完了に戻す"
+    else -> action
+}
+
+private val json = Json
+
+/** 送信待ちの表に入れる形（HTTP の要求そのもの）。本文の at で、後から送っても操作した時刻が API に伝わる */
+private fun Op.toEntry(seq: Long): OutboxEntry {
+    val at = at.toString()
+    val (method, path, body) = when (this) {
+        is Op.Plan -> Triple("PUT", "/v1/days/$day/plan", json.encodeToString(PlanBody(plan, hold)))
+        is Op.Action -> Triple("POST", "/v1/tasks/${task.id}/$action", json.encodeToString(ActionBody(at = at)))
+        is Op.Due -> Triple("PUT", "/v1/tasks/${task.id}/due", json.encodeToString(DueBody(due?.toString(), at)))
+        is Op.Wait -> Triple("PUT", "/v1/tasks/${task.id}/wait", json.encodeToString(WaitBody(what, at)))
+        is Op.Unwait -> Triple("DELETE", "/v1/tasks/${task.id}/wait", null)
+        is Op.RejectUnwait -> Triple("DELETE", "/v1/tasks/${task.id}/unwait-candidate", null)
+        is Op.RejectCandidate -> Triple("DELETE", "/v1/tasks/${task.id}/candidate", null)
+        is Op.TriageDone -> Triple("PUT", "/v1/days/$day/triage/$kind", null)
+    }
+    return OutboxEntry(opId = key, method = method, path = path, body = body, at = at, label = label, seq = seq)
+}
+
+/**
+ * 書き込みを、送信待ち（Room の outbox）に入れてから、入れた順に1本ずつ送る（要件 4.1）。
+ * - つながらない・5xx・503・未設定: そこで止め、残りは表に残す。OutboxScheduler（WorkManager）がつながったときに drain() を呼ぶ。
+ *   順を守るのは、済み → 戻す のような前後のある操作を入れ替えないため。
+ * - 409・4xx: 送り直しても通らない。画面が結果を待っていれば画面に出して表から消す。待っていなければ（裏で送った）
+ *   rejected として表に残し、今日タブに出す（本人が見て消す）。
+ * - 新しい plan が入ったら、同じ日のまだ送っていない plan は消す（plan は一覧全体を置き換えるので要らない）。
+ */
+class OpSender internal constructor(
+    private val api: VaultApi,
+    private val dao: OutboxDao,
+    private val scheduler: OutboxScheduler,
+    private val scope: CoroutineScope,
+) {
+    /** submit の順を保つため、表へ入れるのは1本のコルーチンだけ */
+    private val inbox = Channel<Pair<Op, CompletableDeferred<ApiResult<TaskView?>>>>(Channel.UNLIMITED)
+    private val drainLock = Mutex()
+    /** 結果を待っている画面（opId → 結果）。プロセスが終われば消える（表の中身は残る） */
+    private val waiters = mutableMapOf<String, CompletableDeferred<ApiResult<TaskView?>>>()
+    private val waitersLock = Mutex()
+    /** いま送っている途中の opId（discard で消させない） */
+    private var inFlight: String? = null
+
+    /** まだ送れていない数 */
+    val pendingCount: Flow<Int> = dao.pendingCountFlow()
+    /** 断られたもの（裏で送ったもの） */
+    val rejected: Flow<List<OutboxEntry>> = dao.rejectedFlow()
+
+    init {
+        scope.launch {
+            for ((op, done) in inbox) {
+                // 待つ側を先に登録する（入れた直後に、動いている drain が送り終えることがあるため）
+                waitersLock.withLock { waiters[op.key] = done }
+                if (op is Op.Plan) dao.deletePendingPut("/v1/days/${op.day}/plan")
+                dao.insert(op.toEntry(dao.maxSeq() + 1))
+                kick()
+            }
+        }
+        kick()   // 前回の起動で送れなかったもの
+    }
+
+    /**
+     * 送る。結果は待っても待たなくてもよい。つながらなかったときの結果は Failure(retryable = true)
+     * （表には残り、つながったら送る）
+     */
+    fun submit(op: Op): Deferred<ApiResult<TaskView?>> {
+        val done = CompletableDeferred<ApiResult<TaskView?>>()
+        inbox.trySend(op to done)
+        return done
+    }
+
+    /** 裏で drain() する（画面を開いたとき・「今すぐ送る」） */
+    fun kick() {
+        scope.launch { drain() }
+    }
+
+    /**
+     * 送信待ちを順に送る。全部送れた（残りが rejected だけ）なら true、つながらず止めたら false。
+     * WorkManager の作業からも呼ぶ（false なら作業を retry にする）。
+     */
+    suspend fun drain(): Boolean = drainLock.withLock {
+        var allSent = true
+        while (true) {
+            val e = dao.firstPending() ?: break
+            inFlight = e.opId
+            val r = api.sendRaw(e.method, e.path, e.body, e.opId)
+            inFlight = null
+            val waiter = waitersLock.withLock { waiters.remove(e.opId) }
+            when {
+                r is ApiResult.Ok -> dao.delete(e.opId)
+                r is ApiResult.Conflict || (r is ApiResult.Failure && !r.retryable) -> {
+                    if (waiter != null) dao.delete(e.opId)
+                    else dao.markRejected(e.opId, (r as? ApiResult.Conflict)?.message ?: (r as ApiResult.Failure).message)
+                }
+                else -> {
+                    // つながらない・5xx・未設定: ここで止める（後のものも送らない）
+                    waiter?.complete(r)
+                    scheduler.scheduleWhenOnline()
+                    allSent = false
+                    break
+                }
+            }
+            waiter?.complete(r)
+        }
+        allSent
+    }
+
+    /**
+     * まだ送っていない書き込みを取り消す（「戻す」で、送る前に取り消すとき）。取り消せたら true。
+     * 送っている途中・送った後なら false（呼んだ側が逆の操作を送る）。
+     */
+    suspend fun discard(op: Op): Boolean {
+        if (inFlight == op.key) return false
+        val removed = dao.deletePending(op.key) > 0
+        // 待っている画面には「何もしなかった」として返す
+        if (removed) waitersLock.withLock { waiters.remove(op.key) }?.complete(ApiResult.Ok(null))
+        return removed
+    }
+
+    suspend fun clearRejected() = dao.clearRejected()
+}

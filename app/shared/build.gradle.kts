@@ -19,6 +19,8 @@ kotlin {
             }
         }
         minSdk = libs.versions.android.minSdk.get().toInt()
+        // commonTest を、端末なしで JVM の上で動かす（./gradlew :shared:testAndroidHostTest）
+        withHostTest {}
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_11)
         }
@@ -49,6 +51,9 @@ kotlin {
             implementation(libs.ktor.serialization.kotlinxJson)
             implementation(libs.androidx.datastore.core)
             implementation(libs.androidx.datastore.preferencesCore)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
         }
         androidMain.dependencies {
             // Ktor の Android のエンジン。HTTP/2 と SSE（相談タブ）に対応する OkHttp にする（要件 4.4）

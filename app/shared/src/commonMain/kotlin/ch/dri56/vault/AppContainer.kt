@@ -3,6 +3,11 @@ package ch.dri56.vault
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.db.VaultDatabase
 import ch.dri56.vault.data.settings.SettingsRepository
+import ch.dri56.vault.data.sync.OpSender
+import ch.dri56.vault.platform.OutboxScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * 部品を組み立てる場所（要件 4.1。DI のライブラリは使わない）。
@@ -13,6 +18,14 @@ import ch.dri56.vault.data.settings.SettingsRepository
 class AppContainer internal constructor(
     internal val database: VaultDatabase,
     internal val settings: SettingsRepository,
+    outboxScheduler: OutboxScheduler,
 ) {
     internal val api = VaultApi(settings)
+
+    /** アプリが生きている間ずっと動く（書き込みを送る） */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val sender = OpSender(api, database.outboxDao(), outboxScheduler, scope)
+
+    /** 送信待ちを送る。WorkManager の作業（androidApp/work/）から呼ぶ。全部送れたら true、つながらなければ false */
+    suspend fun sendOutbox(): Boolean = sender.drain()
 }

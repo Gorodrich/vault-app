@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "2be3e684176d1bec418df0ec1c4f677c",
+    "identityHash": "963e007ac36788d99413c8c05f88372e",
     "entities": [
       {
         "tableName": "outbox",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`opId` TEXT NOT NULL, `method` TEXT NOT NULL, `path` TEXT NOT NULL, `body` TEXT NOT NULL, `at` TEXT NOT NULL, PRIMARY KEY(`opId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`opId` TEXT NOT NULL, `method` TEXT NOT NULL, `path` TEXT NOT NULL, `body` TEXT, `at` TEXT NOT NULL, `label` TEXT NOT NULL, `seq` INTEGER NOT NULL, `state` TEXT NOT NULL, `message` TEXT, PRIMARY KEY(`opId`))",
         "fields": [
           {
             "fieldPath": "opId",
@@ -29,14 +29,36 @@
           {
             "fieldPath": "body",
             "columnName": "body",
-            "affinity": "TEXT",
-            "notNull": true
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "at",
             "columnName": "at",
             "affinity": "TEXT",
             "notNull": true
+          },
+          {
+            "fieldPath": "label",
+            "columnName": "label",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seq",
+            "columnName": "seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "message",
+            "columnName": "message",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -49,7 +71,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2be3e684176d1bec418df0ec1c4f677c')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '963e007ac36788d99413c8c05f88372e')"
     ]
   }
 }

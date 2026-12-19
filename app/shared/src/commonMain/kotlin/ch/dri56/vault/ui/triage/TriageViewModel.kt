@@ -12,14 +12,11 @@ import ch.dri56.vault.data.api.Card
 import ch.dri56.vault.data.api.DaySummary
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.data.sync.Op
+import ch.dri56.vault.data.sync.OpSender
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
-import kotlin.time.Clock
-import kotlin.time.Instant
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 
 /** スワイプの向き（Vault 側の決定: 右＝今日やる・左＝保留・上＝済み・下＝取りやめ） */
 enum class Swipe(val label: String) {
@@ -29,37 +26,12 @@ enum class Swipe(val label: String) {
 /** 朝の振り分けの流れ（要件 2: 要約 → カード → 待ちの一覧 → 終わり）。WaitingOnly は今日タブの「待ち N」から開いたとき */
 enum class Step { Loading, Summary, Cards, Waiting, End }
 
-/**
- * API への書き込み1つ。key は Idempotency-Key（送り直しでも変えない）。
- * いまは送信待ち（Room・WorkManager）を通さず、画面が開いている間に順に送る。つながらなかったものは failed に残し、
- * 「もう一度送る」で同じ key のまま送り直す。送信待ちを作るときに、ここを Room の outbox へ入れる形に替える。
- */
-sealed class Op(val label: String) {
-    @OptIn(ExperimentalUuidApi::class)
-    val key: String = Uuid.random().toString()
-    val at: Instant = Clock.System.now()
-
-    class Plan(val day: LocalDate, val plan: List<String>, val hold: List<String>) : Op("今日やる・保留の一覧")
-    class Action(val task: TaskView, val action: String) : Op("「${task.title}」を${actionLabel(action)}")
-    class Due(val task: TaskView, val due: LocalDate?) :
-        Op(if (due == null) "「${task.title}」の期限を外す" else "「${task.title}」の期限を $due に")
-    class Unwait(val task: TaskView) : Op("「${task.title}」の待ちを外す")
-    class RejectUnwait(val task: TaskView) : Op("「${task.title}」の待ち解除候補を退ける")
-    class TriageDone(val day: LocalDate) : Op("朝の振り分けを終えた印")
-}
-
-private fun actionLabel(action: String) = when (action) {
-    "done" -> "済みに"
-    "cancel" -> "取りやめに"
-    "reopen" -> "未完了に戻す"
-    else -> action
-}
-
 /** 振り分けた1枚（「戻す」のため） */
 private data class Sorted(val card: Card, val swipe: Swipe, val op: Op? = null)
 
 class TriageViewModel(
     private val api: VaultApi,
+    private val sender: OpSender,
     /** true なら待ちの一覧だけ（今日タブの「待ち N」から） */
     val waitingOnly: Boolean,
 ) : ViewModel() {
@@ -85,19 +57,19 @@ class TriageViewModel(
     var planCount by mutableStateOf(0)
         private set
 
-    /** 送れなかった書き込み（送り直せるもの） */
-    val failed = mutableStateListOf<Op>()
     /** 知らせ（409 で食い違った・断られた） */
     val notices = mutableStateListOf<String>()
+    /** この画面から送って、まだ結果の来ていない数 */
     var sending by mutableStateOf(0)
         private set
+    /** つながらず送信待ちに残った数（この画面から送ったもの） */
+    var queued by mutableStateOf(0)
+        private set
 
-    private val queue = Channel<Op>(Channel.UNLIMITED)
     /** 409 になった操作の key */
     private val conflicted = mutableSetOf<String>()
 
     init {
-        viewModelScope.launch { for (op in queue) send(op) }
         load()
     }
 
@@ -153,10 +125,12 @@ class TriageViewModel(
             Swipe.Right, Swipe.Left -> { plan -= id; hold -= id; enqueuePlan() }
             Swipe.Up, Swipe.Down -> {
                 val op = last.op!!
-                when {
-                    op in failed -> failed -= op                 // 送れていないなら、送らずに戻すだけ
-                    op.key in conflicted -> Unit                 // ほかで先に閉じられていた。それは戻さない
-                    else -> enqueue(Op.Action(last.card.task, "reopen"))
+                viewModelScope.launch {
+                    when {
+                        sender.discard(op) -> Unit               // まだ送っていないなら、送らずに取り消すだけ
+                        op.key in conflicted -> Unit             // ほかで先に閉じられていた。それは戻さない
+                        else -> enqueue(Op.Action(last.card.task, "reopen"))
+                    }
                 }
             }
         }
@@ -184,14 +158,8 @@ class TriageViewModel(
 
     /** 待ちの一覧の「OK」。朝の流れなら終えた印を送る */
     fun finishWaiting() {
-        if (!waitingOnly) enqueue(Op.TriageDone(day))
+        if (!waitingOnly) enqueue(Op.TriageDone(day, "morning"))
         step = Step.End
-    }
-
-    fun retryFailed() {
-        val ops = failed.toList()
-        failed.clear()
-        ops.forEach(::enqueue)
     }
 
     private fun enqueuePlan() {
@@ -202,36 +170,19 @@ class TriageViewModel(
 
     private fun enqueue(op: Op) {
         sending++
-        queue.trySend(op)
-    }
-
-    private suspend fun send(op: Op) {
-        val r: ApiResult<Any?> = when (op) {
-            is Op.Plan -> api.putPlan(op.day, op.plan, op.hold, op.key)
-            is Op.Action -> api.taskAction(op.task.id, op.action, op.at, op.key)
-            is Op.Due -> api.putDue(op.task.id, op.due, op.at, op.key)
-            is Op.Unwait -> api.deleteWait(op.task.id, op.key)
-            is Op.RejectUnwait -> api.deleteUnwaitCandidate(op.task.id, op.key)
-            is Op.TriageDone -> api.putTriageDone(op.day, "morning", op.key)
-        }
-        when (r) {
-            // 新しい一覧が通ったので、送れなかった古い plan は要らない
-            is ApiResult.Ok -> if (op is Op.Plan) failed.removeAll { it is Op.Plan }
-            is ApiResult.Conflict -> {
-                conflicted += op.key
-                notices += "${op.label}: ${r.message}" + (r.task?.let { "（今: ${statusLabel(it)}）" } ?: "")
-            }
-            is ApiResult.Failure ->
-                if (r.retryable) {
-                    // plan は後のものが前のものを含むので、送れなかった古い plan は捨てる
-                    if (op is Op.Plan) failed.removeAll { it is Op.Plan }
-                    failed += op
-                } else {
-                    notices += "${op.label}: ${r.message}"
+        val result = sender.submit(op)
+        viewModelScope.launch {
+            when (val r = result.await()) {
+                is ApiResult.Conflict -> {
+                    conflicted += op.key
+                    notices += "${op.label}: ${r.message}" + (r.task?.let { "（今: ${statusLabel(it)}）" } ?: "")
                 }
-            ApiResult.NotConfigured -> failed += op
+                is ApiResult.Failure -> if (r.retryable) queued++ else notices += "${op.label}: ${r.message}"
+                ApiResult.NotConfigured -> queued++
+                is ApiResult.Ok -> Unit   // 送信待ちに残ったものは、つながったら WorkManager が送る
+            }
+            sending--
         }
-        sending--
     }
 }
 

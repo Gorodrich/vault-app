@@ -11,6 +11,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -72,6 +74,7 @@ fun TodayScreen(
     val vm = viewModel { TodayViewModel(container.api) }
     LifecycleResumeEffect(Unit) {
         vm.refresh()
+        container.sender.kick()   // 送信待ちがあれば送ってみる
         onPauseOrDispose { }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -80,7 +83,39 @@ fun TodayScreen(
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onOpenSettings) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
         }
+        OutboxLine(container)
         SummaryLine(vm.summary, onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting)
+    }
+}
+
+/**
+ * 送信待ち（要件 4.1）: まだ送れていない数と、断られたもの（裏で送って 409・4xx になったもの）。
+ * 送れていないものは、ネットにつながったら WorkManager が送る。
+ */
+@Composable
+private fun OutboxLine(container: AppContainer) {
+    val pending by container.sender.pendingCount.collectAsState(initial = 0)
+    val rejected by container.sender.rejected.collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
+    if (pending > 0) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "送信待ち $pending 件（つながったら送る）",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = container.sender::kick) { Text("今すぐ送る") }
+        }
+    }
+    if (rejected.isNotEmpty()) {
+        Column {
+            rejected.takeLast(3).forEach {
+                Text("⚠ ${it.label}: ${it.message ?: ""}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = { scope.launch { container.sender.clearRejected() } }) {
+                Text(if (rejected.size > 3) "断られた ${rejected.size} 件を見たので消す" else "見たので消す")
+            }
+        }
     }
 }
 

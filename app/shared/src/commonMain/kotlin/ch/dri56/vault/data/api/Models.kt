@@ -56,7 +56,16 @@ data class TaskView(
     @SerialName("unwait_candidate") val unwaitCandidate: Candidate? = null,
     val archived: Boolean = false,
     @SerialName("wait_days") val waitDays: Int? = null,
+    /** GET /tasks/{id} だけに付く。アプリから済ませた時刻など（API の SQLite の記録） */
+    val events: List<TaskEvent> = emptyList(),
 )
+
+/** kind は done・cancelled・reopen、at は ISO 8601 */
+@Serializable
+data class TaskEvent(val kind: String, val at: String)
+
+@Serializable
+internal data class WaitBody(val what: String, val at: String? = null)
 
 /** 〔待ち YYYY-MM-DD: 相手・何を〕 */
 @Serializable
@@ -98,3 +107,53 @@ internal data class TaskResponse(val task: TaskView? = null)
 /** 409 の応答（今のタスクつき）と、FastAPI のほかのエラー */
 @Serializable
 internal data class ErrorBody(val detail: kotlinx.serialization.json.JsonElement? = null, val task: TaskView? = null)
+
+/** GET /v1/projects の各プロジェクト（routers/projects.py の _summary）。md の frontmatter にないものは "" */
+@Serializable
+data class ProjectSummary(
+    val name: String,
+    val group: String,
+    val summary: String = "",
+    /** 次の一手（frontmatter の next） */
+    val next: String = "",
+    val deadline: String = "",
+    /** 「# 現状」節 */
+    val current: String = "",
+    @SerialName("current_updated") val currentUpdated: String = "",
+    /** 最後に動いた日（タスクの完了日と相談記録の更新日の新しい方。API が計算する） */
+    @SerialName("last_moved") val lastMoved: String? = null,
+    @SerialName("open_tasks") val openTasks: Int = 0,
+)
+
+@Serializable
+data class ProjectGroup(val group: String, val projects: List<ProjectSummary>)
+
+@Serializable
+data class ProjectsResponse(val groups: List<ProjectGroup>)
+
+@Serializable
+data class TasksResponse(val tasks: List<TaskView>)
+
+@Serializable
+data class Milestone(val date: String, val content: String, val state: String = "", val done: Boolean = false)
+
+/** プロジェクトに project: "[[名前]]" でつながる相談記録 */
+@Serializable
+data class Research(val name: String, val status: String = "", val updated: String = "", val summary: String = "")
+
+/** GET /v1/projects/{name} */
+@Serializable
+data class ProjectDetail(
+    val name: String,
+    val group: String,
+    val summary: String = "",
+    val next: String = "",
+    val deadline: String = "",
+    val current: String = "",
+    @SerialName("current_updated") val currentUpdated: String = "",
+    @SerialName("last_moved") val lastMoved: String? = null,
+    @SerialName("open_tasks") val openTasks: Int = 0,
+    val milestones: List<Milestone> = emptyList(),
+    val tasks: List<TaskView> = emptyList(),
+    val research: List<Research> = emptyList(),
+)

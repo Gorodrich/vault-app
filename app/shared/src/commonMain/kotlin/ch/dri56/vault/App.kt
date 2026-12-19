@@ -19,7 +19,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import ch.dri56.vault.ui.projects.ProjectDetailScreen
+import ch.dri56.vault.ui.projects.ProjectsScreen
 import ch.dri56.vault.ui.settings.ConnectionSettingsScreen
+import ch.dri56.vault.ui.task.TaskDetailScreen
 import ch.dri56.vault.ui.today.TodayScreen
 import ch.dri56.vault.ui.triage.TriageScreen
 import kotlinx.serialization.Serializable
@@ -32,6 +35,10 @@ import kotlinx.serialization.Serializable
 @Serializable object SettingsRoute
 /** 朝の振り分け（全画面）。waitingOnly なら待ちの一覧だけ（今日タブの「待ち N」から） */
 @Serializable data class TriageRoute(val waitingOnly: Boolean = false)
+/** タスクの詳細（どのタブからも開く） */
+@Serializable data class TaskRoute(val id: String)
+/** プロジェクトの詳細 */
+@Serializable data class ProjectRoute(val name: String)
 
 private data class Tab(val label: String, val mark: String, val route: Any)
 
@@ -49,8 +56,8 @@ fun App(container: AppContainer) {
         val backStackEntry by navController.currentBackStackEntryAsState()
         val current = backStackEntry?.destination
 
-        // 全画面の流れ（朝の振り分け）と設定では、下のタブを隠す
-        val fullScreen = current?.hasRoute(TriageRoute::class) == true || current?.hasRoute(SettingsRoute::class) == true
+        // 全画面の流れ（朝の振り分け）・設定・詳細の画面では、下のタブを隠す
+        val fullScreen = listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class).any { current?.hasRoute(it) == true }
         Scaffold(
             bottomBar = {
                 if (!fullScreen) NavigationBar {
@@ -87,12 +94,34 @@ fun App(container: AppContainer) {
                 }
                 composable<TriageRoute> { entry ->
                     val route = entry.toRoute<TriageRoute>()
-                    TriageScreen(container, route.waitingOnly, onClose = { navController.popBackStack() })
+                    TriageScreen(
+                        container,
+                        route.waitingOnly,
+                        onOpenTask = { navController.navigate(TaskRoute(it)) },
+                        onClose = { navController.popBackStack() },
+                    )
+                }
+                composable<TaskRoute> { entry ->
+                    TaskDetailScreen(container, entry.toRoute<TaskRoute>().id, onBack = { navController.popBackStack() })
                 }
                 composable<SettingsRoute> {
                     ConnectionSettingsScreen(container, onBack = { navController.popBackStack() })
                 }
-                composable<ProjectsRoute> { Placeholder("プロジェクト") }
+                composable<ProjectsRoute> {
+                    ProjectsScreen(
+                        container,
+                        onOpenProject = { navController.navigate(ProjectRoute(it)) },
+                        onOpenTask = { navController.navigate(TaskRoute(it)) },
+                    )
+                }
+                composable<ProjectRoute> { entry ->
+                    ProjectDetailScreen(
+                        container,
+                        entry.toRoute<ProjectRoute>().name,
+                        onOpenTask = { navController.navigate(TaskRoute(it)) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
                 composable<DiaryRoute> { Placeholder("日記") }
                 composable<ChatRoute> { Placeholder("相談") }
             }

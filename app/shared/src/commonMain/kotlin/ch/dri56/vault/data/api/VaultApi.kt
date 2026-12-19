@@ -10,6 +10,8 @@ import io.ktor.client.request.get
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.http.HttpMethod
+import io.ktor.http.content.TextContent
+import io.ktor.http.encodeURLPathPart
 import io.ktor.client.request.header
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -92,6 +94,26 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
         write<DueBody, TaskResponse>(HttpMethod.Put, "/v1/tasks/$id/due", DueBody(due?.toString(), at.toString()), key)
             .map { it.task }
 
+    /** GET /v1/tasks?status=open（未完了のタスク全体。group・プロジェクトつき） */
+    suspend fun openTasks(): ApiResult<TasksResponse> = get("/v1/tasks?status=open")
+
+    /** GET /v1/projects（group ごとの進行中のプロジェクト） */
+    suspend fun projects(): ApiResult<ProjectsResponse> = get("/v1/projects")
+
+    /** GET /v1/projects/{name}（名前は URL の中なので符号化する） */
+    suspend fun project(name: String): ApiResult<ProjectDetail> = get("/v1/projects/${name.encodeURLPathPart()}")
+
+    /** GET /v1/tasks/{id}（タスクの詳細。events つき） */
+    suspend fun task(id: String): ApiResult<TaskView> = get("/v1/tasks/$id")
+
+    /** PUT /v1/tasks/{id}/wait（待ちの印を付ける。what は「相手・何を」） */
+    suspend fun putWait(id: String, what: String, at: Instant, key: String): ApiResult<TaskView?> =
+        write<WaitBody, TaskResponse>(HttpMethod.Put, "/v1/tasks/$id/wait", WaitBody(what, at.toString()), key).map { it.task }
+
+    /** DELETE /v1/tasks/{id}/candidate（完了候補を却下する） */
+    suspend fun deleteCandidate(id: String, key: String): ApiResult<TaskView?> =
+        write<Unit?, TaskResponse>(HttpMethod.Delete, "/v1/tasks/$id/candidate", null, key).map { it.task }
+
     /** DELETE /v1/tasks/{id}/wait（待ちの印を外す。待ち解除候補の印も消える） */
     suspend fun deleteWait(id: String, key: String): ApiResult<TaskView?> =
         write<Unit?, TaskResponse>(HttpMethod.Delete, "/v1/tasks/$id/wait", null, key).map { it.task }
@@ -99,6 +121,23 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
     /** DELETE /v1/tasks/{id}/unwait-candidate（待ちを外す候補を退ける。待ちは続く） */
     suspend fun deleteUnwaitCandidate(id: String, key: String): ApiResult<TaskView?> =
         write<Unit?, TaskResponse>(HttpMethod.Delete, "/v1/tasks/$id/unwait-candidate", null, key).map { it.task }
+
+    /**
+     * 送信待ちから送る（data/sync/OpSender）。method・path・本文は送信待ちの表に入れたときのまま。
+     * 応答にタスクがあれば返す（plan・triage の応答には無いので null）。
+     */
+    internal suspend fun sendRaw(method: String, path: String, body: String?, key: String): ApiResult<TaskView?> {
+        val conn = settings.connection.first() ?: return ApiResult.NotConfigured
+        return call<TaskResponse> {
+            client.request(conn.baseUrl + path) {
+                this.method = HttpMethod.parse(method)
+                access(conn)
+                header("Idempotency-Key", key)
+                // 文字列のまま送る（ContentNegotiation に通さない）
+                if (body != null) setBody(TextContent(body, ContentType.Application.Json))
+            }
+        }.map { it.task }
+    }
 
     private suspend inline fun <reified B, reified T> write(method: HttpMethod, path: String, body: B, key: String): ApiResult<T> {
         val conn = settings.connection.first() ?: return ApiResult.NotConfigured

@@ -23,17 +23,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -54,23 +50,21 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.api.Card as TriageCard
 import ch.dri56.vault.data.api.TaskView
+import ch.dri56.vault.ui.task.DuePickerDialog
 import ch.dri56.vault.ui.today.dayTitle
 import ch.dri56.vault.ui.today.summaryText
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.plus
-import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.time.Instant
 
 /** 朝の振り分け（全画面）。waitingOnly なら待ちの一覧だけ */
 @Composable
-fun TriageScreen(container: AppContainer, waitingOnly: Boolean, onClose: () -> Unit) {
-    val vm = viewModel(key = "triage-$waitingOnly") { TriageViewModel(container.api, waitingOnly) }
+fun TriageScreen(container: AppContainer, waitingOnly: Boolean, onOpenTask: (String) -> Unit, onClose: () -> Unit) {
+    val vm = viewModel(key = "triage-$waitingOnly") { TriageViewModel(container.api, container.sender, waitingOnly) }
+    val pending by container.sender.pendingCount.collectAsState(initial = 0)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -84,9 +78,9 @@ fun TriageScreen(container: AppContainer, waitingOnly: Boolean, onClose: () -> U
             when (vm.step) {
                 Step.Loading -> LoadingStep(vm)
                 Step.Summary -> SummaryStep(vm)
-                Step.Cards -> CardsStep(vm)
-                Step.Waiting -> WaitingStep(vm, onClose)
-                Step.End -> EndStep(vm, onClose)
+                Step.Cards -> CardsStep(vm, onOpenTask)
+                Step.Waiting -> WaitingStep(vm, onOpenTask, onClose)
+                Step.End -> EndStep(vm, pending, container.sender::kick, onClose)
             }
         }
         SendStatus(vm)
@@ -126,7 +120,7 @@ private fun SummaryStep(vm: TriageViewModel) {
 // ---------- カード ----------
 
 @Composable
-private fun CardsStep(vm: TriageViewModel) {
+private fun CardsStep(vm: TriageViewModel, onOpenTask: (String) -> Unit) {
     var tapped by remember { mutableStateOf<TriageCard?>(null) }
     Column(Modifier.fillMaxSize()) {
         Text("残り ${vm.deck.size} 枚", style = MaterialTheme.typography.bodyMedium)
@@ -156,6 +150,7 @@ private fun CardsStep(vm: TriageViewModel) {
             card = card,
             today = vm.day,
             onDue = { due -> vm.changeDue(card, due); tapped = null },
+            onOpenTask = { tapped = null; onOpenTask(card.task.id) },
             onDismiss = { tapped = null },
         )
     }
@@ -268,33 +263,18 @@ private fun TaskCard(card: TriageCard, modifier: Modifier = Modifier) {
 
 // ---------- タップの操作（期限の変更・期限を外して寝かせる） ----------
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CardActionsDialog(card: TriageCard, today: LocalDate, onDue: (LocalDate?) -> Unit, onDismiss: () -> Unit) {
+private fun CardActionsDialog(
+    card: TriageCard,
+    today: LocalDate,
+    onDue: (LocalDate?) -> Unit,
+    onOpenTask: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     var picking by remember { mutableStateOf(false) }
     var confirmUnset by remember { mutableStateOf(false) }
     if (picking) {
-        val todayMillis = today.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = today.plus(DatePeriod(days = 1)).atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds(),
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis >= todayMillis
-            },
-        )
-        DatePickerDialog(
-            onDismissRequest = { picking = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        state.selectedDateMillis?.let {
-                            onDue(Instant.fromEpochMilliseconds(it).toLocalDateTime(TimeZone.UTC).date)
-                        }
-                    },
-                    enabled = state.selectedDateMillis != null,
-                ) { Text("この日にする") }
-            },
-            dismissButton = { TextButton(onClick = { picking = false }) { Text("やめる") } },
-        ) { DatePicker(state) }
+        DuePickerDialog(today, onPick = { onDue(it) }, onDismiss = { picking = false })
         return
     }
     AlertDialog(
@@ -313,6 +293,8 @@ private fun CardActionsDialog(card: TriageCard, today: LocalDate, onDue: (LocalD
                     if (card.task.due != null) {
                         TextButton(onClick = { confirmUnset = true }) { Text("期限を外して寝かせる…") }
                     }
+                    HorizontalDivider()
+                    TextButton(onClick = onOpenTask) { Text("タスクの詳細を開く") }
                 }
             }
         },
@@ -326,12 +308,12 @@ private fun CardActionsDialog(card: TriageCard, today: LocalDate, onDue: (LocalD
 // ---------- 待ちの一覧（要件 2「待ちの一覧」: スワイプなし、OK だけ。期限切れは赤） ----------
 
 @Composable
-private fun WaitingStep(vm: TriageViewModel, onClose: () -> Unit) {
+private fun WaitingStep(vm: TriageViewModel, onOpenTask: (String) -> Unit, onClose: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Text("待ち ${vm.waiting.size} 件", style = MaterialTheme.typography.titleMedium)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(vm.waiting, key = { it.id }) { t ->
-                WaitingRow(t, vm.day, onUnwait = { vm.unwait(t) }, onReject = { vm.rejectUnwait(t) })
+                WaitingRow(t, vm.day, onOpen = { onOpenTask(t.id) }, onUnwait = { vm.unwait(t) }, onReject = { vm.rejectUnwait(t) })
                 HorizontalDivider()
             }
         }
@@ -342,10 +324,10 @@ private fun WaitingStep(vm: TriageViewModel, onClose: () -> Unit) {
 }
 
 @Composable
-private fun WaitingRow(t: TaskView, today: LocalDate, onUnwait: () -> Unit, onReject: () -> Unit) {
+private fun WaitingRow(t: TaskView, today: LocalDate, onOpen: () -> Unit, onUnwait: () -> Unit, onReject: () -> Unit) {
     val overdue = t.due?.let { runCatching { LocalDate.parse(it) < today }.getOrDefault(false) } == true
     val color = if (overdue) MaterialTheme.colorScheme.error else Color.Unspecified
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(t.title, style = MaterialTheme.typography.bodyLarge, color = color)
         val days = t.waitDays?.let { "${it}日" } ?: ""
         Text("${t.wait?.what ?: ""}　$days" + (t.due?.let { "　期限 $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = color)
@@ -362,34 +344,26 @@ private fun WaitingRow(t: TaskView, today: LocalDate, onUnwait: () -> Unit, onRe
 // ---------- 終わり ----------
 
 @Composable
-private fun EndStep(vm: TriageViewModel, onClose: () -> Unit) {
+private fun EndStep(vm: TriageViewModel, pending: Int, onRetry: () -> Unit, onClose: () -> Unit) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("おわり", style = MaterialTheme.typography.headlineSmall)
         Text("振り分けた ${vm.sortedCount} 枚・今日やる ${vm.planCount} 件")
-        if (vm.failed.isNotEmpty()) {
-            Text("⚠ 送れていない ${vm.failed.size} 件。この画面を閉じると失われる", color = MaterialTheme.colorScheme.error)
-            Button(onClick = vm::retryFailed) { Text("もう一度送る") }
+        if (pending > 0) {
+            Text("送信待ち $pending 件。つながったら自動で送る（閉じてもよい）")
+            OutlinedButton(onClick = onRetry) { Text("今すぐ送る") }
         }
         Spacer(Modifier.weight(1f))
-        Button(onClick = onClose, modifier = Modifier.fillMaxWidth(), enabled = vm.sending == 0) {
-            Text(if (vm.sending == 0) "今日へ戻る" else "送っています…")
-        }
+        Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("今日へ戻る") }
     }
 }
 
 /** 下に、送っている・送れなかった・食い違いの知らせを出す */
 @Composable
 private fun SendStatus(vm: TriageViewModel) {
-    if (vm.sending == 0 && vm.failed.isEmpty() && vm.notices.isEmpty()) return
+    if (vm.sending == 0 && vm.queued == 0 && vm.notices.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (vm.sending > 0) Text("送っています（${vm.sending}）", style = MaterialTheme.typography.bodySmall)
-        if (vm.failed.isNotEmpty()) {
-            Text(
-                "送れていない ${vm.failed.size} 件（${vm.failed.last().label}）",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+        if (vm.queued > 0) Text("つながらないので送信待ちに入れた（${vm.queued}）", style = MaterialTheme.typography.bodySmall)
         vm.notices.takeLast(3).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
