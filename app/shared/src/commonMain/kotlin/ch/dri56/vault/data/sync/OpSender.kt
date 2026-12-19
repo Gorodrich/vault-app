@@ -3,6 +3,7 @@ package ch.dri56.vault.data.sync
 import ch.dri56.vault.data.api.ActionBody
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DueBody
+import ch.dri56.vault.data.api.NoteBody
 import ch.dri56.vault.data.api.PlanBody
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
@@ -44,6 +45,8 @@ sealed class Op(val label: String) {
     class RejectUnwait(val task: TaskView) : Op("「${task.title}」の待ち解除候補を退ける")
     class RejectCandidate(val task: TaskView) : Op("「${task.title}」の完了候補を却下")
     class TriageDone(val day: LocalDate, val kind: String) : Op("振り分けを終えた印")
+    /** 一言を日次ノートの「## 手動」欄に足す（day は書いた時点の活動日） */
+    class Note(val day: LocalDate, val text: String) : Op("一言「${text.lineSequence().first().take(20)}」")
 }
 
 private fun actionLabel(action: String) = when (action) {
@@ -67,6 +70,7 @@ private fun Op.toEntry(seq: Long): OutboxEntry {
         is Op.RejectUnwait -> Triple("DELETE", "/v1/tasks/${task.id}/unwait-candidate", null)
         is Op.RejectCandidate -> Triple("DELETE", "/v1/tasks/${task.id}/candidate", null)
         is Op.TriageDone -> Triple("PUT", "/v1/days/$day/triage/$kind", null)
+        is Op.Note -> Triple("POST", "/v1/days/$day/notes", json.encodeToString(NoteBody(text, at)))
     }
     return OutboxEntry(opId = key, method = method, path = path, body = body, at = at, label = label, seq = seq)
 }

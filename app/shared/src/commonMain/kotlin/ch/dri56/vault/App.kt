@@ -88,6 +88,7 @@ fun App(container: AppContainer) {
                     TodayScreen(
                         container,
                         onOpenSettings = { navController.navigate(SettingsRoute) },
+                        onOpenTask = { navController.navigate(TaskRoute(it)) },
                         onOpenTriage = { navController.navigate(TriageRoute()) },
                         onOpenWaiting = { navController.navigate(TriageRoute(waitingOnly = true)) },
                     )

@@ -1,5 +1,24 @@
 package ch.dri56.vault.ui.today
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.draw.alpha
+import ch.dri56.vault.data.api.TaskView
+import ch.dri56.vault.data.sync.Op
+import ch.dri56.vault.data.sync.OpSender
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,19 +59,44 @@ sealed interface SummaryState {
     data class Failed(val message: String) : SummaryState
 }
 
-class TodayViewModel(private val api: VaultApi) : ViewModel() {
+class TodayViewModel(private val api: VaultApi, private val sender: OpSender) : ViewModel() {
     var day by mutableStateOf(activityDay())
         private set
     var summary by mutableStateOf<SummaryState>(SummaryState.Loading)
         private set
     private var job: Job? = null
 
+    /** 帯で済みにしたタスク（その日の間は薄くして残す。タイムラインのブロックと同じ決まり）。API の plan_tasks は未完了だけなので、ここで持つ */
+    val doneTasks = mutableStateMapOf<String, TaskView>()
+
+    /** 一言の入力欄 */
+    val note = TextFieldState()
+    /** 直前の一言の結果 */
+    var noteMessage by mutableStateOf<String?>(null)
+        private set
+
+    init {
+        // 送信待ちが空になったら（振り分けの plan などが届いたら）読み直す
+        viewModelScope.launch {
+            sender.pendingCount.distinctUntilChanged().drop(1).filter { it == 0 }.collect { refresh() }
+        }
+    }
+
+    /** 帯に出すもの: plan の順に、未完了（API）と、この画面で済みにしたもの */
+    fun band(s: DaySummary): List<TaskView> {
+        val open = s.planTasks.associateBy { it.id }
+        return s.plan.mapNotNull { open[it] ?: doneTasks[it] }
+    }
+
     /** 画面に戻るたびに呼ぶ。朝4時をまたいだら日付も進む */
     fun refresh() {
         job?.cancel()
         job = viewModelScope.launch {
             val d = activityDay()
-            if (d != day) summary = SummaryState.Loading
+            if (d != day) {
+                summary = SummaryState.Loading
+                doneTasks.clear()
+            }
             day = d
             summary = when (val r = api.daySummary(d)) {
                 is ApiResult.Ok -> SummaryState.Loaded(r.value)
@@ -62,16 +106,50 @@ class TodayViewModel(private val api: VaultApi) : ViewModel() {
             }
         }
     }
+
+    /** 帯の長押し: 済み */
+    fun markDone(task: TaskView) {
+        doneTasks[task.id] = task
+        viewModelScope.launch {
+            when (val r = sender.submit(Op.Action(task, "done")).await()) {
+                is ApiResult.Conflict -> noteMessage = "「${task.title}」: ${r.message}"
+                is ApiResult.Failure -> if (!r.retryable) {
+                    doneTasks -= task.id
+                    noteMessage = "「${task.title}」: ${r.message}"
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /** 一言を送る。日付は書いた時点の活動日、時刻は API が at から HH:MM にする */
+    fun sendNote() {
+        val text = note.text.toString().trim()
+        if (text.isEmpty()) return
+        note.clearText()
+        val op = Op.Note(activityDay(), text)
+        noteMessage = "送っています…"
+        viewModelScope.launch {
+            noteMessage = when (val r = sender.submit(op).await()) {
+                is ApiResult.Ok -> "一言を足した"
+                is ApiResult.Failure ->
+                    if (r.retryable) "つながらないので送信待ちに入れた（つながったら送る）" else "送れなかった: ${r.message}\n「$text」"
+                ApiResult.NotConfigured -> "送信待ちに入れた（設定で接続を入れると送る）"
+                is ApiResult.Conflict -> "送れなかった: ${r.message}"
+            }
+        }
+    }
 }
 
 @Composable
 fun TodayScreen(
     container: AppContainer,
     onOpenSettings: () -> Unit,
+    onOpenTask: (String) -> Unit,
     onOpenTriage: () -> Unit,
     onOpenWaiting: () -> Unit,
 ) {
-    val vm = viewModel { TodayViewModel(container.api) }
+    val vm = viewModel { TodayViewModel(container.api, container.sender) }
     LifecycleResumeEffect(Unit) {
         vm.refresh()
         container.sender.kick()   // 送信待ちがあれば送ってみる
@@ -85,6 +163,76 @@ fun TodayScreen(
         }
         OutboxLine(container)
         SummaryLine(vm.summary, onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting)
+        // 「今日やる」の帯（タイムラインを作るまでは、ここが今日タブの主）
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            (vm.summary as? SummaryState.Loaded)?.let { PlanBand(it.summary, vm.band(it.summary), vm.doneTasks.keys, onOpenTask, vm::markDone) }
+        }
+        NoteInput(vm)
+    }
+}
+
+/**
+ * 「今日やる」の帯（要件 2 の今日タブ）。plan のうち未完了のもの。
+ * タップでタスクの詳細、長押しで済み（タイムラインのブロックと同じ操作）。済みにしたものは薄くして残す。
+ * タイムラインを作ったら、ここは「まだ時間に置いていないもの」だけになる。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PlanBand(
+    s: DaySummary,
+    tasks: List<TaskView>,
+    doneIds: Set<String>,
+    onOpenTask: (String) -> Unit,
+    onDone: (TaskView) -> Unit,
+) {
+    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+        Text("今日やる ${tasks.size - tasks.count { it.id in doneIds }}", style = MaterialTheme.typography.titleMedium)
+        if (tasks.isEmpty()) {
+            Text(
+                if (s.morningDone) "今日やるものは決めていない" else "朝の振り分けで、右にスワイプしたものがここに出る",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            return@Column
+        }
+        Text("タップで詳細・長押しで済み", style = MaterialTheme.typography.labelSmall)
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(tasks, key = { it.id }) { t ->
+                val done = t.id in doneIds
+                Column(
+                    Modifier.fillMaxWidth()
+                        .alpha(if (done) 0.4f else 1f)
+                        .combinedClickable(
+                            onClick = { onOpenTask(t.id) },
+                            onLongClick = { if (!done) onDone(t) },
+                            onLongClickLabel = "済みにする",
+                        )
+                        .padding(vertical = 10.dp),
+                ) {
+                    Text((if (done) "✓ " else "") + t.title, style = MaterialTheme.typography.bodyLarge)
+                    val sub = listOfNotNull(t.due?.let { "期限 $it" }, t.project?.let { "📁 $it" })
+                    if (sub.isNotEmpty()) Text(sub.joinToString("・"), style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+/** 一言の入力欄（画面の下に固定）。日次ノートの「## 手動」欄に HH:MM 本文 で足す（要件 2 の日記タブ） */
+@Composable
+private fun NoteInput(vm: TodayViewModel) {
+    Column(Modifier.fillMaxWidth().imePadding().padding(top = 4.dp)) {
+        vm.noteMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                state = vm.note,
+                placeholder = { Text("一言") },
+                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = vm::sendNote, enabled = vm.note.text.isNotBlank()) { Text("送る") }
+        }
     }
 }
 

@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * GET /v1/days/{date}/summary の応答（server/src/vault_api/routers/days.py の summary）。
- * 今はまだ使わない項目（plan_tasks など）は読まない。使うときに足す。
+ * 今はまだ使わない項目は読まない。使うときに足す。
  */
 @Serializable
 data class DaySummary(
@@ -21,6 +21,8 @@ data class DaySummary(
     val auto: String = "",
     val plan: List<String> = emptyList(),
     val hold: List<String> = emptyList(),
+    /** 「今日やる」の帯（plan のうち未完了のもの、plan の順） */
+    @SerialName("plan_tasks") val planTasks: List<TaskView> = emptyList(),
     @SerialName("morning_done") val morningDone: Boolean = false,
     @SerialName("night_done") val nightDone: Boolean = false,
 )
@@ -63,6 +65,10 @@ data class TaskView(
 /** kind は done・cancelled・reopen、at は ISO 8601 */
 @Serializable
 data class TaskEvent(val kind: String, val at: String)
+
+/** POST /v1/days/{date}/notes（一言。at は書いた時刻） */
+@Serializable
+internal data class NoteBody(val text: String, val at: String? = null)
 
 @Serializable
 internal data class WaitBody(val what: String, val at: String? = null)

@@ -33,6 +33,7 @@ class ModelsTest {
         )
         assertEquals(2, s.dueSoon)
         assertEquals(true, s.morningDone)
+        assertEquals("abc123", s.planTasks.single().id)
     }
 
     @Test
