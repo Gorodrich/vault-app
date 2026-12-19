@@ -288,14 +288,18 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, d: DiaryResponse, o
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NoteRow(n: DiaryNote, onLongClick: () -> Unit) {
+    // 習慣の値の訂正の行（API が足した「訂正: 気分 4」など）は薄く小さく出す。長押しで消せる（試験の片付けもここで）
+    val fix = isHabitFix(n)
     Row(
         Modifier.fillMaxWidth()
+            .alpha(if (fix) 0.5f else 1f)
             .combinedClickable(onClick = {}, onLongClick = onLongClick, onLongClickLabel = "直す・消す")
-            .padding(vertical = 8.dp),
+            .padding(vertical = if (fix) 4.dp else 8.dp),
     ) {
         Text(n.time ?: "", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(48.dp))
         Column(Modifier.weight(1f)) {
-            Text(n.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            if (fix) Text(n.text, style = MaterialTheme.typography.bodySmall)
+            else Text(n.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             if (n.processed) Text("日記に反映済み", style = MaterialTheme.typography.labelSmall, modifier = Modifier.alpha(0.6f))
         }
     }

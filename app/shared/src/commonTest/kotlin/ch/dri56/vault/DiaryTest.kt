@@ -6,6 +6,7 @@ import ch.dri56.vault.data.api.DoneTask
 import ch.dri56.vault.data.api.Habits
 import ch.dri56.vault.ui.diary.DiaryItem
 import ch.dri56.vault.ui.diary.buildTimeline
+import ch.dri56.vault.ui.diary.isHabitFix
 import ch.dri56.vault.ui.diary.minutesInDay
 import ch.dri56.vault.ui.diary.normalizeTime
 import ch.dri56.vault.ui.triage.missingHabits
@@ -55,15 +56,15 @@ class DiaryTest {
         )
     }
 
-    /** 習慣の値の訂正の行（API が足す）は列に出さない。「訂正: 「〜」を消す」は一言として出す */
+    /** 習慣の値の訂正の行（API が足す）も列に並べ（画面で薄く出して長押しで消せる）、isHabitFix で見分ける */
     @Test
-    fun timelineHidesHabitFixes() {
+    fun timelineKeepsHabitFixesAndMarksThem() {
         val base = json.decodeFromString<DiaryResponse>(sample)
         val fixes = listOf("訂正: 起床 07:30", "訂正: 気分 なし", "訂正: 勉強 1.5h", "訂正: 「昼」を消す")
             .mapIndexed { i, t -> DiaryNote(3 + i, "14:0$i", t, false, "14:0$i $t") }
-        val notes = buildTimeline(base.copy(notes = base.notes + fixes))
-            .filterIsInstance<DiaryItem.Note>().map { it.note.text.lineSequence().first() }
-        assertEquals(listOf("朝ごはん", "時刻のない一言", "昼", "訂正: 「昼」を消す"), notes)
+        val notes = buildTimeline(base.copy(notes = base.notes + fixes)).filterIsInstance<DiaryItem.Note>().map { it.note }
+        assertEquals(7, notes.size)
+        assertEquals(listOf("訂正: 起床 07:30", "訂正: 気分 なし", "訂正: 勉強 1.5h"), notes.filter(::isHabitFix).map { it.text })
     }
 
     /** 夜の締めで聞くのは、まだ入っていない気分・運動・勉強だけ（起床・就寝・睡眠は聞かない） */

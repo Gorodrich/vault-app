@@ -3,7 +3,8 @@
 - 一言は日次ノートの「## 手動」欄の項目（diary スキルの「項目の単位」と同じ切り方）。行は手動欄の中の順番で指し、
   読んだときの形（raw）を一緒に送らせて、ほかで書き換えられていたら 409 にする。
 - 習慣の値は frontmatter（構築方針 4.3 の形）。直したときは手動欄にも「HH:MM 訂正: 起床 07:30」「訂正: 気分 4」
-  「訂正: 運動 あり／なし」「訂正: 勉強 3h」を足し、消したときは「訂正: 〜 なし」を足す（構築方針 決定事項42）。
+  「訂正: 運動 あり／なし」「訂正: 勉強 3h」を足す（構築方針 決定事項42）。消したときは、手動欄の末尾に反映前の同じ値の
+  訂正の行があればそれを消すだけにし（diary が計算する値に戻る）、なければ「訂正: 〜 なし」を足す（2026-12-20 案A）。
   diary スキルは反映のたびに値を手動欄と Health Sync の CSV から計算し直し、「訂正」をそれより優先するため。
   睡眠時間は直させない（diary が就寝と起床から計算する）。
 """
@@ -188,10 +189,10 @@ def patch_habits(day: dt.date, body: HabitsBody, request: Request, ctx: Ctx = De
         else:
             values[k] = str(v)
     at = (body.at or dt.datetime.now(JST)).astimezone(JST)
-    manual = [f"{at:%H:%M} 訂正: {label} {_fix_value(k, getattr(body, k))}"
-              for k, label in HABIT_FIX_LABELS.items() if k in sent]
+    fixes = [(label, f"{at:%H:%M} 訂正: {label} {_fix_value(k, getattr(body, k))}", getattr(body, k) is None)
+             for k, label in HABIT_FIX_LABELS.items() if k in sent]
 
     def run():
-        raw = ctx.vault.write_habits(day, values, manual)
-        return 200, {"date": day.isoformat(), "habits": habits_json(raw), "notes_added": manual}
+        raw, added = ctx.vault.write_habits(day, values, fixes)
+        return 200, {"date": day.isoformat(), "habits": habits_json(raw), "notes_added": added}
     return write_op(ctx, request, run)

@@ -188,19 +188,24 @@ def manual_entries(text: str) -> list[ManualEntry]:
     return out
 
 
-def _drop_trailing_fixes(text: str, labels: set[str]) -> str:
-    """手動欄の末尾に続く、反映前の習慣の値の訂正の行（API が足したもの）のうち、labels のものを消す。"""
+def _drop_trailing_fixes(text: str, labels: set[str]) -> tuple[str, set[str]]:
+    """手動欄の末尾に続く、反映前の習慣の値の訂正の行（API が足したもの）のうち、labels のものを消す。
+
+    返り値: (消した後の本文, 行を消した名前)。
+    """
     lines = text.split("\n")
     drop: list[ManualEntry] = []
+    dropped: set[str] = set()
     for e in reversed(manual_entries(text)):
         m = FIX_RE.match(e.raw)
         if e.processed or len(e.lines) > 1 or not m:
             break
         if m.group(1) in labels:
             drop.append(e)
+            dropped.add(m.group(1))
     for e in drop:   # 後ろから消すので、前の項目の行番号はずれない
         del lines[e.start:e.end]
-    return "\n".join(lines)
+    return "\n".join(lines), dropped
 
 
 def entry_lines(time: str | None, body: str) -> list[str]:
@@ -356,12 +361,16 @@ class Vault:
                 return "ok", None
             return "ok", manual_entries("\n".join(lines))[index].view()
 
-    def write_habits(self, d: dt.date, values: dict[str, str], manual: list[str] | None = None) -> dict[str, str]:
-        """frontmatter の習慣の値を書く（values は書く形の文字列。"" で空にする）。書いた後の習慣の値を返す。
+    def write_habits(self, d: dt.date, values: dict[str, str],
+                     fixes: list[tuple[str, str, bool]] | None = None) -> tuple[dict[str, str], list[str]]:
+        """frontmatter の習慣の値を書く（values は書く形の文字列。"" で空にする）。
 
-        manual があれば、同じロックの中で「## 手動」欄の末尾に足す（「HH:MM 訂正: 気分 4」など。構築方針 決定事項42）。
-        手動欄の末尾に続いている、反映前の同じ値の訂正の行は、足す前に消す（勉強の −／＋ を続けて押しても行が増えないように。
-        diary は下の訂正を使うので、消さなくても結果は同じ）。
+        fixes は (名前, 「HH:MM 訂正: 気分 4」の行, 消したか)。同じロックの中で「## 手動」欄を直す（構築方針 決定事項42）:
+        - 手動欄の末尾に続いている、反映前の同じ名前の訂正の行は消す（勉強の −／＋ を続けて押しても行が増えないように。
+          diary は下の訂正を使うので、消しても結果は同じ）。
+        - 直したときは、そのあと行を足す。消したときは、消せる行があればそれだけにして足さない（diary が計算する値に戻る）。
+          なければ「訂正: 〜 なし」を足す（2026-12-20 本人の案A）。
+        返り値: (書いた後の習慣の値, 足した行)。
         """
         p = self.note_path(d)
         with self.lock, self.tc.file_lock(p):
@@ -369,13 +378,16 @@ class Vault:
             text = read_text(p)
             for k, v in values.items():
                 text = set_fm_scalar(text, k, v)
-            if manual:
-                text = _drop_trailing_fixes(text, {m.group(1) for m in map(FIX_RE.match, manual) if m})
-                if "## 手動" not in text:
-                    text = text.rstrip("\n") + "\n\n## 手動\n"
-                text = text.rstrip("\n") + "\n" + "\n".join(manual) + "\n"
+            added: list[str] = []
+            if fixes:
+                text, dropped = _drop_trailing_fixes(text, {label for label, _, _ in fixes})
+                added = [line for label, line, cleared in fixes if not (cleared and label in dropped)]
+                if added:
+                    if "## 手動" not in text:
+                        text = text.rstrip("\n") + "\n\n## 手動\n"
+                    text = text.rstrip("\n") + "\n" + "\n".join(added) + "\n"
             p.write_text(text, encoding="utf-8")
-            return {k: fm_scalar(text, k) for k in HABIT_KEYS}
+            return {k: fm_scalar(text, k) for k in HABIT_KEYS}, added
 
     # ---------- group ----------
     def group_rules(self) -> list[tuple[str, list[str]]]:

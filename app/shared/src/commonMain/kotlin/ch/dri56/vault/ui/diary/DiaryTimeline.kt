@@ -35,13 +35,14 @@ private val HABIT_FIX = Regex("""^訂正:\s*(起床|就寝|気分|運動|勉強)
 
 /**
  * 習慣の値の訂正の行（日記タブで値を直すと API が手動欄に足す「訂正: 気分 4」など。構築方針 決定事項42）。
- * 値は上の習慣の欄に出ているので、列には出さない。「訂正: 「〜」を消す」は一言として出す。
+ * 列には薄く出し、長押しで消せるようにする（2026-12-20 obsidian 側と合意。初めは出さなかった）。
+ * 「訂正: 「〜」を消す」は普通の一言として出す。
  */
 internal fun isHabitFix(n: DiaryNote): Boolean = HABIT_FIX.matches(n.text)
 
 /**
  * 一言と自動の記録を1本の列にする。
- * - 習慣の値の訂正の行は出さない（isHabitFix）。
+ * - 習慣の値の訂正の行も一言として並べる（画面で薄く出す。isHabitFix）。
  * - 時刻のない一言は、書かれた位置のまま（直前の一言の時刻に続けて）置く。先頭なら一番上。
  * - 自動の記録: 起床・済ませたタスク・就寝。時刻のないタスク（Discord のボタンなどで済ませたもの）は最後にまとめる。
  * - 同じ時刻なら一言を先にする。
@@ -53,7 +54,6 @@ fun buildTimeline(d: DiaryResponse): List<DiaryItem> {
     var order = 0
     var lastKey = -1
     for (n in d.notes) {
-        if (isHabitFix(n)) continue
         val k = minutesInDay(n.time) ?: lastKey
         lastKey = k
         out += Keyed(k, order++, DiaryItem.Note(n))
