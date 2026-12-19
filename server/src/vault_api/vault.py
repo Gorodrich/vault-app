@@ -18,6 +18,11 @@ from pathlib import Path
 FM_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n", re.S)
 COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 AUTO_RE = re.compile(r"^## 自動[ \t]*\r?\n(.*?)(?=^## |\Z)", re.S | re.M)
+DIARY_RE = re.compile(r"^## 日記[ \t]*\r?\n(.*?)(?=^## |\Z)", re.S | re.M)
+NOTE_TIME_RE = re.compile(r"^(\d{1,2}:\d{2})[ \t]+(.*)$")
+DONE_FLAG = "#処理済み"   # status.DONE_FLAG と同じ。diary スキルが反映した項目の1行目の末尾に付ける
+HABIT_KEYS = ("wake", "bedtime", "sleep", "exercise", "study_h", "mood")   # status.HABITS と同じ順
+FALSE_WORDS = ("false", "no", "0", "いいえ", "×")   # status.TRUE_WORDS の反対
 CURRENT_RE = re.compile(r"^# 現状[ \t]*\r?\n(.*?)(?=^# |\Z)", re.S | re.M)
 MILESTONE_SECTION_RE = re.compile(r"^# 締切・マイルストーン[ \t]*\r?\n(.*?)(?=^# |\Z)", re.S | re.M)
 GROUP_SECTION_RE = re.compile(r"^## group[ \t]*\r?\n(.*?)(?=^## |\Z)", re.S | re.M)
@@ -88,6 +93,105 @@ def set_fm_list(text: str, key: str, values: list[str]) -> str:
     if not found:
         out.append(new_line)
     return text[:m.start(1)] + "\n".join(out) + text[m.end(1):]
+
+
+def fm_scalar(text: str, key: str) -> str:
+    """frontmatter の key の値（引用符は外す）。キーがない・空なら ""。"""
+    m = FM_RE.match(text)
+    if not m:
+        return ""
+    km = re.search(rf"^{re.escape(key)}:[ \t]*(.*)$", m.group(1), re.M)
+    return km.group(1).strip().strip("'\"") if km else ""
+
+
+def set_fm_scalar(text: str, key: str, value: str) -> str:
+    """frontmatter の key を `key: value` に置き換える（なければ末尾に足す）。value は書く形のまま（"" で空にする）。"""
+    m = FM_RE.match(text)
+    if not m:
+        raise ValueError("frontmatter がない")
+    new_line = f"{key}: {value}" if value != "" else f"{key}:"
+    lines = m.group(1).split("\n")
+    for i, line in enumerate(lines):
+        if re.match(rf"^{re.escape(key)}:", line):
+            lines[i] = new_line
+            break
+    else:
+        lines.append(new_line)
+    return text[:m.start(1)] + "\n".join(lines) + text[m.end(1):]
+
+
+@dataclass
+class ManualEntry:
+    """「## 手動」欄の1項目（diary スキルの「項目の単位」: 字下げのない空でない行＋すぐ下の字下げした続きの行）。"""
+    index: int        # 手動欄の中での順番（0から）
+    start: int        # ノート全体の行番号（0から）
+    end: int          # 最後の行の次の行番号
+    lines: list[str]
+
+    @property
+    def processed(self) -> bool:
+        return self.lines[0].rstrip().endswith(DONE_FLAG)
+
+    @property
+    def raw(self) -> str:
+        """照合に使う形。#処理済み は外す（API が読んでからアプリが直すまでの間に diary が付けても食い違いにしない）。"""
+        first = self.lines[0].rstrip()
+        if first.endswith(DONE_FLAG):
+            first = first[: -len(DONE_FLAG)].rstrip()
+        return "\n".join([first] + [l.rstrip() for l in self.lines[1:]])
+
+    def view(self) -> dict:
+        first = self.raw.split("\n")[0]
+        tm = NOTE_TIME_RE.match(first)
+        time, head = (tm.group(1), tm.group(2)) if tm else (None, first)
+        rest = [l.strip() for l in self.lines[1:] if l.strip()]
+        return {"index": self.index, "time": time, "text": "\n".join([head] + rest),
+                "processed": self.processed, "raw": self.raw}
+
+
+def manual_entries(text: str) -> list[ManualEntry]:
+    """「## 手動」欄の項目と、ノートの中の位置。コメント（<!-- -->）と見出しの行は項目にしない。"""
+    lines = text.split("\n")
+    try:
+        head = next(i for i, l in enumerate(lines) if re.match(r"^## 手動[ \t]*\r?$", l))
+    except StopIteration:
+        return []
+    out: list[ManualEntry] = []
+    in_comment = False
+    i = head + 1
+    while i < len(lines):
+        line = lines[i].rstrip("\r")
+        if line.startswith("## "):
+            break
+        if in_comment:
+            in_comment = "-->" not in line
+            i += 1
+            continue
+        if line.lstrip().startswith("<!--"):
+            in_comment = "-->" not in line
+            i += 1
+            continue
+        if not line.strip() or line.startswith("#") and re.match(r"^#{1,6} ", line):
+            i += 1
+            continue
+        if line[0].isspace():   # 続きの行。前の項目がなければ（欄の先頭の字下げ）飛ばす
+            if out and out[-1].end == i:
+                out[-1].lines.append(line)
+                out[-1].end = i + 1
+            i += 1
+            continue
+        out.append(ManualEntry(len(out), i, i + 1, [line]))
+        i += 1
+    return out
+
+
+def entry_lines(time: str | None, body: str) -> list[str]:
+    """本文（複数行あり）を手動欄の行にする。2行目以降は字下げ（POST notes と同じ）。"""
+    parts = [l.rstrip() for l in body.splitlines() if l.strip()]
+    if not parts:
+        raise ValueError("本文が空")
+    first = f"{time} {parts[0]}" if time else parts[0]
+    return [first] + [f"  {l.strip()}" for l in parts[1:]]
 
 
 def section_body(regex: re.Pattern, text: str) -> str:
@@ -194,6 +298,63 @@ class Vault:
     def auto_section(self, d: dt.date) -> str:
         text = self.read_note(d)
         return section_body(AUTO_RE, text) if text else ""
+
+    # ---------- 日記（requirements 2節の日記タブ） ----------
+    def diary_parts(self, d: dt.date) -> dict | None:
+        """日次ノートの日記に使う部分。ノートがなければ None。"""
+        text = self.read_note(d)
+        if text is None:
+            return None
+        return {
+            "summary": fm_scalar(text, "summary"),
+            "habits": {k: fm_scalar(text, k) for k in HABIT_KEYS},
+            "diary": section_body(DIARY_RE, text),
+            "notes": [e.view() for e in manual_entries(text)],
+        }
+
+    def change_note(self, d: dt.date, index: int, raw: str, new_lines: list[str] | None) -> tuple[str, dict | None]:
+        """手動欄の index 番目の項目を new_lines に置き換える（None なら消す）。
+
+        返り値: ("ok", 書いた後の項目) / ("missing", None) / ("changed", 今の項目) / ("processed", 今の項目)。
+        raw（読んだときの形）と今の形が違えば書かない（ほかで書き換えられた）。消すのは反映前の項目だけ。
+        """
+        p = self.note_path(d)
+        with self.lock, self.tc.file_lock(p):   # routine_bot の append_manual と同じロック
+            if not p.exists():
+                return "missing", None
+            text = read_text(p)
+            entries = manual_entries(text)
+            if index >= len(entries):
+                return "missing", None
+            e = entries[index]
+            if e.raw != raw:
+                return "changed", e.view()
+            if new_lines is None and e.processed:
+                return "processed", e.view()
+            lines = text.split("\n")
+            lines[e.start:e.end] = new_lines or []
+            p.write_text("\n".join(lines), encoding="utf-8")
+            if new_lines is None:
+                return "ok", None
+            return "ok", manual_entries("\n".join(lines))[index].view()
+
+    def write_habits(self, d: dt.date, values: dict[str, str], manual: list[str] | None = None) -> dict[str, str]:
+        """frontmatter の習慣の値を書く（values は書く形の文字列。"" で空にする）。書いた後の習慣の値を返す。
+
+        manual があれば、同じロックの中で「## 手動」欄の末尾に足す（起床・就寝の「訂正: 〜」）。
+        """
+        p = self.note_path(d)
+        with self.lock, self.tc.file_lock(p):
+            self.ensure_note(d)
+            text = read_text(p)
+            for k, v in values.items():
+                text = set_fm_scalar(text, k, v)
+            if manual:
+                if "## 手動" not in text:
+                    text = text.rstrip("\n") + "\n\n## 手動\n"
+                text = text.rstrip("\n") + "\n" + "\n".join(manual) + "\n"
+            p.write_text(text, encoding="utf-8")
+            return {k: fm_scalar(text, k) for k in HABIT_KEYS}
 
     # ---------- group ----------
     def group_rules(self) -> list[tuple[str, list[str]]]:

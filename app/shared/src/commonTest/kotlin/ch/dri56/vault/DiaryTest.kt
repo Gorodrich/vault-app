@@ -1,0 +1,71 @@
+package ch.dri56.vault
+
+import ch.dri56.vault.data.api.DiaryResponse
+import ch.dri56.vault.data.api.DoneTask
+import ch.dri56.vault.data.api.Habits
+import ch.dri56.vault.ui.diary.DiaryItem
+import ch.dri56.vault.ui.diary.buildTimeline
+import ch.dri56.vault.ui.diary.minutesInDay
+import ch.dri56.vault.ui.diary.normalizeTime
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+
+class DiaryTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** server の試験（tests/test_api.py の NOTE_1220）で GET /v1/days/2026-12-20/diary が返したもの（2026-12-20） */
+    private val sample = """
+        {"date": "2026-12-20", "exists": true, "summary": "", "habits": {"wake": "09:05", "bedtime": null, "sleep": 7.1, "exercise": true, "study_h": 2.5, "mood": 3, "raw": {"wake": "09:05", "bedtime": "", "sleep": "7.1", "exercise": "true", "study_h": "2.5", "mood": "3"}}, "diary": "### 流れ\n- 09:05 起床", "notes": [{"index": 0, "time": "09:10", "text": "朝ごはん\n続きの行", "processed": true, "raw": "09:10 朝ごはん\n  続きの行"}, {"index": 1, "time": null, "text": "時刻のない一言", "processed": false, "raw": "時刻のない一言"}, {"index": 2, "time": "12:00", "text": "昼", "processed": false, "raw": "12:00 昼"}], "done_tasks": [{"id": "near01", "title": "近い期限", "time": "13:30"}]}
+    """
+
+    @Test
+    fun readsDiary() {
+        val d = json.decodeFromString<DiaryResponse>(sample)
+        assertEquals(Habits(wake = "09:05", sleep = 7.1, exercise = true, studyH = 2.5, mood = 3), d.habits)
+        assertEquals(3, d.notes.size)
+        assertEquals("09:10 朝ごはん\n  続きの行", d.notes[0].raw)
+        assertTrue(d.notes[0].processed)
+        assertNull(d.notes[1].time)
+        assertEquals("13:30", d.doneTasks.single().time)
+    }
+
+    @Test
+    fun timelineMixesNotesAndAutoRecords() {
+        val d = json.decodeFromString<DiaryResponse>(sample).let {
+            it.copy(
+                habits = it.habits.copy(bedtime = "01:15"),
+                doneTasks = it.doneTasks + DoneTask("x1", "ボタンで済ませた", null),
+            )
+        }
+        val labels = buildTimeline(d).map {
+            when (it) {
+                is DiaryItem.Note -> "一言:" + it.note.text.lineSequence().first()
+                is DiaryItem.Auto -> it.mark + it.text
+            }
+        }
+        // 起床 09:05 → 09:10 の一言 → 時刻のない一言（書かれた位置のまま）→ 12:00 → 13:30 の済み → 就寝 01:15（日付をまたぐので後ろ）→ 時刻のない済み
+        assertEquals(
+            listOf("☀起床", "一言:朝ごはん", "一言:時刻のない一言", "一言:昼", "✓近い期限", "☾就寝", "✓ボタンで済ませた"),
+            labels,
+        )
+    }
+
+    @Test
+    fun minutesWrapAtFour() {
+        assertEquals(9 * 60 + 5, minutesInDay("09:05"))
+        assertEquals(24 * 60 + 75, minutesInDay("01:15"))
+        assertNull(minutesInDay("x"))
+    }
+
+    @Test
+    fun normalizesTimeInput() {
+        assertEquals("07:30", normalizeTime("7:30"))
+        assertEquals("07:30", normalizeTime("0730"))
+        assertEquals("23:05", normalizeTime("23：05"))
+        assertNull(normalizeTime("25:00"))
+        assertNull(normalizeTime("7:3"))
+    }
+}

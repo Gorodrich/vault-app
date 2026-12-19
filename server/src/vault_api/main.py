@@ -7,7 +7,7 @@ from . import config
 from .auth import AccessVerifier
 from .context import Ctx
 from .db import Db
-from .routers import days, projects, status, tasks
+from .routers import days, diary, projects, status, tasks
 from .vault import Vault
 
 
@@ -20,7 +20,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
                   openapi_url=None if not settings.auth_disabled else "/openapi.json")
     app.state.ctx = ctx
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(AccessVerifier(settings))])
-    for r in (days.router, tasks.router, projects.router, status.router):
+    for r in (days.router, diary.router, tasks.router, projects.router, status.router):
         v1.include_router(r)
     app.include_router(v1)
     return app

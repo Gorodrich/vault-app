@@ -9,7 +9,7 @@
 | `scripts/dev_snapshot.py` | 開発用。Vault の写しを一時フォルダに作る |
 | `deploy/` | obsidian に置く systemd のファイルと設定の見本 |
 
-今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・unwait-candidate・candidate）、`/v1/projects`。
+今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、日記（`diary`・`notes/{行}` の PATCH と DELETE・`habits`。2026-12-20）、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・unwait-candidate・candidate）、`/v1/projects`。
 
 書き込みは `VAULT_API_READ_ONLY=1`（既定）のあいだ 503 を返す。
 

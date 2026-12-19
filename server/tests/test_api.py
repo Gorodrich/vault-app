@@ -232,3 +232,123 @@ def test_activity_day(settings):
     jst = dt.timezone(dt.timedelta(hours=9))
     assert settings.activity_day(dt.datetime(2026, 12, 20, 3, 59, tzinfo=jst)) == dt.date(2026, 12, 19)
     assert settings.activity_day(dt.datetime(2026, 12, 20, 4, 0, tzinfo=jst)) == dt.date(2026, 12, 20)
+
+
+# ---------- 日記 ----------
+NOTE_1220 = """---
+type: 日記
+created: 2026-12-20
+updated: 2026-12-20
+wake: "09:05"
+bedtime:
+sleep: 7.1
+exercise: true
+study_h: 2.5
+mood: 3
+plan: []
+hold: []
+---
+
+## 自動
+<!-- /today -->
+
+## 日記
+<!-- ⚠ Claude がまとめる欄 -->
+### 流れ
+- 09:05 起床
+
+## 手動
+<!-- ここに書く
+   （コメントが2行にわたる） -->
+09:10 朝ごはん #処理済み
+  続きの行
+時刻のない一言
+12:00 昼
+"""
+
+
+def _write_note(vault_dir: Path, day: str, text: str) -> Path:
+    p = vault_dir / "10_メモ" / "日記" / day[:4] / f"{day}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_diary_reads_note(client, vault_dir):
+    _write_note(vault_dir, "2026-12-20", NOTE_1220)
+    d = client.get("/v1/days/2026-12-20/diary").json()
+    assert d["exists"] is True
+    h = d["habits"]
+    assert (h["wake"], h["bedtime"], h["sleep"], h["exercise"], h["study_h"], h["mood"]) == ("09:05", None, 7.1, True, 2.5, 3)
+    assert d["diary"] == "### 流れ\n- 09:05 起床"
+    notes = d["notes"]
+    assert [(n["index"], n["time"], n["text"], n["processed"]) for n in notes] == [
+        (0, "09:10", "朝ごはん\n続きの行", True),
+        (1, None, "時刻のない一言", False),
+        (2, "12:00", "昼", False),
+    ]
+    assert notes[0]["raw"] == "09:10 朝ごはん\n  続きの行"
+
+
+def test_diary_without_note(client):
+    d = client.get("/v1/days/2026-12-25/diary").json()
+    assert d["exists"] is False and d["notes"] == [] and d["habits"]["mood"] is None
+
+
+def test_diary_done_tasks_with_time(client):
+    client.post("/v1/tasks/near01/done", json={"at": "2026-12-20T13:30:00+09:00"})
+    client.post("/v1/tasks/far001/done", json={"at": "2026-12-21T02:10:00+09:00"})   # 4時前なので 12-20 の分
+    d = client.get("/v1/days/2026-12-20/diary").json()
+    assert [(t["id"], t["time"]) for t in d["done_tasks"]] == [("near01", "13:30"), ("far001", "02:10")]
+    # 戻して済ませ直していないものは出ない
+    client.post("/v1/tasks/far001/reopen", json={"at": "2026-12-21T02:20:00+09:00"})
+    d = client.get("/v1/days/2026-12-20/diary").json()
+    assert [t["id"] for t in d["done_tasks"]] == ["near01"]
+
+
+def test_edit_and_delete_notes(client, vault_dir):
+    p = _write_note(vault_dir, "2026-12-20", NOTE_1220)
+    notes = client.get("/v1/days/2026-12-20/diary").json()["notes"]
+    # 反映済みの項目を直す: 時刻は残し、#処理済み を外す。複数行は字下げ
+    r = client.patch("/v1/days/2026-12-20/notes/0", json={"raw": notes[0]["raw"], "text": "朝ごはん（パン）\n二行目"},
+                     headers={"Idempotency-Key": "e1"})
+    assert r.status_code == 200 and r.json()["note"]["processed"] is False
+    text = p.read_text(encoding="utf-8")
+    assert "09:10 朝ごはん（パン）\n  二行目\n時刻のない一言\n" in text and "続きの行" not in text
+    # 同じ操作の送り直しは前と同じ結果
+    assert client.patch("/v1/days/2026-12-20/notes/0", json={"raw": notes[0]["raw"], "text": "x"},
+                        headers={"Idempotency-Key": "e1"}).status_code == 200
+    # 古い raw のままでは書かない
+    r = client.patch("/v1/days/2026-12-20/notes/0", json={"raw": notes[0]["raw"], "text": "y"})
+    assert r.status_code == 409 and r.json()["note"]["text"] == "朝ごはん（パン）\n二行目"
+    # 未反映の項目は消せる
+    r = client.request("DELETE", "/v1/days/2026-12-20/notes/1", json={"raw": "時刻のない一言"})
+    assert r.status_code == 200
+    assert "時刻のない一言" not in p.read_text(encoding="utf-8")
+    after = client.get("/v1/days/2026-12-20/diary").json()["notes"]
+    assert [n["text"] for n in after] == ["朝ごはん（パン）\n二行目", "昼"]
+
+
+def test_cannot_delete_processed_note(client, vault_dir):
+    _write_note(vault_dir, "2026-12-20", NOTE_1220)
+    r = client.request("DELETE", "/v1/days/2026-12-20/notes/0", json={"raw": "09:10 朝ごはん\n  続きの行"})
+    assert r.status_code == 409 and r.json()["note"]["processed"] is True
+    assert client.request("DELETE", "/v1/days/2026-12-20/notes/9", json={"raw": "x"}).status_code == 409
+
+
+def test_patch_habits(client, vault_dir):
+    r = client.patch("/v1/days/2026-12-21/habits",
+                     json={"mood": 4, "study_h": 1.5, "exercise": False, "wake": "7:30", "at": "2026-12-21T08:00:00+09:00"})
+    assert r.status_code == 200
+    h = r.json()["habits"]
+    assert (h["mood"], h["study_h"], h["exercise"], h["wake"]) == (4, 1.5, False, "07:30")
+    text = (vault_dir / "10_メモ" / "日記" / "2026" / "2026-12-21.md").read_text(encoding="utf-8")
+    assert 'wake: "07:30"' in text and "mood: 4" in text and "study_h: 1.5" in text and "exercise: false" in text
+    # テンプレートにない項目は frontmatter の末尾に足す。起床の訂正は手動欄にも残す
+    assert text.rstrip().endswith("08:00 訂正: 起床 07:30")
+    # null で空にする。送らなかった項目は変えない
+    h = client.patch("/v1/days/2026-12-21/habits", json={"mood": None}).json()["habits"]
+    assert h["mood"] is None and h["study_h"] == 1.5
+    assert client.patch("/v1/days/2026-12-21/habits", json={"mood": 6}).status_code == 422
+    assert client.patch("/v1/days/2026-12-21/habits", json={"wake": "25:00"}).status_code == 422
+    assert client.patch("/v1/days/2026-12-21/habits", json={}).status_code == 422

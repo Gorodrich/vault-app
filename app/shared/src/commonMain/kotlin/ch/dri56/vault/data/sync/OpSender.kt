@@ -4,6 +4,8 @@ import ch.dri56.vault.data.api.ActionBody
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DueBody
 import ch.dri56.vault.data.api.NoteBody
+import ch.dri56.vault.data.api.NoteDeleteBody
+import ch.dri56.vault.data.api.NoteEditBody
 import ch.dri56.vault.data.api.PlanBody
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
@@ -22,6 +24,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
@@ -47,6 +52,14 @@ sealed class Op(val label: String) {
     class TriageDone(val day: LocalDate, val kind: String) : Op("振り分けを終えた印")
     /** 一言を日次ノートの「## 手動」欄に足す（day は書いた時点の活動日） */
     class Note(val day: LocalDate, val text: String) : Op("一言「${text.lineSequence().first().take(20)}」")
+    /**
+     * 一言を直す・消す（日記タブ）。index と raw は GET /diary で読んだときのもの。
+     * ほかで書き換えられていたら API が 409 を返す（上書きしない）。text が null なら消す
+     */
+    class EditNote(val day: LocalDate, val index: Int, val raw: String, val text: String?) :
+        Op((if (text == null) "一言を消す「" else "一言を直す「") + raw.lineSequence().first().take(20) + "」")
+    /** 習慣の値（frontmatter）。values は送る項目だけ（JsonNull で空にする）。項目名は API のまま（wake・mood など） */
+    class Habits(val day: LocalDate, val values: Map<String, JsonElement>) : Op("$day の習慣の値")
 }
 
 private fun actionLabel(action: String) = when (action) {
@@ -71,6 +84,10 @@ private fun Op.toEntry(seq: Long): OutboxEntry {
         is Op.RejectCandidate -> Triple("DELETE", "/v1/tasks/${task.id}/candidate", null)
         is Op.TriageDone -> Triple("PUT", "/v1/days/$day/triage/$kind", null)
         is Op.Note -> Triple("POST", "/v1/days/$day/notes", json.encodeToString(NoteBody(text, at)))
+        is Op.EditNote ->
+            if (text == null) Triple("DELETE", "/v1/days/$day/notes/$index", json.encodeToString(NoteDeleteBody(raw)))
+            else Triple("PATCH", "/v1/days/$day/notes/$index", json.encodeToString(NoteEditBody(raw, text)))
+        is Op.Habits -> Triple("PATCH", "/v1/days/$day/habits", JsonObject(values + ("at" to JsonPrimitive(at))).toString())
     }
     return OutboxEntry(opId = key, method = method, path = path, body = body, at = at, label = label, seq = seq)
 }

@@ -19,6 +19,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import ch.dri56.vault.ui.diary.DiaryScreen
 import ch.dri56.vault.ui.projects.ProjectDetailScreen
 import ch.dri56.vault.ui.projects.ProjectsScreen
 import ch.dri56.vault.ui.settings.ConnectionSettingsScreen
@@ -123,7 +124,9 @@ fun App(container: AppContainer) {
                         onBack = { navController.popBackStack() },
                     )
                 }
-                composable<DiaryRoute> { Placeholder("日記") }
+                composable<DiaryRoute> {
+                    DiaryScreen(container, onOpenTask = { navController.navigate(TaskRoute(it)) })
+                }
                 composable<ChatRoute> { Placeholder("相談") }
             }
         }

@@ -1,0 +1,184 @@
+"""日記タブ（requirements 2節の日記タブ・3.2 の日記）。
+
+- 一言は日次ノートの「## 手動」欄の項目（diary スキルの「項目の単位」と同じ切り方）。行は手動欄の中の順番で指し、
+  読んだときの形（raw）を一緒に送らせて、ほかで書き換えられていたら 409 にする。
+- 習慣の値は frontmatter（構築方針 4.3 の形）。起床・就寝を直したときは、手動欄に「訂正: 起床 HH:MM」も足す
+  （diary スキルは「訂正」を Health Sync の CSV より優先する。frontmatter だけ直すと、次の反映で CSV の値に戻るため）。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, field_validator
+
+from ..config import JST
+from ..context import Ctx, get_ctx, write_op
+from ..vault import FALSE_WORDS, HABIT_KEYS, entry_lines
+
+router = APIRouter(prefix="/days/{day}", tags=["diary"])
+
+TRUE_WORDS = ("true", "yes", "1", "はい", "○")   # status.TRUE_WORDS と同じ
+HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+def _num(v: str) -> float | None:
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+def habits_json(raw: dict[str, str]) -> dict:
+    """frontmatter の文字列を画面の形にする。読めない値は null（元の文字列は raw に残す）。"""
+    def hhmm(v: str) -> str | None:
+        m = HHMM_RE.match(v)
+        return f"{int(m.group(1)):02d}:{m.group(2)}" if m else None
+
+    ex = raw.get("exercise", "").lower()
+    return {
+        "wake": hhmm(raw.get("wake", "")),
+        "bedtime": hhmm(raw.get("bedtime", "")),
+        "sleep": _num(raw.get("sleep", "")),
+        "exercise": True if ex in TRUE_WORDS else False if ex in FALSE_WORDS else None,
+        "study_h": _num(raw.get("study_h", "")),
+        "mood": int(raw["mood"]) if raw.get("mood", "") in ("1", "2", "3", "4", "5") else None,
+        "raw": raw,
+    }
+
+
+def _activity_range(ctx: Ctx, day: dt.date) -> tuple[dt.datetime, dt.datetime]:
+    start = dt.datetime.combine(day, dt.time(ctx.settings.day_start_hour), JST)
+    return start, start + dt.timedelta(days=1)
+
+
+@router.get("/diary")
+def get_diary(day: dt.date, ctx: Ctx = Depends(get_ctx)):
+    """日記タブの中身。予定はアプリがカレンダーから足す。とどまった場所・歩数はまだない（位置・健康データの版で足す）。"""
+    parts = ctx.vault.diary_parts(day)
+    # 済ませたタスク: 台帳の ✅ がこの日のもの。時刻は API の記録（アプリから済ませたものだけ。Discord のボタンなどは日付だけ）
+    start, end = _activity_range(ctx, day)
+    times: dict[str, dt.datetime] = {}
+    for ev in ctx.db.task_events_between(start, end):
+        if ev["kind"] == "done":
+            times[ev["task_id"]] = dt.datetime.fromisoformat(ev["at"]).astimezone(JST)
+        elif ev["kind"] == "reopen":
+            times.pop(ev["task_id"], None)
+    ledger, archived = ctx.vault.tasks()
+    rows = [(times.get(t.id or ""), t) for t in list(ledger) + list(archived)
+            if t.status == "done" and t.dates.get("done") == day]
+    rows.sort(key=lambda r: (r[0] is None, r[0] or start))   # 時刻のあるものを日時の順に（4時前は後ろ）、ないものは最後
+    done = [{"id": t.id, "title": ctx.vault.tc.title_of(t.body), "time": at.strftime("%H:%M") if at else None}
+            for at, t in rows]
+    return {
+        "date": day.isoformat(),
+        "exists": parts is not None,
+        "summary": parts["summary"] if parts else "",
+        "habits": habits_json(parts["habits"] if parts else {k: "" for k in HABIT_KEYS}),
+        "diary": parts["diary"] if parts else "",       # 「## 日記」欄（diary スキルが書く）。空なら未作成
+        "notes": parts["notes"] if parts else [],
+        "done_tasks": done,
+    }
+
+
+class NoteEditBody(BaseModel):
+    raw: str                                    # GET /diary の notes[].raw（読んだときの形）
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class NoteDeleteBody(BaseModel):
+    raw: str
+
+
+def _note_result(day: dt.date, status: str, entry: dict | None, ok_status: int):
+    if status == "ok":
+        return ok_status, {"date": day.isoformat(), "note": entry}
+    if status == "missing":
+        return 409, {"detail": "その一言が見つからない（ほかで書き換えられた可能性）", "note": None}
+    if status == "processed":
+        return 409, {"detail": "日記に反映済みなので消せない（「訂正: 〜」を足す）", "note": entry}
+    return 409, {"detail": "その一言はほかで書き換えられている", "note": entry}
+
+
+@router.patch("/notes/{index}")
+def patch_note(day: dt.date, index: int, body: NoteEditBody, request: Request, ctx: Ctx = Depends(get_ctx)):
+    """一言を直す。時刻（行頭の HH:MM）は元のまま。#処理済み は外す（直した行は diary が反映し直す）。"""
+    if index < 0:
+        raise HTTPException(422, "index は 0 以上")
+
+    def run():
+        first = body.raw.split("\n")[0]
+        m = re.match(r"^(\d{1,2}:\d{2})[ \t]", first)
+        try:
+            lines = entry_lines(m.group(1) if m else None, body.text)
+        except ValueError:
+            return 422, {"detail": "本文が空"}
+        status, entry = ctx.vault.change_note(day, index, body.raw, lines)
+        return _note_result(day, status, entry, 200)
+    return write_op(ctx, request, run)
+
+
+@router.delete("/notes/{index}")
+def delete_note(day: dt.date, index: int, body: NoteDeleteBody, request: Request, ctx: Ctx = Depends(get_ctx)):
+    """一言を消す。日記に反映する前（#処理済み のない）項目だけ。"""
+    if index < 0:
+        raise HTTPException(422, "index は 0 以上")
+
+    def run():
+        status, entry = ctx.vault.change_note(day, index, body.raw, None)
+        return _note_result(day, status, entry, 200)
+    return write_op(ctx, request, run)
+
+
+class HabitsBody(BaseModel):
+    """送った項目だけを書く。null は空にする。"""
+    wake: str | None = None
+    bedtime: str | None = None
+    sleep: float | None = Field(default=None, ge=0, le=24)
+    exercise: bool | None = None
+    study_h: float | None = Field(default=None, ge=0, le=24)
+    mood: int | None = Field(default=None, ge=1, le=5)
+    at: dt.datetime | None = None   # 操作した時刻（「訂正」の行の時刻）
+
+    @field_validator("wake", "bedtime")
+    @classmethod
+    def check_hhmm(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        m = HHMM_RE.match(v.strip())
+        if not m:
+            raise ValueError("HH:MM の形でない")
+        return f"{int(m.group(1)):02d}:{m.group(2)}"
+
+
+def _fmt_num(v: float) -> str:
+    return f"{round(v, 1):g}"
+
+
+@router.patch("/habits")
+def patch_habits(day: dt.date, body: HabitsBody, request: Request, ctx: Ctx = Depends(get_ctx)):
+    sent = body.model_fields_set - {"at"}
+    if not sent:
+        raise HTTPException(422, "書く値がない")
+    values: dict[str, str] = {}
+    for k in sent:
+        v = getattr(body, k)
+        if v is None:
+            values[k] = ""
+        elif k in ("wake", "bedtime"):
+            values[k] = f'"{v}"'
+        elif k == "exercise":
+            values[k] = "true" if v else "false"
+        elif k in ("sleep", "study_h"):
+            values[k] = _fmt_num(v)
+        else:
+            values[k] = str(v)
+    at = (body.at or dt.datetime.now(JST)).astimezone(JST)
+    manual = [f"{at:%H:%M} 訂正: {label} {getattr(body, k)}"
+              for k, label in (("wake", "起床"), ("bedtime", "就寝")) if k in sent and getattr(body, k)]
+
+    def run():
+        raw = ctx.vault.write_habits(day, values, manual)
+        return 200, {"date": day.isoformat(), "habits": habits_json(raw), "notes_added": manual}
+    return write_op(ctx, request, run)

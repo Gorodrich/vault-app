@@ -76,6 +76,13 @@ class Db:
         rows = self._exec("SELECT kind, at FROM task_events WHERE task_id = ? ORDER BY id", (task_id,))
         return [{"kind": k, "at": a} for k, a in rows]
 
+    def task_events_between(self, start: dt.datetime, end: dt.datetime) -> list[dict]:
+        """start 以上 end 未満の操作（古い順）。at は日本時間の ISO 形式なので、同じ形の文字列で比べる。"""
+        rows = self._exec("SELECT task_id, kind, at FROM task_events WHERE at >= ? AND at < ? ORDER BY at, id",
+                          (start.astimezone(JST).isoformat(timespec="seconds"),
+                           end.astimezone(JST).isoformat(timespec="seconds")))
+        return [{"task_id": t, "kind": k, "at": a} for t, k, a in rows]
+
     # ---------- 振り分けを終えた日 ----------
     def set_triage_done(self, day: str, kind: str) -> None:
         self._exec("INSERT OR REPLACE INTO triage_done VALUES (?, ?, ?)", (day, kind, now_iso()))

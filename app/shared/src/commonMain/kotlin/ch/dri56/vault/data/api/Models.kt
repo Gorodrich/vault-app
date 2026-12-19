@@ -163,3 +163,59 @@ data class ProjectDetail(
     val tasks: List<TaskView> = emptyList(),
     val research: List<Research> = emptyList(),
 )
+
+// ---------- 日記（server/src/vault_api/routers/diary.py） ----------
+
+/** 習慣の値（日次ノートの frontmatter。構築方針 4.3）。読めない・空の値は null */
+@Serializable
+data class Habits(
+    /** "HH:MM" */
+    val wake: String? = null,
+    /** "HH:MM"（日付をまたいでも時刻のまま） */
+    val bedtime: String? = null,
+    /** 前の活動日の就寝から起床までの時間 */
+    val sleep: Double? = null,
+    val exercise: Boolean? = null,
+    @SerialName("study_h") val studyH: Double? = null,
+    /** 1〜5 */
+    val mood: Int? = null,
+)
+
+/** 「## 手動」欄の1項目。index は手動欄の中の順番、raw は読んだときの形（直す・消すときに送り返す） */
+@Serializable
+data class DiaryNote(
+    val index: Int,
+    /** 行頭の "HH:MM"。Obsidian で直接書いた行などは null */
+    val time: String? = null,
+    /** 本文（時刻と #処理済み を除く。続きの行は改行でつなぐ） */
+    val text: String,
+    /** 日記に反映済み（#処理済み） */
+    val processed: Boolean = false,
+    val raw: String,
+)
+
+/** その日に済ませたタスク。time はアプリから済ませたものだけ（Discord のボタンなどは null） */
+@Serializable
+data class DoneTask(val id: String? = null, val title: String, val time: String? = null)
+
+/** GET /v1/days/{date}/diary */
+@Serializable
+data class DiaryResponse(
+    val date: String,
+    /** 日次ノートがあるか */
+    val exists: Boolean = false,
+    val summary: String = "",
+    val habits: Habits = Habits(),
+    /** 「## 日記」欄（diary スキルが書く）。空ならまだない */
+    val diary: String = "",
+    val notes: List<DiaryNote> = emptyList(),
+    @SerialName("done_tasks") val doneTasks: List<DoneTask> = emptyList(),
+)
+
+/** PATCH /v1/days/{date}/notes/{index} */
+@Serializable
+internal data class NoteEditBody(val raw: String, val text: String)
+
+/** DELETE /v1/days/{date}/notes/{index} */
+@Serializable
+internal data class NoteDeleteBody(val raw: String)
