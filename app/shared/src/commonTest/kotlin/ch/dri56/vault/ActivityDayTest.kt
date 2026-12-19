@@ -1,8 +1,14 @@
 package ch.dri56.vault
 
+import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.activityDay
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 
@@ -23,5 +29,31 @@ class ActivityDayTest {
     fun lateEveningIsSameDay() {
         // 2026-12-19 23:30 JST
         assertEquals(LocalDate(2026, 12, 19), activityDay(Instant.parse("2026-12-19T14:30:00Z")))
+    }
+
+    /** 中で止まらない suspend を、その場で動かす（kotlinx-coroutines-test を足さないため） */
+    private fun <T> now(block: suspend () -> T): T {
+        var out: Result<T>? = null
+        block.startCoroutine(Continuation(EmptyCoroutineContext) { out = it })
+        return out!!.getOrThrow()
+    }
+
+    @Test
+    fun dayClockUsesApiDayUntilMorning() {
+        // 2026-12-20 05:40 JST。寝ずに4時を過ぎた。API（routine_bot の朝の処理の前）は 12-19 と言う
+        val t0 = Instant.parse("2026-12-19T20:40:00Z")
+        var answer: LocalDate? = LocalDate(2026, 12, 19)
+        var calls = 0
+        val clock = DayClock { calls++; answer }
+        assertEquals(LocalDate(2026, 12, 20), clock.today(t0))                 // 聞く前は4時の決め方
+        assertEquals(LocalDate(2026, 12, 19), now { clock.refresh { t0 } })
+        assertEquals(LocalDate(2026, 12, 19), clock.today(t0 + 2.hours))       // 聞いた値を使う
+        now { clock.refresh { t0 + 30.minutes / 60 } }
+        assertEquals(1, calls)                                                 // 1分以内は聞き直さない
+        answer = null                                                          // つながらない
+        assertEquals(LocalDate(2026, 12, 19), now { clock.refresh { t0 + 1.hours } })
+        assertEquals(LocalDate(2026, 12, 20), clock.today(t0 + 3.hours))       // 3時間たったら4時の決め方に戻る
+        answer = LocalDate(2026, 12, 20)                                       // 朝の処理が済んだ
+        assertEquals(LocalDate(2026, 12, 20), now { clock.refresh { t0 + 4.hours } })
     }
 }

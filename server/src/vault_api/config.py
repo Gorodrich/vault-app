@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,12 +28,35 @@ class Settings:
     auth_disabled: bool
     # 書き込みを止める。Vault 側で台帳のロック（requirements 7節の2）が入るまで既定で止める
     read_only: bool
+    # routine_bot の状態ファイル（読むだけ）。`morning_done`（朝の処理が済んだ日）から今日の活動日を決める
+    routine_state: Path | None = None
     # これより前の時刻は前日の活動日とみなす（routine_bot の DAY_START_HOUR と同じ）
     day_start_hour: int = 4
 
     def activity_day(self, now: dt.datetime | None = None) -> dt.date:
+        """時刻だけで決める活動日（朝4時で切り替わる）。routine_bot の状態が読めないときの決め方。"""
         now = now or dt.datetime.now(JST)
         return (now.astimezone(JST) - dt.timedelta(hours=self.day_start_hour)).date()
+
+    def _morning_done(self) -> dt.date | None:
+        if self.routine_state is None:
+            return None
+        try:
+            v = json.loads(self.routine_state.read_text(encoding="utf-8")).get("morning_done")
+            return dt.date.fromisoformat(v) if isinstance(v, str) else None
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def current_day(self, now: dt.datetime | None = None) -> dt.date:
+        """今の活動日。routine_bot の current_day と同じ: 寝るまでは日付をまたいでも前日で、朝の処理（起床ボタンか
+        正午の自動実行）が済んだら切り替わる。済んだ日が30時間より前、または状態が読めなければ4時で決める。
+        now が過去で、そのあとに朝の処理が済んでいる（済んだ日が4時の決め方より後）ときも4時で決める。"""
+        now = (now or dt.datetime.now(JST)).astimezone(JST)
+        base = self.activity_day(now)
+        done = self._morning_done()
+        if done is not None and (now - dt.timedelta(hours=30)).date() <= done < base:
+            return done
+        return base
 
 
 def load() -> Settings:
@@ -44,4 +68,6 @@ def load() -> Settings:
         aud=os.environ.get("VAULT_API_AUD") or None,
         auth_disabled=_flag("VAULT_API_AUTH_DISABLED", False),
         read_only=_flag("VAULT_API_READ_ONLY", True),
+        routine_state=Path(os.environ.get("VAULT_API_ROUTINE_STATE",
+                                          str(home / ".local" / "state" / "routine-bot" / "state.json"))),
     )

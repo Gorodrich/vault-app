@@ -30,7 +30,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
-import ch.dri56.vault.data.activityDay
+import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
@@ -44,8 +44,9 @@ class TaskDetailViewModel(
     private val api: VaultApi,
     private val sender: OpSender,
     val id: String,
+    days: DayClock,
 ) : ViewModel() {
-    val today: LocalDate = activityDay()
+    val today: LocalDate = days.today()
     var task by mutableStateOf<TaskView?>(null)
         private set
     var loadError by mutableStateOf<String?>(null)
@@ -96,7 +97,7 @@ class TaskDetailViewModel(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit) {
-    val vm = viewModel(key = "task-$id") { TaskDetailViewModel(container.api, container.sender, id) }
+    val vm = viewModel(key = "task-$id") { TaskDetailViewModel(container.api, container.sender, id, container.days) }
     var dialog by remember { mutableStateOf<Dialog?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row { TextButton(onClick = onBack) { Text("← 戻る") } }

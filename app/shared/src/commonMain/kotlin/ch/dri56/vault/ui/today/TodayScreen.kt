@@ -43,7 +43,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
-import ch.dri56.vault.data.activityDay
+import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DaySummary
 import ch.dri56.vault.data.api.VaultApi
@@ -59,8 +59,8 @@ sealed interface SummaryState {
     data class Failed(val message: String) : SummaryState
 }
 
-class TodayViewModel(private val api: VaultApi, private val sender: OpSender) : ViewModel() {
-    var day by mutableStateOf(activityDay())
+class TodayViewModel(private val api: VaultApi, private val sender: OpSender, private val days: DayClock) : ViewModel() {
+    var day by mutableStateOf(days.today())
         private set
     var summary by mutableStateOf<SummaryState>(SummaryState.Loading)
         private set
@@ -88,11 +88,11 @@ class TodayViewModel(private val api: VaultApi, private val sender: OpSender) : 
         return s.plan.mapNotNull { open[it] ?: doneTasks[it] }
     }
 
-    /** 画面に戻るたびに呼ぶ。朝4時をまたいだら日付も進む */
+    /** 画面に戻るたびに呼ぶ。活動日が変わったら（朝の処理が済んだら）日付も進む */
     fun refresh() {
         job?.cancel()
         job = viewModelScope.launch {
-            val d = activityDay()
+            val d = days.refresh()
             if (d != day) {
                 summary = SummaryState.Loading
                 doneTasks.clear()
@@ -127,7 +127,7 @@ class TodayViewModel(private val api: VaultApi, private val sender: OpSender) : 
         val text = note.text.toString().trim()
         if (text.isEmpty()) return
         note.clearText()
-        val op = Op.Note(activityDay(), text)
+        val op = Op.Note(days.today(), text)
         noteMessage = "送っています…"
         viewModelScope.launch {
             noteMessage = when (val r = sender.submit(op).await()) {
@@ -150,7 +150,7 @@ fun TodayScreen(
     onOpenWaiting: () -> Unit,
     onOpenNight: () -> Unit,
 ) {
-    val vm = viewModel { TodayViewModel(container.api, container.sender) }
+    val vm = viewModel { TodayViewModel(container.api, container.sender, container.days) }
     LifecycleResumeEffect(Unit) {
         vm.refresh()
         container.sender.kick()   // 送信待ちがあれば送ってみる

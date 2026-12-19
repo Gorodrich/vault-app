@@ -66,7 +66,7 @@ import kotlin.math.roundToInt
 /** 朝の振り分け・夜の締め（全画面）。waitingOnly なら待ちの一覧だけ */
 @Composable
 fun TriageScreen(container: AppContainer, waitingOnly: Boolean, night: Boolean, onOpenTask: (String) -> Unit, onClose: () -> Unit) {
-    val vm = viewModel(key = "triage-$waitingOnly-$night") { TriageViewModel(container.api, container.sender, waitingOnly, night) }
+    val vm = viewModel(key = "triage-$waitingOnly-$night") { TriageViewModel(container.api, container.sender, waitingOnly, night, container.days) }
     val pending by container.sender.pendingCount.collectAsState(initial = 0)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {

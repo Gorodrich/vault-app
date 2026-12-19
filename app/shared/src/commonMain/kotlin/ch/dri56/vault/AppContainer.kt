@@ -1,5 +1,7 @@
 package ch.dri56.vault
 
+import ch.dri56.vault.data.DayClock
+import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.db.VaultDatabase
 import ch.dri56.vault.data.settings.SettingsRepository
@@ -8,6 +10,7 @@ import ch.dri56.vault.platform.OutboxScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.datetime.LocalDate
 
 /**
  * 部品を組み立てる場所（要件 4.1。DI のライブラリは使わない）。
@@ -21,6 +24,11 @@ class AppContainer internal constructor(
     outboxScheduler: OutboxScheduler,
 ) {
     internal val api = VaultApi(settings)
+
+    /** 今の活動日（API の /status の today。寝るまでは前日） */
+    internal val days = DayClock {
+        (api.status() as? ApiResult.Ok)?.value?.today?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    }
 
     /** アプリが生きている間ずっと動く（書き込みを送る） */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

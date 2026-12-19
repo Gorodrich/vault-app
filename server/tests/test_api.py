@@ -248,6 +248,26 @@ def test_activity_day(settings):
     assert settings.activity_day(dt.datetime(2026, 12, 20, 4, 0, tzinfo=jst)) == dt.date(2026, 12, 20)
 
 
+def test_current_day_follows_routine_bot(settings, tmp_path):
+    """寝るまでは前日。routine_bot の morning_done（朝の処理が済んだ日）で切り替わる"""
+    import dataclasses
+    import json
+    jst = dt.timezone(dt.timedelta(hours=9))
+    state = tmp_path / "routine.json"
+    s = dataclasses.replace(settings, routine_state=state)
+    at = dt.datetime(2026, 12, 20, 5, 40, tzinfo=jst)
+    assert s.current_day(at) == dt.date(2026, 12, 20)            # 状態ファイルがない → 4時で決める
+    state.write_text("{壊れた", encoding="utf-8")
+    assert s.current_day(at) == dt.date(2026, 12, 20)            # 読めない → 4時で決める
+    state.write_text(json.dumps({"morning_done": "2026-12-19"}), encoding="utf-8")
+    assert s.current_day(at) == dt.date(2026, 12, 19)            # 4時を過ぎても、朝の処理の前は前日
+    assert s.current_day(dt.datetime(2026, 12, 20, 2, 0, tzinfo=jst)) == dt.date(2026, 12, 19)
+    assert s.current_day(dt.datetime(2026, 12, 21, 8, 0, tzinfo=jst)) == dt.date(2026, 12, 21)  # 30時間より前 → 4時
+    state.write_text(json.dumps({"morning_done": "2026-12-20"}), encoding="utf-8")
+    assert s.current_day(at) == dt.date(2026, 12, 20)            # 朝の処理が済んだ
+    assert s.current_day(dt.datetime(2026, 12, 20, 3, 0, tzinfo=jst)) == dt.date(2026, 12, 19)  # 済む前の時刻
+
+
 # ---------- 日記 ----------
 NOTE_1220 = """---
 type: 日記

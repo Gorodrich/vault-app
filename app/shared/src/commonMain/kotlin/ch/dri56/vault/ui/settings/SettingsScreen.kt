@@ -34,7 +34,9 @@ import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.settings.SettingsRepository
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.minus
 
 /** 設定の「接続」（要件 2「設定」）。Google カレンダー・期限・通知は後の版で足す */
 class ConnectionViewModel(
@@ -88,12 +90,14 @@ class ConnectionViewModel(
             message = when (val r = api.status()) {
                 is ApiResult.Ok -> {
                     val s = r.value
-                    val day = activityDay().toString()
+                    // API の今日は、寝るまで（朝の処理が済むまで）4時の決め方より1日前になる
+                    val day = activityDay()
+                    val ok = s.today == day.toString() || s.today == day.minus(DatePeriod(days = 1)).toString()
                     buildString {
                         append("保存した。つながった（API ${s.version}、今日 ${s.today}")
                         append(if (s.readOnly) "、書き込みは止めてある" else "、書き込みできる")
                         append(if (s.vaultReachable) "）" else "、Vault が見えない）")
-                        if (s.today != day) append("\n⚠ アプリの今日（$day）と食い違う。端末の時計を確かめる")
+                        if (!ok) append("\n⚠ アプリの今日（$day）と食い違う。端末の時計を確かめる")
                     }
                 }
                 is ApiResult.Failure -> "保存した。つながらない: ${r.message}"

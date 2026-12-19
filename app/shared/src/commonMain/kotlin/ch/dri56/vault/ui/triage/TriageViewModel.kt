@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import ch.dri56.vault.data.activityDay
+import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.Card
 import ch.dri56.vault.data.api.DaySummary
@@ -47,9 +47,12 @@ class TriageViewModel(
     val waitingOnly: Boolean,
     /** true なら夜の締め */
     val night: Boolean = false,
+    private val days: DayClock,
 ) : ViewModel() {
-    val day: LocalDate = activityDay()
-    val tomorrow: LocalDate = day.plus(DatePeriod(days = 1))
+    /** 振り分ける活動日（読み込みのときに API に聞く。寝るまでは日付をまたいでも前日） */
+    var day: LocalDate by mutableStateOf(days.today())
+        private set
+    val tomorrow: LocalDate get() = day.plus(DatePeriod(days = 1))
 
     fun label(s: Swipe): String = if (night) s.nightLabel else s.label
 
@@ -107,6 +110,7 @@ class TriageViewModel(
         step = Step.Loading
         loadError = null
         viewModelScope.launch {
+            if (history.isEmpty()) day = days.refresh()   // 振り分けを始めたら日付を変えない
             val s = async { api.daySummary(day) }
             val c = async { api.cards(day, if (night) "night" else "morning") }
             val t = if (night) async { api.daySummary(tomorrow) } else null

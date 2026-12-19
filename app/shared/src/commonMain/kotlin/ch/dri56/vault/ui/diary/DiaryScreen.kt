@@ -51,7 +51,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
-import ch.dri56.vault.data.activityDay
+import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DiaryNote
 import ch.dri56.vault.data.api.DiaryResponse
@@ -83,8 +83,8 @@ sealed interface DiaryState {
 /** さかのぼれる日数（スワイプの範囲。月のカレンダーからもこの範囲で選ぶ） */
 private const val DAYS_BACK = 365 * 5
 
-class DiaryViewModel(private val api: VaultApi, private val sender: OpSender) : ViewModel() {
-    var today by mutableStateOf(activityDay())
+class DiaryViewModel(private val api: VaultApi, private val sender: OpSender, private val days: DayClock) : ViewModel() {
+    var today by mutableStateOf(days.today())
         private set
     /** 日付ごとの中身。スワイプで行き来しても読み直さない（画面に戻ったときと書いた後に読み直す） */
     val states = mutableStateMapOf<LocalDate, DiaryState>()
@@ -95,8 +95,8 @@ class DiaryViewModel(private val api: VaultApi, private val sender: OpSender) : 
     val note = TextFieldState()
 
     fun onResume() {
-        today = activityDay()
         states.keys.toList().forEach { load(it) }
+        viewModelScope.launch { today = days.refresh() }
     }
 
     fun ensure(day: LocalDate) {
@@ -153,7 +153,7 @@ class DiaryViewModel(private val api: VaultApi, private val sender: OpSender) : 
         val text = note.text.toString().trim()
         if (text.isEmpty()) return
         note.clearText()
-        val day = activityDay()
+        val day = days.today()
         send(day, Op.Note(day, text), "一言を足した")
     }
 
@@ -170,7 +170,7 @@ class DiaryViewModel(private val api: VaultApi, private val sender: OpSender) : 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
-    val vm = viewModel { DiaryViewModel(container.api, container.sender) }
+    val vm = viewModel { DiaryViewModel(container.api, container.sender, container.days) }
     LifecycleResumeEffect(Unit) {
         vm.onResume()
         onPauseOrDispose { }
