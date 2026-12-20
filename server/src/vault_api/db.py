@@ -31,6 +31,26 @@ CREATE TABLE IF NOT EXISTS triage_done (
     at TEXT NOT NULL,
     PRIMARY KEY (day, kind)
 );
+-- 相談の会話（requirements 2節の相談タブ・3.2）。中身の記録は Vault の決まり（ask スキル）で Claude が作る
+CREATE TABLE IF NOT EXISTS chats (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    task_id TEXT,
+    project TEXT,
+    session_id TEXT,
+    status TEXT NOT NULL,          -- running・done・error・stopped・interrupted（最後の返事がどう終わったか）
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+-- 相談の出力（claude の stream-json の1行ずつと、API が足す区切り）。アプリが閉じていてもためておく（3.3）
+CREATE TABLE IF NOT EXISTS chat_events (
+    chat_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,            -- user（本人の発言）・claude（stream-json の1行）・end（返事の終わり）
+    data TEXT NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (chat_id, seq)
+);
 """
 
 IDEMPOTENCY_DAYS = 30
@@ -89,3 +109,43 @@ class Db:
 
     def triage_done(self, day: str, kind: str) -> bool:
         return bool(self._exec("SELECT 1 FROM triage_done WHERE day = ? AND kind = ?", (day, kind)))
+
+    # ---------- 相談 ----------
+    def add_chat(self, chat_id: str, title: str, task_id: str | None, project: str | None) -> None:
+        now = now_iso()
+        self._exec("INSERT INTO chats VALUES (?, ?, ?, ?, NULL, 'running', ?, ?)",
+                   (chat_id, title, task_id, project, now, now))
+
+    def update_chat(self, chat_id: str, **fields) -> None:
+        fields["updated_at"] = now_iso()
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self._exec(f"UPDATE chats SET {cols} WHERE id = ?", (*fields.values(), chat_id))
+
+    _CHAT_COLS = "id, title, task_id, project, session_id, status, created_at, updated_at"
+
+    def chat(self, chat_id: str) -> dict | None:
+        rows = self._exec(f"SELECT {self._CHAT_COLS} FROM chats WHERE id = ?", (chat_id,))
+        return self._chat_row(rows[0]) if rows else None
+
+    def chats(self) -> list[dict]:
+        rows = self._exec(f"SELECT {self._CHAT_COLS} FROM chats ORDER BY updated_at DESC, created_at DESC")
+        return [self._chat_row(r) for r in rows]
+
+    @staticmethod
+    def _chat_row(r) -> dict:
+        keys = ("id", "title", "task_id", "project", "session_id", "status", "created_at", "updated_at")
+        return dict(zip(keys, r))
+
+    def add_chat_event(self, chat_id: str, kind: str, data: dict) -> int:
+        """1件足して連番を返す。連番は会話ごとに 1 から（SSE の id。切れたら Last-Event-ID の次から送る）。"""
+        with self.lock:
+            (last,) = self.conn.execute("SELECT COALESCE(MAX(seq), 0) FROM chat_events WHERE chat_id = ?",
+                                        (chat_id,)).fetchone()
+            self.conn.execute("INSERT INTO chat_events VALUES (?, ?, ?, ?, ?)",
+                              (chat_id, last + 1, kind, json.dumps(data, ensure_ascii=False), now_iso()))
+            return last + 1
+
+    def chat_events(self, chat_id: str, after: int = 0) -> list[dict]:
+        rows = self._exec("SELECT seq, kind, data, at FROM chat_events WHERE chat_id = ? AND seq > ? ORDER BY seq",
+                          (chat_id, after))
+        return [{"seq": s, "kind": k, "data": json.loads(d), "at": a} for s, k, d, a in rows]

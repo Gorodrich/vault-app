@@ -9,7 +9,7 @@
 | `scripts/dev_snapshot.py` | 開発用。Vault の写しを一時フォルダに作る |
 | `deploy/` | obsidian に置く systemd のファイルと設定の見本 |
 
-今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、日記（`diary`・`notes/{行}` の PATCH と DELETE・`habits`。2026-12-20）、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・unwait-candidate・candidate）、`/v1/projects`。
+今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、日記（`diary`・`notes/{行}` の PATCH と DELETE・`habits`。2026-12-20）、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・unwait-candidate・candidate）、`/v1/projects`、相談（`/v1/chats`・`{id}`・`messages`・`events`（SSE）・`stop`。2026-12-20）。
 
 書き込みは `VAULT_API_READ_ONLY=1`（既定）のあいだ 503 を返す。
 
@@ -78,6 +78,19 @@ sudo systemctl restart vault-api
 ```
 
 API は Vault の task_cards.py・status.py を起動時に読み込む。Vault 側でこれらが変わったときも `vault-api` を再起動する。
+
+⚠ API を再起動すると、動いている相談の `claude -p` も止まる（返事は途中で終わり、次の起動で `interrupted` になる）。再起動の前に `/v1/status` の `chats_running` が 0 か確かめる（requirements 5節）。
+
+## 相談（claude -p）
+相談は `~/.local/bin/claude`（`VAULT_API_CLAUDE` で変えられる）を、Vault の中で `--permission-mode auto --model opus`（`VAULT_API_CHAT_MODEL`）で動かす。routine_bot のチャットと同じ claude のログインを使う。出力は `~/.local/state/vault-api/vault-api.db` の `chat_events` にたまる。
+
+トークンつきで試す（返事は SSE で流れ、終わると閉じる）:
+
+```sh
+curl -H "CF-Access-Client-Id: $CF_ID" -H "CF-Access-Client-Secret: $CF_SECRET" -H 'Content-Type: application/json' \
+  -d '{"text":"「OK」とだけ返して"}' https://vault.56dri.ch/v1/chats          # 返った chat.id を使う
+curl -N -H "CF-Access-Client-Id: $CF_ID" -H "CF-Access-Client-Secret: $CF_SECRET" https://vault.56dri.ch/v1/chats/<id>/events
+```
 
 ## 書き込みを有効にする
 `~/.config/vault-api/env` の `VAULT_API_READ_ONLY=1` を `0` にして `sudo systemctl restart vault-api`。`/v1/status` の `read_only` が `false` になる。止めるときは `1` に戻して再起動する。

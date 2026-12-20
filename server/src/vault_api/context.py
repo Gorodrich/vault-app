@@ -1,6 +1,7 @@
 """リクエストから使う部品（設定・Vault・SQLite）と、書き込みの共通の手順。"""
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from typing import Callable
 
@@ -8,6 +9,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import triage
+from .chat_runner import ChatRunner
 from .config import Settings
 from .db import Db
 from .vault import Vault
@@ -18,6 +20,7 @@ class Ctx:
     settings: Settings
     vault: Vault
     db: Db
+    chats: ChatRunner | None = None
 
     def task_view(self):
         """タスクを画面の形にする関数。group の材料（プロジェクトの group・タグ辞書）を1回だけ読む。"""
@@ -33,17 +36,18 @@ def get_ctx(request: Request) -> Ctx:
     return request.app.state.ctx
 
 
-def write_op(ctx: Ctx, request: Request, fn: Callable[[], tuple[int, object]]) -> JSONResponse:
+def write_op(ctx: Ctx, request: Request, fn: Callable[[], tuple[int, object]], vault_lock: bool = True) -> JSONResponse:
     """書き込みの共通の手順。
 
     - Idempotency-Key が前と同じなら、前と同じ結果を返す（オフラインでためた操作の送り直し。requirements 3.1）
     - 書き込みを止めている間は 503（アプリは送信待ちに残し、後で送り直す）
     - Vault の読み書きは1本ずつ。ほかのプロセスが台帳・日次ノートのロックを持ち続けて取れなければ 503
       （アプリは送信待ちに残して送り直す。task_cards.file_lock の TimeoutError）
+    - vault_lock=False は Vault を自分では書かない操作（相談を始める。書くのは claude）。ロックを持たない
     """
     key = request.headers.get("Idempotency-Key")
     scope = f"{request.method} {request.url.path}"
-    with ctx.vault.lock:
+    with ctx.vault.lock if vault_lock else contextlib.nullcontext():
         if key:
             hit = ctx.db.idem_get(key)
             if hit:

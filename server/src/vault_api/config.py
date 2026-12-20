@@ -32,6 +32,10 @@ class Settings:
     routine_state: Path | None = None
     # これより前の時刻は前日の活動日とみなす（routine_bot の DAY_START_HOUR と同じ）
     day_start_hour: int = 4
+    # 相談（requirements 2節の相談タブ）で動かす claude のコマンド。試験では偽物（python のスクリプト）にする
+    claude_cmd: tuple[str, ...] = ("claude",)
+    chat_model: str = "opus"
+    chat_timeout: int = 30 * 60   # 1回の返事にかけてよい秒数（routine_bot のチャットと同じ）
 
     def activity_day(self, now: dt.datetime | None = None) -> dt.date:
         """時刻だけで決める活動日（朝4時で切り替わる）。routine_bot の状態が読めないときの決め方。"""
@@ -70,4 +74,7 @@ def load() -> Settings:
         read_only=_flag("VAULT_API_READ_ONLY", True),
         routine_state=Path(os.environ.get("VAULT_API_ROUTINE_STATE",
                                           str(home / ".local" / "state" / "routine-bot" / "state.json"))),
+        # systemd の PATH に頼らず、routine_bot と同じ場所の claude を使う（requirements 5節）
+        claude_cmd=(os.environ.get("VAULT_API_CLAUDE", str(home / ".local" / "bin" / "claude")),),
+        chat_model=os.environ.get("VAULT_API_CHAT_MODEL", "opus"),
     )

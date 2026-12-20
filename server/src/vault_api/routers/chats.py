@@ -1,0 +1,120 @@
+"""相談（requirements 2節の相談タブ・3.2・3.3）。claude -p の起動と出力の保存は chat_runner.py。
+
+- 発言を送ると、返事は API が作り続け、出力は SQLite にたまる。アプリは `GET /chats/{id}/events`（SSE）で受ける。
+- SSE は、Last-Event-ID（または ?after=）の次から、たまっている分を送り、返事を作っている間は続きを待って送る。
+  返事が終わって送り切ったら閉じる。空のコメント（`: ping`）は FastAPI が15秒ごとに送る（Cloudflare の125秒に当たらない）。
+"""
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel, Field
+
+from ..context import Ctx, get_ctx, write_op
+
+router = APIRouter(prefix="/chats", tags=["chats"])
+
+TEXT_MAX = 20_000
+TITLE_MAX = 40
+
+
+class NewChat(BaseModel):
+    text: str = Field(min_length=1, max_length=TEXT_MAX)
+    task_id: str | None = None   # タスクの詳細の「相談する」から始めたとき
+
+
+class Message(BaseModel):
+    text: str = Field(min_length=1, max_length=TEXT_MAX)
+
+
+def _json(ctx: Ctx, c: dict) -> dict:
+    return dict(c, running=ctx.chats.running(c["id"]))
+
+
+def _chat(chat_id: str, ctx: Ctx = Depends(get_ctx)) -> dict:
+    c = ctx.db.chat(chat_id)
+    if c is None:
+        raise HTTPException(404, "その会話はない")
+    return c
+
+
+def _first_line(text: str) -> str:
+    line = next((l.strip() for l in text.splitlines() if l.strip()), "")
+    return line if len(line) <= TITLE_MAX else line[:TITLE_MAX] + "…"
+
+
+def task_prompt(ctx: Ctx, text: str, t) -> str:
+    """タスクから始めた相談に、タスクの本文と関連の記録を添える（2節「タスクの詳細の『相談する』」）。"""
+    lines = [text, "", f"（アプリのタスクの詳細から始めた相談。タスク 🆔 {t.id}）", f"台帳の行: {t.body}"]
+    if t.project:
+        lines.append(f"プロジェクト: [[{t.project}]]")
+    links = [l for l in t.links if l != t.project]
+    if links:
+        lines.append("関連: " + "、".join(f"[[{l}]]" for l in links))
+    return "\n".join(lines)
+
+
+@router.get("")
+def list_chats(ctx: Ctx = Depends(get_ctx)):
+    """会話の一覧（新しく話した順）。古い会話も消さない。"""
+    return {"chats": [_json(ctx, c) for c in ctx.db.chats()]}
+
+
+@router.post("")
+async def new_chat(body: NewChat, request: Request, ctx: Ctx = Depends(get_ctx)):
+    def run():
+        title, prompt, project = _first_line(body.text), None, None
+        if body.task_id:
+            t, _ = ctx.vault.find_task(body.task_id)
+            if t is None:
+                return 404, {"detail": f"🆔 {body.task_id} がない"}
+            title, prompt, project = ctx.vault.tc.title_of(t.body), task_prompt(ctx, body.text, t), t.project
+        chat_id = ctx.chats.create(title, body.task_id, project)
+        ctx.chats.start_turn(chat_id, body.text, prompt)
+        return 201, {"chat": _json(ctx, ctx.db.chat(chat_id))}
+    return write_op(ctx, request, run, vault_lock=False)
+
+
+@router.get("/{chat_id}")
+def get_chat(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
+    return {"chat": _json(ctx, c)}
+
+
+@router.post("/{chat_id}/messages", status_code=202)
+async def send_message(body: Message, request: Request, c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
+    def run():
+        if ctx.chats.running(c["id"]):
+            return 409, {"detail": "まだ返事を作っている（終わってから送るか、止める）", "chat": _json(ctx, c)}
+        ctx.chats.start_turn(c["id"], body.text)
+        return 202, {"chat": _json(ctx, ctx.db.chat(c["id"]))}
+    return write_op(ctx, request, run, vault_lock=False)
+
+
+@router.post("/{chat_id}/stop")
+async def stop(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
+    """返事を作るのを止める（動いていなければ何もしない）。"""
+    stopped = await ctx.chats.stop(c["id"])
+    return {"stopped": stopped, "chat": _json(ctx, ctx.db.chat(c["id"]))}
+
+
+@router.get("/{chat_id}/events", response_class=EventSourceResponse)
+async def events(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx),
+                 last_event_id: Annotated[str | None, Header()] = None, after: int = 0):
+    """出力の列。event は user（本人の発言）・claude（stream-json の1行）・end（返事の終わり。status と detail）。
+    data は {"seq", "at", "data"}。id は会話ごとの連番。"""
+    seq = int(last_event_id) if last_event_id and last_event_id.isdigit() else after
+    runner = ctx.chats
+    while True:
+        was_running = runner.running(c["id"])   # 終わりの印は、動いている印を消す前に足される
+        wake = runner.signal(c["id"])
+        items = ctx.db.chat_events(c["id"], seq)
+        for e in items:
+            seq = e["seq"]
+            yield ServerSentEvent(id=str(seq), event=e["kind"], data={"seq": seq, "at": e["at"], "data": e["data"]})
+        if items:
+            continue
+        if not was_running:
+            return
+        await wake.wait()
