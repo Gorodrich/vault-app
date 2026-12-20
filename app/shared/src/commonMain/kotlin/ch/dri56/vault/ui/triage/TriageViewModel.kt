@@ -15,7 +15,10 @@ import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
+import ch.dri56.vault.data.api.DiaryDraft
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
@@ -33,9 +36,9 @@ enum class Swipe(val label: String, val nightLabel: String) {
 /**
  * 振り分けの流れ（要件 2）。
  * - 朝: 要約 → カード → 待ちの一覧 → 終わり。WaitingOnly は今日タブの「待ち N」から開いたとき
- * - 夜: やり残しのカード → 習慣の値（まだ入っていないものだけ）→ 終わり（就寝）。日記の下書きの確認は AI の版で
+ * - 夜: やり残しのカード → 習慣の値（まだ入っていないものだけ）→ 日記の下書き → 終わり（就寝）
  */
-enum class Step { Loading, Summary, Cards, Waiting, Habits, End }
+enum class Step { Loading, Summary, Cards, Waiting, Habits, Draft, End }
 
 /** 振り分けた1枚（「戻す」のため）。planIndex は夜の左（今日の plan から外した位置） */
 private data class Sorted(val card: Card, val swipe: Swipe, val op: Op? = null, val planIndex: Int = -1)
@@ -153,11 +156,11 @@ class TriageViewModel(
         step = if (deck.isEmpty()) afterCards() else Step.Cards
     }
 
-    /** カードが尽きたあと: 朝は待ちの一覧、夜は習慣の値（聞くものがなければ終わり） */
+    /** カードが尽きたあと: 朝は待ちの一覧、夜は習慣の値（聞くものがなければ日記の下書き） */
     private fun afterCards(): Step = when {
         !night -> Step.Waiting
         askHabits.isNotEmpty() -> Step.Habits
-        else -> Step.End
+        else -> Step.Draft
     }
 
     /** 夜: 習慣の値を1つ書く（日記タブと同じ PATCH。API が手動欄に「訂正: 〜」も足す） */
@@ -167,6 +170,77 @@ class TriageViewModel(
     }
 
     fun habitsDone() {
+        step = Step.Draft
+    }
+
+    // ---------- 夜: 日記の下書き（構築方針 決定事項43） ----------
+    // API は routine_bot に diary を頼むだけ（Bot が claude -p /diary を動かし、日記欄・習慣値・タスク・知識まで書く）。
+    // 振り返りの一言は聞かない（7-3。日中の一言と自動の記録で作る）。直すときは手動欄に「訂正: 〜」を足して頼み直す。
+
+    /** その日の最後の頼みと結果。null は読み込み前 */
+    var draft by mutableStateOf<DiaryDraft?>(null)
+        private set
+    /** できた「## 日記」欄 */
+    var diaryText by mutableStateOf("")
+        private set
+    var draftError by mutableStateOf<String?>(null)
+        private set
+    private var poller: Job? = null
+    /** Bot が2分たっても頼みを受けていない（routine_bot が止まっているかもしれない） */
+    var notPickedUp by mutableStateOf(false)
+        private set
+
+    /** 下書きの段に入ったとき。まだ頼んでいなければ頼み、頼んであれば結果を待つ */
+    fun enterDraft() {
+        if (draft != null) return
+        viewModelScope.launch {
+            when (val r = api.diaryDraft(day)) {
+                is ApiResult.Ok -> {
+                    if (r.value.req == null) requestDraft() else { draft = r.value; follow() }
+                }
+                is ApiResult.Failure -> { draftError = r.message; draft = DiaryDraft() }
+                is ApiResult.Conflict -> { draftError = r.message; draft = DiaryDraft() }
+                ApiResult.NotConfigured -> { draftError = "API につながっていない。設定で接続を入れる"; draft = DiaryDraft() }
+            }
+        }
+    }
+
+    /** 頼む（作り直しも同じ）。fix があれば先に手動欄へ「訂正: 〜」を足す（送信待ちの順で、頼みより先に書かれる） */
+    fun requestDraft(fix: String? = null) {
+        val f = fix?.trim().orEmpty()
+        if (f.isNotEmpty()) enqueue(Op.Note(day, if (f.startsWith("訂正")) f else "訂正: $f"))
+        val op = Op.DiaryDraft(day)
+        draftError = null
+        diaryText = ""
+        draft = DiaryDraft(req = op.key, status = "sent", requestedAt = op.at.toString())
+        enqueue(op)
+        follow()
+    }
+
+    /** 終わるまで5秒ごとに読み直す。終わったら日記欄を読む */
+    private fun follow() {
+        poller?.cancel()
+        poller = viewModelScope.launch {
+            var waited = 0
+            notPickedUp = false
+            while (draft?.working == true) {
+                delay(5_000)
+                waited += 5
+                notPickedUp = draft?.status == "sent" && waited >= 120
+                when (val r = api.diaryDraft(day)) {
+                    is ApiResult.Ok -> if (r.value.req == draft?.req) { draft = r.value; draftError = null }
+                    is ApiResult.Failure -> draftError = r.message      // つながらない間も待ち続ける
+                    else -> Unit
+                }
+            }
+            if (draft?.status == "done") {
+                (api.diary(day) as? ApiResult.Ok)?.let { diaryText = it.value.diary }
+            }
+        }
+    }
+
+    fun draftDone() {
+        poller?.cancel()
         step = Step.End
     }
 

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, FastAPI
 
 from . import config
 from .auth import AccessVerifier
+from .bot_queue import BotQueue
 from .chat_runner import ChatRunner
 from .context import Ctx
 from .db import Db
@@ -17,7 +18,8 @@ from .vault import Vault
 def create_app(settings: config.Settings | None = None) -> FastAPI:
     settings = settings or config.load()
     db = Db(settings.state_dir / "vault-api.db")
-    ctx = Ctx(settings=settings, vault=Vault(settings.vault_dir), db=db, chats=ChatRunner(settings, db))
+    ctx = Ctx(settings=settings, vault=Vault(settings.vault_dir), db=db, chats=ChatRunner(settings, db),
+              bot=BotQueue(settings.routine_dir))
     ctx.db.purge()
     files.purge_uploads(settings.uploads_dir)
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)   # claude に --add-dir で渡すので、先に作っておく

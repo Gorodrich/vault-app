@@ -2,6 +2,7 @@ package ch.dri56.vault.data.sync
 
 import ch.dri56.vault.data.api.ActionBody
 import ch.dri56.vault.data.api.ApiResult
+import ch.dri56.vault.data.api.DraftBody
 import ch.dri56.vault.data.api.DueBody
 import ch.dri56.vault.data.api.NoteBody
 import ch.dri56.vault.data.api.NoteDeleteBody
@@ -55,6 +56,11 @@ sealed class Op(val label: String) {
     class RejectUnwait(val task: TaskView) : Op("「${task.title}」の待ち解除候補を退ける")
     class RejectCandidate(val task: TaskView, val reason: String? = null) : Op("「${task.title}」の完了候補を却下")
     class TriageDone(val day: LocalDate, val kind: String) : Op("振り分けを終えた印")
+    /**
+     * 夜の締めの日記の下書きを routine_bot に頼む（構築方針 決定事項43）。key がそのまま頼みの req になる
+     * （送り直しでも同じ頼み）。頼みはその日の「締め済み」の印にもなる（Bot が振り返りの DM を出さない）
+     */
+    class DiaryDraft(val day: LocalDate) : Op("$day の日記の下書きを頼む")
     /** 一言を日次ノートの「## 手動」欄に足す（day は書いた時点の活動日） */
     class Note(val day: LocalDate, val text: String) : Op("一言「${text.lineSequence().first().take(20)}」")
     /**
@@ -89,6 +95,7 @@ private fun Op.toEntry(seq: Long): OutboxEntry {
         is Op.RejectCandidate ->
             Triple("DELETE", "/v1/tasks/${task.id}/candidate" + (reason?.let { "?reason=" + it.encodeURLQueryComponent() } ?: ""), null)
         is Op.TriageDone -> Triple("PUT", "/v1/days/$day/triage/$kind", null)
+        is Op.DiaryDraft -> Triple("POST", "/v1/days/$day/diary-draft", json.encodeToString(DraftBody(at)))
         is Op.Note -> Triple("POST", "/v1/days/$day/notes", json.encodeToString(NoteBody(text, at)))
         is Op.EditNote ->
             if (text == null) Triple("DELETE", "/v1/days/$day/notes/$index", json.encodeToString(NoteDeleteBody(raw)))

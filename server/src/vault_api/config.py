@@ -30,6 +30,8 @@ class Settings:
     read_only: bool
     # routine_bot の状態ファイル（読むだけ）。`morning_done`（朝の処理が済んだ日）から今日の活動日を決める
     routine_state: Path | None = None
+    # routine_bot への頼みごとの列（requests.jsonl）と結果（results/）のフォルダ（構築方針 決定事項43）。None なら頼めない
+    routine_dir: Path | None = None
     # これより前の時刻は前日の活動日とみなす（routine_bot の DAY_START_HOUR と同じ）
     day_start_hour: int = 4
     # 相談（requirements 2節の相談タブ）で動かす claude のコマンド。試験では偽物（python のスクリプト）にする
@@ -79,6 +81,7 @@ def load() -> Settings:
         read_only=_flag("VAULT_API_READ_ONLY", True),
         routine_state=Path(os.environ.get("VAULT_API_ROUTINE_STATE",
                                           str(home / ".local" / "state" / "routine-bot" / "state.json"))),
+        routine_dir=Path(os.environ.get("VAULT_API_ROUTINE_DIR", str(home / ".local" / "state" / "routine-bot"))),
         # systemd の PATH に頼らず、routine_bot と同じ場所の claude を使う（requirements 5節）
         claude_cmd=(os.environ.get("VAULT_API_CLAUDE", str(home / ".local" / "bin" / "claude")),),
         chat_model=os.environ.get("VAULT_API_CHAT_MODEL", "opus"),

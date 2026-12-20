@@ -27,9 +27,11 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -89,6 +91,7 @@ fun TriageScreen(container: AppContainer, waitingOnly: Boolean, night: Boolean, 
                 Step.Cards -> CardsStep(vm, onOpenTask)
                 Step.Waiting -> WaitingStep(vm, onOpenTask, onClose)
                 Step.Habits -> HabitsStep(vm)
+                Step.Draft -> DraftStep(vm)
                 Step.End -> if (vm.night) NightEndStep(vm, pending, container.sender::kick, onClose)
                 else EndStep(vm, pending, container.sender::kick, onClose)
             }
@@ -454,7 +457,72 @@ private fun HabitsStep(vm: TriageViewModel) {
     }
 }
 
-/** 夜の終わり。日記の下書き（AI）は後の版。就寝は一言「就寝」で残す（時計の記録があればそちらが優先） */
+// ---------- 夜: 日記の下書き（構築方針 決定事項43） ----------
+
+/**
+ * routine_bot に diary を頼み、できた「## 日記」欄と要約を見せる。直すときは「訂正: 〜」を足して頼み直す（2節）。
+ * diary は日記欄だけでなく習慣値・タスクの追加と完了・知識まで書くので、要約（summary）と全文（report）で何をしたかを見せる。
+ */
+@Composable
+private fun DraftStep(vm: TriageViewModel) {
+    LaunchedEffect(Unit) { vm.enterDraft() }
+    val d = vm.draft
+    var fix by remember { mutableStateOf("") }
+    var showReport by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("日記の下書き", style = MaterialTheme.typography.titleMedium)
+        when {
+            d == null -> Text("読み込み中…")
+            d.working -> {
+                Text(
+                    when (d.status) {
+                        "running" -> "Claude が日記を書いています（1〜2分）"
+                        "queued" -> "順番を待っています（ほかの Claude の作業の後）"
+                        else -> "頼んでいます…"
+                    },
+                )
+                if (vm.notPickedUp) {
+                    Text("routine_bot がまだ受けていない。送信待ちのままか、obsidian の Bot が止まっているかもしれない", style = MaterialTheme.typography.bodySmall)
+                }
+                Text("閉じても Bot は続ける。日記タブで後から見られる", style = MaterialTheme.typography.bodySmall)
+            }
+            d.status == "error" -> {
+                Text("作れなかった: ${d.summary.ifBlank { d.report }}", color = MaterialTheme.colorScheme.error)
+                Button(onClick = { vm.requestDraft() }) { Text("もう一度頼む") }
+            }
+            d.status == "done" -> {
+                if (vm.diaryText.isNotBlank()) {
+                    Text(vm.diaryText.trim(), style = MaterialTheme.typography.bodyMedium)
+                    HorizontalDivider()
+                }
+                if (d.summary.isNotBlank()) Text(d.summary.trim(), style = MaterialTheme.typography.bodySmall)
+                if (d.report.isNotBlank()) {
+                    TextButton(onClick = { showReport = !showReport }) { Text(if (showReport) "全文を閉じる" else "したことの全文（タスク・知識など）") }
+                    if (showReport) Text(d.report.trim(), style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider()
+                OutlinedTextField(
+                    value = fix,
+                    onValueChange = { fix = it },
+                    label = { Text("直すこと（「訂正: 」として手動欄に足し、作り直す）") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(onClick = { vm.requestDraft(fix); fix = "" }, enabled = fix.isNotBlank()) { Text("訂正を足して作り直す") }
+            }
+            else -> {
+                // 頼みの状態が読めなかった（つながらないなど）
+                Button(onClick = { vm.requestDraft() }) { Text("日記の下書きを頼む") }
+            }
+        }
+        vm.draftError?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = vm::draftDone, modifier = Modifier.fillMaxWidth()) {
+            Text(if (d?.status == "done") "これでよい" else "待たずに先へ")
+        }
+    }
+}
+
+/** 夜の終わり。就寝は一言「就寝」で残す（時計の記録があればそちらが優先） */
 @Composable
 private fun NightEndStep(vm: TriageViewModel, pending: Int, onRetry: () -> Unit, onClose: () -> Unit) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {

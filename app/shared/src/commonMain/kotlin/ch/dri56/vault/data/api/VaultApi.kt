@@ -88,6 +88,9 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
     /** GET /v1/days/{date}/diary（日記タブ） */
     suspend fun diary(date: LocalDate): ApiResult<DiaryResponse> = get("/v1/days/$date/diary")
 
+    /** GET /v1/days/{date}/diary-draft（その日の最後の日記の下書きの頼みと結果） */
+    suspend fun diaryDraft(date: LocalDate): ApiResult<DiaryDraft> = get("/v1/days/$date/diary-draft")
+
     /** GET /v1/status（設定の「接続を試す」） */
     suspend fun status(): ApiResult<ApiStatus> = get("/v1/status")
 

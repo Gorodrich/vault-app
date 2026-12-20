@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import JST
+from ..bot_queue import REQ_RE
 from ..context import Ctx, get_ctx, write_op
 from ..vault import FALSE_WORDS, HABIT_FIX_LABELS, HABIT_KEYS, entry_lines
 
@@ -196,3 +198,54 @@ def patch_habits(day: dt.date, body: HabitsBody, request: Request, ctx: Ctx = De
         raw, added = ctx.vault.write_habits(day, values, fixes)
         return 200, {"date": day.isoformat(), "habits": habits_json(raw), "notes_added": added}
     return write_op(ctx, request, run)
+
+
+# ---------- 夜の締めの日記の下書き（構築方針 決定事項43。requirements 7節の7） ----------
+# API は claude を動かさず、routine_bot への頼みごとの列に diary の頼みを足すだけ。Bot が /diary を動かし、
+# 結果（results/<req>.json）を書く。日記欄・習慣値は日次ノートから読む（GET /diary）。作り直しも同じ頼みを足す。
+# アプリからの頼みは、その日の「締め済み」の印にもなる（Bot はその日の振り返りの DM と翌朝の催促を出さない）。
+
+class DraftBody(BaseModel):
+    at: dt.datetime | None = None   # 頼んだ時刻（オフラインで操作したとき）。なければ受けた時刻
+
+
+def _draft_json(ctx: Ctx, row: dict | None) -> dict:
+    """頼みと Bot の結果。Bot がまだ列を読んでいなければ status は sent（Bot は30秒ごとに読む）。"""
+    if row is None:
+        return {"req": None, "status": None}
+    res = ctx.bot.result(row["req"]) or {}
+    return {
+        "req": row["req"],
+        "requested_at": row["at"],
+        "status": res.get("status") or "sent",
+        "started": res.get("started"),
+        "finished": res.get("finished"),
+        "summary": res.get("summary") or "",
+        "report": res.get("report") or "",
+    }
+
+
+@router.post("/diary-draft")
+def post_diary_draft(day: dt.date, request: Request, body: DraftBody | None = None, ctx: Ctx = Depends(get_ctx)):
+    """日記の下書きを頼む。Idempotency-Key を頼みの req にする（送り直しで2行にしない）。"""
+    if not ctx.bot.available:
+        raise HTTPException(503, "routine_bot の列の場所が決まっていない（VAULT_API_ROUTINE_DIR）")
+    at = ((body.at if body else None) or dt.datetime.now(JST)).astimezone(JST)
+    if day > ctx.settings.current_day():
+        raise HTTPException(422, "まだ来ていない日の日記は頼めない")
+    req = request.headers.get("Idempotency-Key") or uuid.uuid4().hex
+    if not REQ_RE.match(req):
+        raise HTTPException(422, "Idempotency-Key の形が違う")
+
+    def run():
+        iso = at.isoformat(timespec="seconds")
+        ctx.bot.diary(day.isoformat(), req, iso)
+        ctx.db.add_diary_draft(req, day.isoformat(), iso)
+        return 202, _draft_json(ctx, {"req": req, "at": iso})
+    return write_op(ctx, request, run, vault_lock=False)
+
+
+@router.get("/diary-draft")
+def get_diary_draft(day: dt.date, ctx: Ctx = Depends(get_ctx)):
+    """その日の最後の頼みと、その結果。頼みがなければ req も status も null。"""
+    return _draft_json(ctx, ctx.db.last_diary_draft(day.isoformat()))

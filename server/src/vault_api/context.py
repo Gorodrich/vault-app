@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import triage
+from .bot_queue import BotQueue
 from .chat_runner import ChatRunner
 from .config import Settings
 from .db import Db
@@ -21,6 +22,7 @@ class Ctx:
     vault: Vault
     db: Db
     chats: ChatRunner | None = None
+    bot: BotQueue = BotQueue(None)
 
     def task_view(self):
         """タスクを画面の形にする関数。group の材料（プロジェクトの group・タグ辞書）を1回だけ読む。"""

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -11,6 +12,7 @@ from ..config import JST
 from ..context import Ctx, get_ctx, write_op
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+log = logging.getLogger(__name__)
 
 
 @router.get("")
@@ -50,6 +52,15 @@ def _refused(e: Exception):
     return 422, {"detail": f"断られた: {e}"}
 
 
+def _organize(ctx: Ctx, action: str, task_id: str, reason: str | None, at: dt.datetime, due: str | None = None) -> None:
+    """理由を routine_bot の「理由の整理」に回す（構築方針 決定事項43。空の理由は回さない）。
+    台帳はもう書き換えてあるので、列に足せなくても操作は失敗にしない（理由は台帳の注記に残っている）。"""
+    try:
+        ctx.bot.organize(action, task_id, reason, at.astimezone(JST).isoformat(timespec="seconds"), due)
+    except Exception:
+        log.warning("理由を routine_bot の列に足せなかった（🆔 %s %s）", task_id, action, exc_info=True)
+
+
 def _after(ctx: Ctx, task_id: str):
     t, archived = ctx.vault.find_task(task_id)
     return ctx.task_view()(t, archived) if t else None
@@ -71,6 +82,7 @@ def _close(kind: Literal["done", "cancelled"]):
             if line is None:
                 return _conflict(ctx, task_id, "未完了ではない（ほかで先に済み・取りやめにされた可能性）")
             ctx.db.add_task_event(task_id, kind, at.isoformat(timespec="seconds"))
+            _organize(ctx, ("approve" if label else "done") if kind == "done" else "drop", task_id, body.reason, at)
             return 200, {"task": _after(ctx, task_id)}
         return write_op(ctx, request, run)
     return handler
@@ -82,13 +94,15 @@ router.post("/{task_id}/cancel")(_close("cancelled"))
 
 @router.post("/{task_id}/reopen")
 def reopen(task_id: str, body: ActionBody, request: Request, ctx: Ctx = Depends(get_ctx)):
-    day = ctx.settings.current_day((body.at or _now()).astimezone(JST))
+    at = (body.at or _now()).astimezone(JST)
+    day = ctx.settings.current_day(at)
 
     def run():
         line = ctx.vault.tc.reopen_task(task_id, day, reason=body.reason)
         if line is None:
             return _conflict(ctx, task_id, "済み・取りやめではない")
-        ctx.db.add_task_event(task_id, "reopen", (body.at or _now()).astimezone(JST).isoformat(timespec="seconds"))
+        ctx.db.add_task_event(task_id, "reopen", at.isoformat(timespec="seconds"))
+        _organize(ctx, "reopen", task_id, body.reason, at)
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)
 
@@ -100,17 +114,20 @@ class DueBody(ActionBody):
 @router.put("/{task_id}/due")
 def put_due(task_id: str, body: DueBody, request: Request, ctx: Ctx = Depends(get_ctx)):
     """期限の変更。null は期限を外して寝かせる（task_cards.unset_due。「## 未完了」の末尾へ移り、注記が残る）。"""
-    day = ctx.settings.current_day((body.at or _now()).astimezone(JST))
+    at = (body.at or _now()).astimezone(JST)
+    day = ctx.settings.current_day(at)
 
     def run():
         if body.due is None:
             line = ctx.vault.tc.unset_due(task_id, day, reason=body.reason)
             if line is None:
                 return _conflict(ctx, task_id, "未完了ではないか、期限がない")
+            _organize(ctx, "unset", task_id, body.reason, at)
             return 200, {"task": _after(ctx, task_id)}
         line = ctx.vault.tc.postpone_task(task_id, body.due.isoformat(), day, reason=body.reason)
         if line is None:
             return _conflict(ctx, task_id, "未完了ではない")
+        _organize(ctx, "later", task_id, body.reason, at, body.due.isoformat())
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)
 
@@ -168,5 +185,6 @@ def delete_candidate(task_id: str, request: Request, reason: str | None = None, 
         line = ctx.vault.tc.reject_candidate(task_id, day, reason=reason)
         if line is None:
             return _conflict(ctx, task_id, "完了候補の印がない")
+        _organize(ctx, "reject", task_id, reason, _now())
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)

@@ -172,7 +172,7 @@ def vault_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def settings(vault_dir: Path, tmp_path: Path) -> Settings:
     return Settings(vault_dir=vault_dir, state_dir=tmp_path / "state", team_domain=None, aud=None,
-                    auth_disabled=True, read_only=False)
+                    auth_disabled=True, read_only=False, routine_dir=tmp_path / "routine-bot")
 
 
 @pytest.fixture

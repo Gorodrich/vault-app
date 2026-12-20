@@ -31,6 +31,12 @@ CREATE TABLE IF NOT EXISTS triage_done (
     at TEXT NOT NULL,
     PRIMARY KEY (day, kind)
 );
+-- 夜の締めの日記の下書きの頼み（routine_bot への頼みごとの列に足したもの。結果は Bot の results/<req>.json）
+CREATE TABLE IF NOT EXISTS diary_drafts (
+    req TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    at TEXT NOT NULL
+);
 -- 相談の会話（requirements 2節の相談タブ・3.2）。中身の記録は Vault の決まり（ask スキル）で Claude が作る
 CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY,
@@ -109,6 +115,14 @@ class Db:
 
     def triage_done(self, day: str, kind: str) -> bool:
         return bool(self._exec("SELECT 1 FROM triage_done WHERE day = ? AND kind = ?", (day, kind)))
+
+    # ---------- 日記の下書きの頼み ----------
+    def add_diary_draft(self, req: str, day: str, at: str) -> None:
+        self._exec("INSERT OR IGNORE INTO diary_drafts VALUES (?, ?, ?)", (req, day, at))
+
+    def last_diary_draft(self, day: str) -> dict | None:
+        rows = self._exec("SELECT req, day, at FROM diary_drafts WHERE day = ? ORDER BY at DESC, rowid DESC LIMIT 1", (day,))
+        return {"req": rows[0][0], "day": rows[0][1], "at": rows[0][2]} if rows else None
 
     # ---------- 相談 ----------
     def add_chat(self, chat_id: str, title: str, task_id: str | None, project: str | None) -> None:

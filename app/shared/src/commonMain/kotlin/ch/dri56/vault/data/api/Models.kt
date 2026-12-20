@@ -212,6 +212,28 @@ data class DiaryResponse(
     @SerialName("done_tasks") val doneTasks: List<DoneTask> = emptyList(),
 )
 
+/**
+ * GET /v1/days/{date}/diary-draft（夜の締めの日記の下書き。構築方針 決定事項43）。その日の最後の頼みと、routine_bot の結果。
+ * status: null（頼んでいない）・sent（Bot がまだ受けていない。30秒ごとに読む）・queued・running・done・error。
+ * summary は短い要約（600字以内）、report は diary の結果の全文（足したタスク・完了にしたタスク・知識・保留）。error なら理由
+ */
+@Serializable
+data class DiaryDraft(
+    val req: String? = null,
+    @SerialName("requested_at") val requestedAt: String? = null,
+    val status: String? = null,
+    val started: String? = null,
+    val finished: String? = null,
+    val summary: String = "",
+    val report: String = "",
+) {
+    /** まだ終わっていない（待って読み直す） */
+    val working: Boolean get() = status in setOf("sent", "queued", "running")
+}
+
+@Serializable
+internal data class DraftBody(val at: String)
+
 /** PATCH /v1/days/{date}/notes/{index} */
 @Serializable
 internal data class NoteEditBody(val raw: String, val text: String)
