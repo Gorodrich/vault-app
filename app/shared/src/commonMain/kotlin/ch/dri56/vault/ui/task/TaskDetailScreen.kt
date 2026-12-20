@@ -38,6 +38,9 @@ import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.ui.triage.statusLabel
 import kotlinx.coroutines.launch
+import ch.dri56.vault.data.api.ChatView
+import ch.dri56.vault.ui.chat.shortTime
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.datetime.LocalDate
 
 class TaskDetailViewModel(
@@ -93,12 +96,28 @@ class TaskDetailViewModel(
     }
 }
 
-/** タスクの詳細（要件 2）。相談するは相談タブを作るときにつなぐ */
+/**
+ * タスクの詳細（要件 2）。「相談する」は相談タブに会話を開く（onConsult(会話の id)。null なら新しい会話）。
+ * 同じタスクの会話が前にあれば、それを開くか新しく始めるかを選ぶ（2節）。
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit) {
+fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, onConsult: (String?) -> Unit) {
     val vm = viewModel(key = "task-$id") { TaskDetailViewModel(container.api, container.sender, id, container.days) }
     var dialog by remember { mutableStateOf<Dialog?>(null) }
+    // 同じタスクの前の会話（「相談する」を押したときに読む。あれば選ぶ画面を出す）
+    var pastChats by remember { mutableStateOf<List<ChatView>?>(null) }
+    var consulting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun consult() {
+        consulting = true
+        scope.launch {
+            val mine = (container.api.chats() as? ApiResult.Ok)?.value?.chats.orEmpty().filter { it.taskId == id }
+            consulting = false
+            // 一覧を読めなかったときも、新しい会話は始められる
+            if (mine.isEmpty()) onConsult(null) else pastChats = mine
+        }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row { TextButton(onClick = onBack) { Text("← 戻る") } }
         val t = vm.task
@@ -145,11 +164,11 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit) {
                 } else {
                     OutlinedButton(onClick = { vm.run { Op.Unwait(it) } }, enabled = !vm.busy) { Text("待ちを外す") }
                 }
-                OutlinedButton(onClick = {}, enabled = false) { Text("相談する（相談タブの版で）") }
             }
         } else if (!t.archived) {
             OutlinedButton(onClick = { vm.run { Op.Action(it, "reopen") } }, enabled = !vm.busy) { Text("未完了に戻す") }
         }
+        OutlinedButton(onClick = ::consult, enabled = !consulting) { Text(if (consulting) "相談する…" else "相談する") }
         if (vm.busy) Text("送っています…", style = MaterialTheme.typography.bodySmall)
         vm.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 
@@ -189,6 +208,23 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit) {
             onDismiss = { dialog = null },
         )
         null -> Unit
+    }
+    pastChats?.let { chats ->
+        AlertDialog(
+            onDismissRequest = { pastChats = null },
+            title = { Text("前の相談がある") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    chats.forEach { c ->
+                        TextButton(onClick = { pastChats = null; onConsult(c.id) }) {
+                            Text("${shortTime(c.updatedAt)} の相談を開く" + if (c.running) "（返事を作っています）" else "")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pastChats = null; onConsult(null) }) { Text("新しく始める") } },
+            dismissButton = { TextButton(onClick = { pastChats = null }) { Text("やめる") } },
+        )
     }
 }
 

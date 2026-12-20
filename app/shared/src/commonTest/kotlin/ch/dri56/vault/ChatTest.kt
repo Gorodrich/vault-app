@@ -5,6 +5,11 @@ import ch.dri56.vault.data.api.ChatsResponse
 import ch.dri56.vault.ui.chat.ChatItem
 import ch.dri56.vault.ui.chat.chatItems
 import ch.dri56.vault.ui.chat.shortTime
+import ch.dri56.vault.ui.chat.DiffKind
+import ch.dri56.vault.ui.chat.DiffLine
+import ch.dri56.vault.ui.chat.lineDiff
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.serialization.json.Json
@@ -39,7 +44,7 @@ class ChatTest {
             listOf(
                 ChatItem.Mine("1", "相談したい"),
                 ChatItem.Reply("4-0", "読みます"),
-                ChatItem.Tool("4-1", "Read", "50_運用/タスク.md"),
+                ChatItem.Tool("4-1", "Read", "📖 タスク.md を読んだ", detail = "50_運用/タスク.md", result = "中身"),
                 ChatItem.Note("8", "↻ フック（本文チェック・推測チェック）に止められたので、ここから書き直し"),
                 ChatItem.Reply("9-0", "書き直した答え"),
                 ChatItem.Mine("12", "続き"),
@@ -58,5 +63,39 @@ class ChatTest {
         )
         assertEquals("near01", r.chats.single().taskId)
         assertEquals("12-20 15:05", shortTime(r.chats.single().updatedAt))
+    }
+
+    @Test
+    fun editShowsDiffAndRunningToolHasNoResult() {
+        val items = chatItems(listOf(
+            ev(1, "claude", """{"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "e1", "name": "Edit", "input": {"file_path": "/opt/vault/50_運用/タスク.md",
+                 "old_string": "a\nb\nc", "new_string": "a\nB\nc"}},
+                {"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "python x.py\n--y", "description": "台帳を読む"}}]}}"""),
+            ev(2, "claude", """{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "e1", "content": [{"type": "text", "text": "updated"}]}]}}"""),
+        ))
+        val edit = items[0] as ChatItem.Tool
+        assertEquals("✏️ タスク.md を書き換えた", edit.label)
+        assertEquals("updated", edit.result)
+        assertEquals(
+            listOf(DiffLine(DiffKind.Same, "a"), DiffLine(DiffKind.Removed, "b"), DiffLine(DiffKind.Added, "B"), DiffLine(DiffKind.Same, "c")),
+            edit.diff,
+        )
+        val bash = items[1] as ChatItem.Tool
+        assertEquals("💻 台帳を読む…", bash.label)   // 結果がまだない
+        assertNull(bash.result)
+        assertNull(bash.diff)
+        assertEquals("python x.py\n--y", bash.detail)
+    }
+
+    @Test
+    fun diffFoldsFarUnchangedLines() {
+        val old = (1..10).joinToString("\n") { "l$it" }
+        val new = old.replace("l5", "L5")
+        val d = lineDiff(old, new)
+        assertEquals(DiffKind.Gap, d.first().kind)              // l1〜l2 は畳む
+        assertEquals("l3", d[1].text)
+        assertTrue(d.count { it.kind == DiffKind.Gap } == 2)    // 後ろの l8〜l10 も畳む
+        assertEquals(listOf(DiffKind.Added, DiffKind.Added), lineDiff("", "x\ny").map { it.kind })   // Write は全部足した行
     }
 }

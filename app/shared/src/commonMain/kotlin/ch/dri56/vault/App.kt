@@ -107,7 +107,14 @@ fun App(container: AppContainer) {
                     )
                 }
                 composable<TaskRoute> { entry ->
-                    TaskDetailScreen(container, entry.toRoute<TaskRoute>().id, onBack = { navController.popBackStack() })
+                    val taskId = entry.toRoute<TaskRoute>().id
+                    TaskDetailScreen(
+                        container,
+                        taskId,
+                        onBack = { navController.popBackStack() },
+                        // 戻るでタスクに戻れる（2節）
+                        onConsult = { chatId -> navController.navigate(ChatThreadRoute(id = chatId, taskId = taskId)) },
+                    )
                 }
                 composable<SettingsRoute> {
                     ConnectionSettingsScreen(container, onBack = { navController.popBackStack() })

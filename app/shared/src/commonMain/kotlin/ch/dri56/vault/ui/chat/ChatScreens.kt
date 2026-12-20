@@ -1,5 +1,6 @@
 package ch.dri56.vault.ui.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,9 +26,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -156,17 +163,64 @@ private fun ChatItemView(item: ChatItem) {
         }
         // Markdown の見た目にするのは後で（今は文字のまま出す）
         is ChatItem.Reply -> SelectionContainer { Text(item.text, style = MaterialTheme.typography.bodyMedium) }
-        is ChatItem.Tool -> Text(
-            "🔧 ${item.name}" + if (item.summary.isNotEmpty()) "  ${item.summary}" else "",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        is ChatItem.Tool -> ToolView(item)
         is ChatItem.Note -> Text(
             item.text,
             style = MaterialTheme.typography.labelMedium,
             color = if (item.warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+/** 結果を開いたときに出す文字数の上限（API は2万字まで保存している） */
+private const val RESULT_SHOWN = 3_000
+
+/** ツールの呼び出し: 1行に畳み、タップで中身を開く。Edit・Write は差分を最初から開いて見せる（2節） */
+@Composable
+private fun ToolView(t: ChatItem.Tool) {
+    var open by remember(t.key) { mutableStateOf(t.diff != null) }
+    val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            (if (open) "▾ " else "▸ ") + t.label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (t.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = if (open) 3 else 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 2.dp),
+        )
+        if (!open) return@Column
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        ) {
+            SelectionContainer {
+                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (t.detail.isNotBlank()) Text(t.detail, style = mono)
+                    t.diff?.forEach { DiffRow(it, mono) }
+                    // 書き換えは差分で足りるので、結果（「書き換えた」の知らせ）は失敗したときだけ出す
+                    val result = t.result?.takeIf { it.isNotBlank() && (t.diff == null || t.failed) }
+                    if (result != null) {
+                        Text("結果", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            if (result.length > RESULT_SHOWN) result.take(RESULT_SHOWN) + "\n…（${result.length - RESULT_SHOWN}字を省いた）" else result,
+                            style = mono,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiffRow(l: DiffLine, style: TextStyle) {
+    val (mark, bg) = when (l.kind) {
+        DiffKind.Removed -> "- " to Color(0x33E53935)
+        DiffKind.Added -> "+ " to Color(0x3343A047)
+        DiffKind.Same -> "  " to Color.Transparent
+        DiffKind.Gap -> "" to Color.Transparent
+    }
+    Text(mark + l.text, style = style, modifier = Modifier.fillMaxWidth().background(bg))
 }
