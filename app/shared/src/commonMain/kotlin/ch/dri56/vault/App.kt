@@ -1,7 +1,5 @@
 package ch.dri56.vault
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -10,7 +8,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -19,6 +16,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import ch.dri56.vault.ui.chat.ChatListScreen
+import ch.dri56.vault.ui.chat.ChatScreen
 import ch.dri56.vault.ui.diary.DiaryScreen
 import ch.dri56.vault.ui.projects.ProjectDetailScreen
 import ch.dri56.vault.ui.projects.ProjectsScreen
@@ -40,6 +39,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class TaskRoute(val id: String)
 /** プロジェクトの詳細 */
 @Serializable data class ProjectRoute(val name: String)
+/** 1つの会話（チャット）。id が null なら新しい会話（taskId があればタスクから始めた相談） */
+@Serializable data class ChatThreadRoute(val id: String? = null, val taskId: String? = null)
 
 private data class Tab(val label: String, val mark: String, val route: Any)
 
@@ -58,7 +59,7 @@ fun App(container: AppContainer) {
         val current = backStackEntry?.destination
 
         // 全画面の流れ（朝の振り分け）・設定・詳細の画面では、下のタブを隠す
-        val fullScreen = listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class).any { current?.hasRoute(it) == true }
+        val fullScreen = listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class, ChatThreadRoute::class).any { current?.hasRoute(it) == true }
         Scaffold(
             bottomBar = {
                 if (!fullScreen) NavigationBar {
@@ -129,15 +130,18 @@ fun App(container: AppContainer) {
                 composable<DiaryRoute> {
                     DiaryScreen(container, onOpenTask = { navController.navigate(TaskRoute(it)) })
                 }
-                composable<ChatRoute> { Placeholder("相談") }
+                composable<ChatRoute> {
+                    ChatListScreen(
+                        container,
+                        onOpenChat = { navController.navigate(ChatThreadRoute(id = it)) },
+                        onNewChat = { navController.navigate(ChatThreadRoute()) },
+                    )
+                }
+                composable<ChatThreadRoute> { entry ->
+                    val route = entry.toRoute<ChatThreadRoute>()
+                    ChatScreen(container, route.id, route.taskId, onBack = { navController.popBackStack() })
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun Placeholder(title: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
     }
 }

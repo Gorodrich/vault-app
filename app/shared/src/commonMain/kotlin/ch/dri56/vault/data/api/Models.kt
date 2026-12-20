@@ -219,3 +219,42 @@ internal data class NoteEditBody(val raw: String, val text: String)
 /** DELETE /v1/days/{date}/notes/{index} */
 @Serializable
 internal data class NoteDeleteBody(val raw: String)
+
+// ---------- 相談（routers/chats.py。要件 4.17） ----------
+
+/** 1つの会話（db.Db.chats の行と running） */
+@Serializable
+data class ChatView(
+    val id: String,
+    val title: String,
+    @SerialName("task_id") val taskId: String? = null,
+    val project: String? = null,
+    @SerialName("session_id") val sessionId: String? = null,
+    /** 最後の返事がどう終わったか: running・done・error・stopped・interrupted */
+    val status: String,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String,
+    /** いま返事を作っている */
+    val running: Boolean = false,
+)
+
+@Serializable
+data class ChatsResponse(val chats: List<ChatView>)
+
+@Serializable
+data class ChatResponse(val chat: ChatView)
+
+@Serializable
+data class StopResponse(val stopped: Boolean, val chat: ChatView)
+
+@Serializable
+internal data class NewChatBody(val text: String, @SerialName("task_id") val taskId: String? = null)
+
+@Serializable
+internal data class MessageBody(val text: String)
+
+/**
+ * GET /v1/chats/{id}/events の1件。kind は SSE の event（user・claude・end）、data は API が保存した中身
+ * （user は {"text"}、claude は stream-json の1行そのまま、end は {"status","detail"}）。
+ */
+data class ChatEvent(val seq: Int, val kind: String, val at: String, val data: kotlinx.serialization.json.JsonObject)

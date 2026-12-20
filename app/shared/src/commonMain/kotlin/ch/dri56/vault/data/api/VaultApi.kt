@@ -5,6 +5,12 @@ import ch.dri56.vault.data.settings.SettingsRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.plugins.sse.SSEClientException
+import io.ktor.client.plugins.sse.sse
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.url
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.request
@@ -19,10 +25,16 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlin.time.Instant
@@ -62,6 +74,8 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
             connectTimeoutMillis = 10_000
         }
         install(ContentNegotiation) { json(json) }
+        // 相談の出力（GET /v1/chats/{id}/events）。切れたときの開き直しは ChatViewModel が Last-Event-ID を付けて行う
+        install(SSE)
     }
 
     /** GET /v1/days/{date}/summary（今日の要約） */
@@ -124,6 +138,68 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
     /** DELETE /v1/tasks/{id}/unwait-candidate（待ちを外す候補を退ける。待ちは続く） */
     suspend fun deleteUnwaitCandidate(id: String, key: String): ApiResult<TaskView?> =
         write<Unit?, TaskResponse>(HttpMethod.Delete, "/v1/tasks/$id/unwait-candidate", null, key).map { it.task }
+
+    // ---------- 相談（要件 2節の相談タブ・4.17）。オンラインのときだけ使う（送信待ちには入れない） ----------
+
+    /** GET /v1/chats（新しく話した順） */
+    suspend fun chats(): ApiResult<ChatsResponse> = get("/v1/chats")
+
+    /** GET /v1/chats/{id} */
+    suspend fun chat(id: String): ApiResult<ChatView> = get<ChatResponse>("/v1/chats/$id").map { it.chat }
+
+    /** POST /v1/chats（新しい会話を始める。返事は API が作り始める）。taskId はタスクの詳細の「相談する」から */
+    suspend fun newChat(text: String, taskId: String?, key: String): ApiResult<ChatView> =
+        write<NewChatBody, ChatResponse>(HttpMethod.Post, "/v1/chats", NewChatBody(text, taskId), key).map { it.chat }
+
+    /** POST /v1/chats/{id}/messages（続きを送る）。返事を作っている間は Conflict */
+    suspend fun sendChatMessage(id: String, text: String, key: String): ApiResult<ChatView> =
+        write<MessageBody, ChatResponse>(HttpMethod.Post, "/v1/chats/$id/messages", MessageBody(text), key).map { it.chat }
+
+    /** POST /v1/chats/{id}/stop（返事を作るのを止める） */
+    suspend fun stopChat(id: String, key: String): ApiResult<StopResponse> =
+        write<Unit?, StopResponse>(HttpMethod.Post, "/v1/chats/$id/stop", null, key)
+
+    /**
+     * GET /v1/chats/{id}/events（SSE）。after の次から受ける。API は、返事が終わって送り切ったら閉じるので、そこで流れも終わる。
+     * つながらない・切れた・断られたときは ChatStreamException（retryable なら、受けた最後の seq から開き直せばよい）。
+     * 空のコメント（`: ping`）は API が15秒ごとに送るので、60秒なにも来なければ切れたとみなす。
+     */
+    fun chatEvents(id: String, after: Int): Flow<ChatEvent> = channelFlow {
+        val conn = settings.connection.first() ?: throw ChatStreamException("API につながっていない。設定で接続を入れる", false)
+        try {
+            client.sse(request = {
+                url(conn.baseUrl + "/v1/chats/$id/events")
+                access(conn)
+                if (after > 0) header("Last-Event-ID", after.toString())
+                timeout {
+                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                    socketTimeoutMillis = 60_000
+                }
+            }) {
+                incoming.collect { e ->
+                    val data = e.data ?: return@collect
+                    val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: return@collect
+                    val seq = obj["seq"]?.jsonPrimitive?.int ?: e.id?.toIntOrNull() ?: return@collect
+                    val body = obj["data"] as? JsonObject ?: JsonObject(emptyMap())
+                    val at = obj["at"]?.jsonPrimitive?.contentOrNull ?: ""
+                    send(ChatEvent(seq, e.event ?: "message", at, body))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SSEClientException) {
+            val status = e.response?.status?.value
+            throw when {
+                status == null -> ChatStreamException("切れた（${e.message ?: e.cause?.message ?: "SSE"}）", true)
+                status in 300..399 || status == 401 || status == 403 ->
+                    ChatStreamException("Cloudflare Access に通らない（$status）。設定のサービストークンを確かめる", false)
+                status == 404 -> ChatStreamException("その会話はない（404）", false)
+                else -> ChatStreamException("API の応答が $status", status >= 500)
+            }
+        } catch (e: Exception) {
+            throw ChatStreamException("つながらない（${e.message ?: e::class.simpleName}）", true)
+        }
+    }
 
     /**
      * 送信待ちから送る（data/sync/OpSender）。method・path・本文は送信待ちの表に入れたときのまま。
@@ -204,6 +280,9 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
     private suspend fun errorOf(response: HttpResponse): ErrorBody? =
         runCatching { json.decodeFromString<ErrorBody>(response.bodyAsText()) }.getOrNull()
 }
+
+/** 相談の出力を受けられなかった。retryable なら、受けた最後の seq から開き直せばよい */
+class ChatStreamException(message: String, val retryable: Boolean) : Exception(message)
 
 /** FastAPI の detail は文字列か、検証のエラーの一覧 */
 private fun JsonElement.text(): String = ((this as? JsonPrimitive)?.contentOrNull ?: toString()).take(200)

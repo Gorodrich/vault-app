@@ -1,0 +1,155 @@
+package ch.dri56.vault.ui.chat
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import ch.dri56.vault.data.api.ApiResult
+import ch.dri56.vault.data.api.ChatEvent
+import ch.dri56.vault.data.api.ChatStreamException
+import ch.dri56.vault.data.api.ChatView
+import ch.dri56.vault.data.api.VaultApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+internal fun failureText(r: ApiResult<*>): String? = when (r) {
+    is ApiResult.Ok -> null
+    is ApiResult.Failure -> r.message
+    is ApiResult.Conflict -> r.message
+    ApiResult.NotConfigured -> "API につながっていない。設定で接続を入れる"
+}
+
+@OptIn(ExperimentalUuidApi::class)
+private fun newKey() = Uuid.random().toString()
+
+/** 相談タブの会話の一覧（要件 2節の相談タブ）。新しく話した順 */
+class ChatListViewModel(private val api: VaultApi) : ViewModel() {
+    var chats by mutableStateOf<List<ChatView>?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    fun refresh() {
+        viewModelScope.launch {
+            when (val r = api.chats()) {
+                is ApiResult.Ok -> { chats = r.value.chats; error = null }
+                else -> error = failureText(r)
+            }
+        }
+    }
+}
+
+/**
+ * 1つの会話（チャット）。chatId が null なら、最初の発言で会話を作る（taskId があればタスクから始めた相談）。
+ * 出力は SSE で受ける。返事を作っている間は開いたままにし、切れたら受けた最後の seq から開き直す（要件 4.17）。
+ * 返事は常時稼働機で最後まで作られるので、画面を閉じても、開き直せば続きから出る。
+ */
+class ChatViewModel(private val api: VaultApi, private var chatId: String?, private val taskId: String?) : ViewModel() {
+    var chat by mutableStateOf<ChatView?>(null)
+        private set
+    val events = mutableStateListOf<ChatEvent>()
+    var error by mutableStateOf<String?>(null)
+        private set
+    var sending by mutableStateOf(false)
+        private set
+    var input by mutableStateOf("")
+
+    /** 送り直すときに同じ Idempotency-Key を使う（応答だけが届かなかったとき、同じ発言が2回入らないように） */
+    private var pending: Pair<String, String>? = null
+    private var stream: Job? = null
+
+    val running: Boolean get() = chat?.running == true
+    val taskMode: Boolean get() = taskId != null
+
+    init {
+        chatId?.let { id ->
+            viewModelScope.launch {
+                when (val r = api.chat(id)) {
+                    is ApiResult.Ok -> chat = r.value
+                    else -> error = failureText(r)
+                }
+            }
+            openStream()
+        }
+    }
+
+    /** 画面に戻ったとき: 閉じている流れを開き直す（たまっていた分と、返事の続きを受ける） */
+    fun resume() {
+        if (chatId != null) openStream()
+    }
+
+    private fun openStream() {
+        val id = chatId ?: return
+        if (stream?.isActive == true) return
+        stream = viewModelScope.launch {
+            var wait = 1_000L
+            while (true) {
+                try {
+                    api.chatEvents(id, events.lastOrNull()?.seq ?: 0).collect { e ->
+                        if (e.seq > (events.lastOrNull()?.seq ?: 0)) events.add(e)
+                        if (e.kind == "end") {
+                            val status = (e.data["status"] as? JsonPrimitive)?.contentOrNull ?: "done"
+                            chat = chat?.copy(running = false, status = status)
+                        }
+                        error = null
+                        wait = 1_000L
+                    }
+                    break   // API が閉じた = 返事が終わって送り切った
+                } catch (e: ChatStreamException) {
+                    if (!e.retryable) {
+                        error = e.message
+                        break
+                    }
+                    error = "${e.message}。${wait / 1000}秒後につなぎ直す"
+                    delay(wait)
+                    wait = (wait * 2).coerceAtMost(30_000L)
+                }
+            }
+            (api.chat(id) as? ApiResult.Ok)?.let { chat = it.value }
+        }
+    }
+
+    fun send() {
+        val text = input.trim()
+        if (text.isEmpty() || sending || running) return
+        val key = pending?.takeIf { it.first == text }?.second ?: newKey()
+        pending = text to key
+        sending = true
+        viewModelScope.launch {
+            val id = chatId
+            val r = if (id == null) api.newChat(text, taskId, key) else api.sendChatMessage(id, text, key)
+            sending = false
+            when (r) {
+                is ApiResult.Ok -> {
+                    chat = r.value
+                    chatId = r.value.id
+                    input = ""
+                    pending = null
+                    error = null
+                    stream?.cancel()   // 前の返事の流れが残っていれば閉じて、新しい返事を受け直す
+                    stream = null
+                    openStream()
+                }
+                is ApiResult.Conflict -> error = "まだ返事を作っている（終わってから送るか、止める）"
+                else -> error = failureText(r)
+            }
+        }
+    }
+
+    fun stop() {
+        val id = chatId ?: return
+        viewModelScope.launch {
+            when (val r = api.stopChat(id, newKey())) {
+                is ApiResult.Ok -> if (!r.value.stopped) chat = r.value.chat
+                else -> error = failureText(r)
+            }
+        }
+    }
+}
