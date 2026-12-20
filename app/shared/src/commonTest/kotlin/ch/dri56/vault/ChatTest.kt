@@ -9,6 +9,7 @@ import ch.dri56.vault.ui.chat.DiffKind
 import ch.dri56.vault.ui.chat.DiffLine
 import ch.dri56.vault.ui.chat.lineDiff
 import ch.dri56.vault.ui.chat.withAttachments
+import ch.dri56.vault.ui.share.needsSizeWarning
 import ch.dri56.vault.data.api.UploadResult
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -107,5 +108,14 @@ class ChatTest {
         assertEquals("これ見て", withAttachments("これ見て", emptyList()))
         assertEquals("これ見て\n\n📎 添付（Read で読める）:\n- ${a.path}", withAttachments("これ見て", listOf(a)))
         assertTrue(withAttachments("", listOf(a)).startsWith("添付を見てほしい。"))
+    }
+
+    @Test
+    fun bigNonPdfNeedsConfirmation() {
+        val mb = 1024 * 1024
+        assertTrue(needsSizeWarning("写真.jpg", "image/jpeg", 6 * mb))
+        assertTrue(!needsSizeWarning("写真.jpg", "image/jpeg", 4 * mb))
+        assertTrue(!needsSizeWarning("論文.pdf", "application/octet-stream", 30 * mb))   // PDF は Sync に乗らない
+        assertTrue(!needsSizeWarning("論文", "application/pdf", 30 * mb))
     }
 }

@@ -47,6 +47,8 @@ fun ShareScreen(container: AppContainer, onConsult: () -> Unit, onFinished: () -
     val scope = rememberCoroutineScope()
     // 資料として置くのを送り直すときは、同じ Idempotency-Key（同じファイルが2つ置かれないように）
     val inboxKey = remember { Uuid.random().toString() }
+    // PDF 以外の大きいファイルは、一度確かめてから置く（Obsidian Sync の容量。4.20）
+    var sizeWarned by remember { mutableStateOf(false) }
 
     fun finish() {
         container.pendingShare.value = null
@@ -92,6 +94,10 @@ fun ShareScreen(container: AppContainer, onConsult: () -> Unit, onFinished: () -
             OutlinedButton(
                 onClick = {
                     val file = content.file ?: return@OutlinedButton
+                    if (needsSizeWarning(file.name, file.mime, file.size) && !sizeWarned) {
+                        sizeWarned = true
+                        return@OutlinedButton
+                    }
                     busy = true
                     scope.launch {
                         when (val r = container.api.inbox(file, inboxKey)) {
@@ -105,13 +111,37 @@ fun ShareScreen(container: AppContainer, onConsult: () -> Unit, onFinished: () -
                 },
                 enabled = !busy && content.file != null,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (content.file == null) "資料として置く（ファイルだけ）" else "資料として置く") }
+            ) {
+                Text(
+                    when {
+                        content.file == null -> "資料として置く（ファイルだけ）"
+                        sizeWarned -> "それでも資料として置く"
+                        else -> "資料として置く"
+                    },
+                )
+            }
+            if (sizeWarned) {
+                Text(
+                    "PDF 以外で 5MB を超えている。Vault に置くと Obsidian Sync の容量（全体 1GB）を使い、" +
+                        "Sync の1ファイルの上限（5MB）を超えるので同期されないかもしれない。Vault の git の履歴にも残る。" +
+                        "Claude に読ませるだけなら「相談する」で添付にする。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
         if (busy) Text("送っています…", style = MaterialTheme.typography.bodySmall)
         result?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         if (done) Button(onClick = ::finish) { Text("閉じる") }
     }
 }
+
+/** Obsidian Sync Standard の1ファイルの上限（https://obsidian.md/help/sync/plans） */
+internal const val SYNC_FILE_LIMIT = 5 * 1024 * 1024
+
+/** 資料として置く前に確かめるか: PDF 以外で Sync の1ファイルの上限を超えるもの（PDF は Sync にも Vault の git にも乗らない） */
+internal fun needsSizeWarning(name: String, mime: String, size: Int): Boolean =
+    size > SYNC_FILE_LIMIT && mime != "application/pdf" && !name.lowercase().endsWith(".pdf")
 
 private fun sizeLabel(bytes: Int): String = when {
     bytes >= 1024 * 1024 -> "${bytes / 1024 / 1024}MB"
