@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import shutil
 import time
@@ -76,11 +77,21 @@ async def inbox(request: Request, file: UploadFile = File(...), name: str | None
     def run():
         folder = ctx.settings.vault_dir / INBOX_DIR
         folder.mkdir(parents=True, exist_ok=True)
-        stem, dot, ext = name.rpartition(".") if "." in name else (name, "", "")
-        path, n = folder / name, 2
-        while path.exists():
-            path = folder / (f"{stem} ({n}).{ext}" if dot else f"{name} ({n})")
-            n += 1
-        path.write_bytes(data)
+        # 書きかけを Obsidian Sync や Vault の git（5分ごと）に拾われないように、先頭が . の一時名に書き切ってから、
+        # 本番の名前にハードリンクする（os.link は同じ名前があれば FileExistsError なので、同時に来ても上書きしない）
+        tmp = folder / f".vault-api-{uuid.uuid4().hex}.part"
+        tmp.write_bytes(data)
+        try:
+            stem, dot, ext = name.rpartition(".") if "." in name else (name, "", "")
+            n = 1
+            while True:
+                path = folder / (name if n == 1 else (f"{stem} ({n}).{ext}" if dot else f"{name} ({n})"))
+                try:
+                    os.link(tmp, path)
+                    break
+                except FileExistsError:
+                    n += 1
+        finally:
+            tmp.unlink(missing_ok=True)
         return 201, {"path": str(path.relative_to(ctx.settings.vault_dir)).replace("\\", "/"), "size": len(data)}
     return write_op(ctx, request, run, vault_lock=False)

@@ -38,6 +38,7 @@ def test_inbox_puts_file_in_vault_without_overwriting(client, settings, vault_di
     assert b.json()["path"] == "20_資料/新規/資料 (2).pdf"
     assert (vault_dir / "20_資料/新規/資料.pdf").read_bytes() == b"1"
     assert (vault_dir / "20_資料/新規/資料 (2).pdf").read_bytes() == b"2"
+    assert not list((vault_dir / "20_資料/新規").glob(".*"))   # 一時名のファイルは残らない
     ro = TestClient(create_app(dataclasses.replace(settings, read_only=True)))
     assert ro.post("/v1/inbox", files={"file": ("x.pdf", b"1", "application/pdf")}).status_code == 503
 
