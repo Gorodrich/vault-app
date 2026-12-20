@@ -112,6 +112,7 @@ class ChatRunner:
             await asyncio.wait_for(asyncio.shield(self.turns[chat_id]), STOP_GRACE)
         except (asyncio.TimeoutError, KeyError):
             if proc.returncode is None:
+                log.warning("相談 %s の claude が SIGINT から%d秒で止まらないので SIGKILL を送る", chat_id, STOP_GRACE)
                 proc.kill()
         return True
 
@@ -125,7 +126,9 @@ class ChatRunner:
     # ---------- claude -p ----------
     def _cmd(self, prompt: str, session_id: str | None) -> list[str]:
         cmd = [*self.settings.claude_cmd, "-p", "--permission-mode", "auto", "--model", self.settings.chat_model,
-               "--append-system-prompt", SYSTEM_PROMPT, "--output-format", "stream-json", "--verbose"]
+               "--append-system-prompt", SYSTEM_PROMPT, "--output-format", "stream-json", "--verbose",
+               # 添付（POST /uploads）は Vault の外に置くので、読めるように渡す
+               "--add-dir", str(self.settings.uploads_dir)]
         if session_id:
             cmd += ["--resume", session_id]
         return cmd + ["--", prompt]
@@ -137,6 +140,7 @@ class ChatRunner:
         except asyncio.TimeoutError:
             proc = self.procs.get(chat_id)
             if proc and proc.returncode is None:
+                log.warning("相談 %s の claude が %d秒で終わらないので SIGKILL を送る", chat_id, self.settings.chat_timeout)
                 proc.kill()
             detail = f"{self.settings.chat_timeout // 60}分で終わらなかったので止めた"
         except asyncio.CancelledError:

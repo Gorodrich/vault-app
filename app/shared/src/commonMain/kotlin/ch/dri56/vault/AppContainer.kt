@@ -6,7 +6,10 @@ import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.db.VaultDatabase
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.data.sync.OpSender
+import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.OutboxScheduler
+import ch.dri56.vault.platform.SharedContent
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,7 +25,12 @@ class AppContainer internal constructor(
     internal val database: VaultDatabase,
     internal val settings: SettingsRepository,
     outboxScheduler: OutboxScheduler,
+    /** ファイルを選ぶ画面（添付の 📎）。androidApp が渡す */
+    val filePicker: FilePicker,
 ) {
+    /** ほかのアプリの「共有」から受け取ったもの。MainActivity が入れ、共有の受け口（ui/share/）が取り出す */
+    val pendingShare = MutableStateFlow<SharedContent?>(null)
+
     internal val api = VaultApi(settings)
 
     /** 今の活動日（API の /status の today。寝るまでは前日） */

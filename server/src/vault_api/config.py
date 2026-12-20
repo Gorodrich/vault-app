@@ -37,6 +37,11 @@ class Settings:
     chat_model: str = "opus"
     chat_timeout: int = 30 * 60   # 1回の返事にかけてよい秒数（routine_bot のチャットと同じ）
 
+    @property
+    def uploads_dir(self) -> Path:
+        """相談の添付の置き場所（Vault の外。30日で消す。routers/files.py）"""
+        return self.state_dir / "uploads"
+
     def activity_day(self, now: dt.datetime | None = None) -> dt.date:
         """時刻だけで決める活動日（朝4時で切り替わる）。routine_bot の状態が読めないときの決め方。"""
         now = now or dt.datetime.now(JST)

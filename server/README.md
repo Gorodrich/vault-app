@@ -9,7 +9,7 @@
 | `scripts/dev_snapshot.py` | 開発用。Vault の写しを一時フォルダに作る |
 | `deploy/` | obsidian に置く systemd のファイルと設定の見本 |
 
-今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、日記（`diary`・`notes/{行}` の PATCH と DELETE・`habits`。2026-12-20）、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・unwait-candidate・candidate）、`/v1/projects`、相談（`/v1/chats`・`{id}`・`messages`・`events`（SSE）・`stop`。2026-12-20）。
+今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、日記（`diary`・`notes/{行}` の PATCH と DELETE・`habits`。2026-12-20）、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・unwait-candidate・candidate）、`/v1/projects`、相談（`/v1/chats`・`{id}`・`messages`・`events`（SSE）・`stop`。2026-12-20）、添付と資料の受け口（`/v1/uploads`・`/v1/inbox`。2026-12-20）。
 
 書き込みは `VAULT_API_READ_ONLY=1`（既定）のあいだ 503 を返す。
 
@@ -82,7 +82,7 @@ API は Vault の task_cards.py・status.py を起動時に読み込む。Vault 
 ⚠ API を再起動すると、動いている相談の `claude -p` も止まる（返事は途中で終わり、次の起動で `interrupted` になる）。再起動の前に `/v1/status` の `chats_running` が 0 か確かめる（requirements 5節）。
 
 ## 相談（claude -p）
-相談は `~/.local/bin/claude`（`VAULT_API_CLAUDE` で変えられる）を、Vault の中で `--permission-mode auto --model opus`（`VAULT_API_CHAT_MODEL`）で動かす。routine_bot のチャットと同じ claude のログインを使う。出力は `~/.local/state/vault-api/vault-api.db` の `chat_events` にたまる。
+相談は `~/.local/bin/claude`（`VAULT_API_CLAUDE` で変えられる）を、Vault の中で `--permission-mode auto --model opus`（`VAULT_API_CHAT_MODEL`）で動かす。routine_bot のチャットと同じ claude のログインを使う。出力は `~/.local/state/vault-api/vault-api.db` の `chat_events` にたまる。添付は `~/.local/state/vault-api/uploads/` に置き（30日で消す）、claude に `--add-dir` で渡す。
 
 トークンつきで試す（返事は SSE で流れ、終わると閉じる）:
 

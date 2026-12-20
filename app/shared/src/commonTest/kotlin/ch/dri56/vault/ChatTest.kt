@@ -8,6 +8,8 @@ import ch.dri56.vault.ui.chat.shortTime
 import ch.dri56.vault.ui.chat.DiffKind
 import ch.dri56.vault.ui.chat.DiffLine
 import ch.dri56.vault.ui.chat.lineDiff
+import ch.dri56.vault.ui.chat.withAttachments
+import ch.dri56.vault.data.api.UploadResult
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.Test
@@ -97,5 +99,13 @@ class ChatTest {
         assertEquals("l3", d[1].text)
         assertTrue(d.count { it.kind == DiffKind.Gap } == 2)    // 後ろの l8〜l10 も畳む
         assertEquals(listOf(DiffKind.Added, DiffKind.Added), lineDiff("", "x\ny").map { it.kind })   // Write は全部足した行
+    }
+
+    @Test
+    fun attachmentsAreWrittenAsPaths() {
+        val a = UploadResult("/home/akihiro/.local/state/vault-api/uploads/2026-12-20/ab12cd34/写真.png", "写真.png", 10)
+        assertEquals("これ見て", withAttachments("これ見て", emptyList()))
+        assertEquals("これ見て\n\n📎 添付（Read で読める）:\n- ${a.path}", withAttachments("これ見て", listOf(a)))
+        assertTrue(withAttachments("", listOf(a)).startsWith("添付を見てほしい。"))
     }
 }

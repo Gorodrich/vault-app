@@ -258,3 +258,11 @@ internal data class MessageBody(val text: String)
  * （user は {"text"}、claude は stream-json の1行そのまま、end は {"status","detail"}）。
  */
 data class ChatEvent(val seq: Int, val kind: String, val at: String, val data: kotlinx.serialization.json.JsonObject)
+
+/** POST /v1/uploads の応答（相談の添付。path は常時稼働機の上のパス） */
+@Serializable
+data class UploadResult(val path: String, val name: String, val size: Int)
+
+/** POST /v1/inbox の応答（path は Vault の中の場所。例 20_資料/新規/資料.pdf） */
+@Serializable
+data class InboxResult(val path: String, val size: Int)

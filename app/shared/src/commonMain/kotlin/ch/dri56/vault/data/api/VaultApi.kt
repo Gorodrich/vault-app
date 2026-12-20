@@ -11,6 +11,10 @@ import io.ktor.client.plugins.sse.SSEClientException
 import io.ktor.client.plugins.sse.sse
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.url
+import io.ktor.client.request.forms.formData
+import io.ktor.client.request.forms.submitFormWithBinaryData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.request
@@ -198,6 +202,34 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
             }
         } catch (e: Exception) {
             throw ChatStreamException("つながらない（${e.message ?: e::class.simpleName}）", true)
+        }
+    }
+
+    /** POST /v1/uploads（相談の添付を常時稼働機に置く。返ったパスをメッセージに書いて Claude に読ませる） */
+    suspend fun upload(file: ch.dri56.vault.platform.PickedFile): ApiResult<UploadResult> = sendFile("/v1/uploads", file, null)
+
+    /** POST /v1/inbox（共有の「資料として置く」。Vault の 20_資料/新規/ に置く） */
+    suspend fun inbox(file: ch.dri56.vault.platform.PickedFile, key: String): ApiResult<InboxResult> = sendFile("/v1/inbox", file, key)
+
+    /** ファイルを multipart で送る。名前は欄 name でも送る（filename の非 ASCII の書き方に頼らない。routers/files.py） */
+    private suspend inline fun <reified T> sendFile(path: String, file: ch.dri56.vault.platform.PickedFile, key: String?): ApiResult<T> {
+        val conn = settings.connection.first() ?: return ApiResult.NotConfigured
+        return call {
+            client.submitFormWithBinaryData(
+                url = conn.baseUrl + path,
+                formData = formData {
+                    append("name", file.name)
+                    append("file", file.bytes, Headers.build {
+                        append(HttpHeaders.ContentType, file.mime)
+                        append(HttpHeaders.ContentDisposition, "filename=\"upload\"")
+                    })
+                },
+            ) {
+                access(conn)
+                if (key != null) header("Idempotency-Key", key)
+                // 50MB までを遅い回線で送ることがあるので、この要求だけ長く待つ
+                timeout { requestTimeoutMillis = 5 * 60_000L }
+            }
         }
     }
 

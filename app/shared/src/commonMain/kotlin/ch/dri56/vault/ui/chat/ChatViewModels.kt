@@ -10,6 +10,9 @@ import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.ChatEvent
 import ch.dri56.vault.data.api.ChatStreamException
 import ch.dri56.vault.data.api.ChatView
+import ch.dri56.vault.data.api.UploadResult
+import ch.dri56.vault.platform.PickedFile
+import ch.dri56.vault.platform.SharedContent
 import ch.dri56.vault.data.api.VaultApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -28,6 +31,13 @@ internal fun failureText(r: ApiResult<*>): String? = when (r) {
 
 @OptIn(ExperimentalUuidApi::class)
 private fun newKey() = Uuid.random().toString()
+
+/** 発言に添付のパスを書き足す（Claude はパスを Read で読む。決定済み） */
+internal fun withAttachments(text: String, files: List<UploadResult>): String {
+    if (files.isEmpty()) return text
+    val head = text.ifEmpty { "添付を見てほしい。" }
+    return head + "\n\n📎 添付（Read で読める）:\n" + files.joinToString("\n") { "- ${it.path}" }
+}
 
 /** 相談タブの会話の一覧（要件 2節の相談タブ）。新しく話した順 */
 class ChatListViewModel(private val api: VaultApi) : ViewModel() {
@@ -51,7 +61,13 @@ class ChatListViewModel(private val api: VaultApi) : ViewModel() {
  * 出力は SSE で受ける。返事を作っている間は開いたままにし、切れたら受けた最後の seq から開き直す（要件 4.17）。
  * 返事は常時稼働機で最後まで作られるので、画面を閉じても、開き直せば続きから出る。
  */
-class ChatViewModel(private val api: VaultApi, private var chatId: String?, private val taskId: String?) : ViewModel() {
+class ChatViewModel(
+    private val api: VaultApi,
+    private var chatId: String?,
+    private val taskId: String?,
+    /** 共有の受け口の「相談する」から来たとき: 文字は入力欄に入れ、ファイルは添付にする */
+    share: SharedContent? = null,
+) : ViewModel() {
     var chat by mutableStateOf<ChatView?>(null)
         private set
     val events = mutableStateListOf<ChatEvent>()
@@ -61,6 +77,11 @@ class ChatViewModel(private val api: VaultApi, private var chatId: String?, priv
         private set
     var input by mutableStateOf("")
 
+    /** 送る前の添付（常時稼働機に置いたもの。送ったら発言に path を書く） */
+    val attachments = mutableStateListOf<UploadResult>()
+    var uploading by mutableStateOf(false)
+        private set
+
     /** 送り直すときに同じ Idempotency-Key を使う（応答だけが届かなかったとき、同じ発言が2回入らないように） */
     private var pending: Pair<String, String>? = null
     private var stream: Job? = null
@@ -69,6 +90,11 @@ class ChatViewModel(private val api: VaultApi, private var chatId: String?, priv
     val taskMode: Boolean get() = taskId != null
 
     init {
+        share?.let { sh ->
+            sh.text?.let { input = it }
+            sh.file?.let(::attach)
+            sh.error?.let { error = it }
+        }
         chatId?.let { id ->
             viewModelScope.launch {
                 when (val r = api.chat(id)) {
@@ -116,9 +142,31 @@ class ChatViewModel(private val api: VaultApi, private var chatId: String?, priv
         }
     }
 
+    /** 添付を常時稼働機に置く（📎・共有から）。置けたら送る前の添付に並べる */
+    fun attach(file: PickedFile) {
+        uploading = true
+        viewModelScope.launch {
+            when (val r = api.upload(file)) {
+                is ApiResult.Ok -> { attachments.add(r.value); error = null }
+                else -> error = "添付を置けなかった: ${failureText(r)}"
+            }
+            uploading = false
+        }
+    }
+
+    fun reportError(message: String) {
+        error = message
+    }
+
+    fun removeAttachment(a: UploadResult) {
+        attachments.remove(a)
+    }
+
+    val canSend: Boolean get() = !sending && !running && !uploading && (input.isNotBlank() || attachments.isNotEmpty())
+
     fun send() {
-        val text = input.trim()
-        if (text.isEmpty() || sending || running) return
+        if (!canSend) return
+        val text = withAttachments(input.trim(), attachments.toList())
         val key = pending?.takeIf { it.first == text }?.second ?: newKey()
         pending = text to key
         sending = true
@@ -131,6 +179,7 @@ class ChatViewModel(private val api: VaultApi, private var chatId: String?, priv
                     chat = r.value
                     chatId = r.value.id
                     input = ""
+                    attachments.clear()
                     pending = null
                     error = null
                     stream?.cancel()   // 前の返事の流れが残っていれば閉じて、新しい返事を受け直す

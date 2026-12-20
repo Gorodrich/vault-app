@@ -7,6 +7,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -19,6 +20,7 @@ import androidx.navigation.toRoute
 import ch.dri56.vault.ui.chat.ChatListScreen
 import ch.dri56.vault.ui.chat.ChatScreen
 import ch.dri56.vault.ui.diary.DiaryScreen
+import ch.dri56.vault.ui.share.ShareScreen
 import ch.dri56.vault.ui.projects.ProjectDetailScreen
 import ch.dri56.vault.ui.projects.ProjectsScreen
 import ch.dri56.vault.ui.settings.ConnectionSettingsScreen
@@ -40,7 +42,9 @@ import kotlinx.serialization.Serializable
 /** プロジェクトの詳細 */
 @Serializable data class ProjectRoute(val name: String)
 /** 1つの会話（チャット）。id が null なら新しい会話（taskId があればタスクから始めた相談） */
-@Serializable data class ChatThreadRoute(val id: String? = null, val taskId: String? = null)
+@Serializable data class ChatThreadRoute(val id: String? = null, val taskId: String? = null, val fromShare: Boolean = false)
+/** 共有の受け口（ほかのアプリの「共有」から） */
+@Serializable object ShareRoute
 
 private data class Tab(val label: String, val mark: String, val route: Any)
 
@@ -51,15 +55,25 @@ private val tabs = listOf(
     Tab("相談", "✉", ChatRoute),
 )
 
+/** onShareFinished: 共有の受け口を終えたとき（共有から開いた画面なら閉じて、共有した元のアプリに戻る。MainActivity） */
 @Composable
-fun App(container: AppContainer) {
+fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
     MaterialTheme {
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val current = backStackEntry?.destination
+        // 共有で受け取ったら、共有の受け口を開く
+        LaunchedEffect(Unit) {
+            container.pendingShare.collect { share ->
+                val dest = navController.currentDestination
+                if (share != null && dest?.hasRoute(ShareRoute::class) != true && dest?.hasRoute(ChatThreadRoute::class) != true) {
+                    navController.navigate(ShareRoute)
+                }
+            }
+        }
 
         // 全画面の流れ（朝の振り分け）・設定・詳細の画面では、下のタブを隠す
-        val fullScreen = listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class, ChatThreadRoute::class).any { current?.hasRoute(it) == true }
+        val fullScreen = listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class, ChatThreadRoute::class, ShareRoute::class).any { current?.hasRoute(it) == true }
         Scaffold(
             bottomBar = {
                 if (!fullScreen) NavigationBar {
@@ -146,7 +160,17 @@ fun App(container: AppContainer) {
                 }
                 composable<ChatThreadRoute> { entry ->
                     val route = entry.toRoute<ChatThreadRoute>()
-                    ChatScreen(container, route.id, route.taskId, onBack = { navController.popBackStack() })
+                    ChatScreen(container, route.id, route.taskId, route.fromShare, onBack = { navController.popBackStack() })
+                }
+                composable<ShareRoute> {
+                    ShareScreen(
+                        container,
+                        onConsult = { navController.navigate(ChatThreadRoute(fromShare = true)) },
+                        onFinished = {
+                            navController.popBackStack()
+                            onShareFinished()
+                        },
+                    )
                 }
             }
         }

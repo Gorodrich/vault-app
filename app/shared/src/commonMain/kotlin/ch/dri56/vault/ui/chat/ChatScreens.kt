@@ -96,8 +96,15 @@ private fun ChatRow(c: ChatView, onClick: () -> Unit) {
 
 /** チャット（1つの会話）。chatId が null なら新しい会話（taskId があればタスクから始めた相談） */
 @Composable
-fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, onBack: () -> Unit) {
-    val vm = viewModel { ChatViewModel(container.api, chatId, taskId) }
+fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromShare: Boolean, onBack: () -> Unit) {
+    val vm = viewModel {
+        // 共有から来たときは、受け取ったものをここで引き取る（共有の受け口には残さない）
+        val share = if (fromShare) container.pendingShare.value.also { container.pendingShare.value = null } else null
+        ChatViewModel(container.api, chatId, taskId, share)
+    }
+    val pick = container.filePicker.rememberLauncher { file, err ->
+        if (file != null) vm.attach(file) else if (err != null) vm.reportError(err)
+    }
     LifecycleResumeEffect(Unit) {
         vm.resume()
         onPauseOrDispose { }
@@ -132,7 +139,24 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, onBack
                 Text("返事を作っています…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (vm.attachments.isNotEmpty() || vm.uploading) {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                vm.attachments.forEach { a ->
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+                        Text(
+                            "📎 ${a.name}  ✕",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { vm.removeAttachment(a) }.padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 200.dp),
+                        )
+                    }
+                }
+                if (vm.uploading) Text("添付を置いています…", style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
+            TextButton(onClick = pick, enabled = !vm.uploading) { Text("📎") }
             OutlinedTextField(
                 value = vm.input,
                 onValueChange = { vm.input = it },
@@ -142,7 +166,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, onBack
             )
             Button(
                 onClick = vm::send,
-                enabled = !vm.sending && !running && vm.input.isNotBlank(),
+                enabled = vm.canSend,
                 modifier = Modifier.padding(start = 8.dp),
             ) { Text(if (vm.sending) "送信中" else "送る") }
         }
