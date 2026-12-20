@@ -35,6 +35,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import ch.dri56.vault.ui.task.ReasonDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -107,11 +109,11 @@ class TodayViewModel(private val api: VaultApi, private val sender: OpSender, pr
         }
     }
 
-    /** 帯の長押し: 済み */
-    fun markDone(task: TaskView) {
+    /** 帯の長押し: 済み（reason は本人の理由。空なら null） */
+    fun markDone(task: TaskView, reason: String?) {
         doneTasks[task.id] = task
         viewModelScope.launch {
-            when (val r = sender.submit(Op.Action(task, "done")).await()) {
+            when (val r = sender.submit(Op.Action(task, "done", reason)).await()) {
                 is ApiResult.Conflict -> noteMessage = "「${task.title}」: ${r.message}"
                 is ApiResult.Failure -> if (!r.retryable) {
                     doneTasks -= task.id
@@ -151,6 +153,7 @@ fun TodayScreen(
     onOpenNight: () -> Unit,
 ) {
     val vm = viewModel { TodayViewModel(container.api, container.sender, container.days) }
+    var doneAsk by remember { mutableStateOf<TaskView?>(null) }
     LifecycleResumeEffect(Unit) {
         vm.refresh()
         container.sender.kick()   // 送信待ちがあれば送ってみる
@@ -166,9 +169,20 @@ fun TodayScreen(
         SummaryLine(vm.summary, onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting, onOpenNight = onOpenNight)
         // 「今日やる」の帯（タイムラインを作るまでは、ここが今日タブの主）
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            (vm.summary as? SummaryState.Loaded)?.let { PlanBand(it.summary, vm.band(it.summary), vm.doneTasks.keys, onOpenTask, vm::markDone) }
+            (vm.summary as? SummaryState.Loaded)?.let { PlanBand(it.summary, vm.band(it.summary), vm.doneTasks.keys, onOpenTask) { t -> doneAsk = t } }
         }
         NoteInput(vm)
+    }
+    // 長押しの済みも、理由を聞いてから送る（Discord のボタンと同じ。要件 1節の課題）
+    doneAsk?.let { t ->
+        val approve = t.candidate != null
+        ReasonDialog(
+            title = if (approve) "「${t.title}」の完了候補を承認して済みにする" else "「${t.title}」を済みにする",
+            ok = if (approve) "承認する" else "済みにする",
+            initial = if (approve) "候補の根拠どおり" else "",
+            onOk = { reason -> doneAsk = null; vm.markDone(t, reason) },
+            onDismiss = { doneAsk = null },
+        )
     }
 }
 

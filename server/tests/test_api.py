@@ -152,6 +152,17 @@ def test_cancel_reopen_due_wait_candidate(client, vault_dir):
     assert "（本人・候補却下" in ledger(vault_dir)
 
 
+def test_done_on_candidate_is_approve(client, vault_dir):
+    """完了候補のあるタスクの「済み」は、Discord の「承認」と同じ注記にする。"""
+    r = client.post("/v1/tasks/cand01/done", json={"reason": "候補の根拠どおり"})
+    assert r.status_code == 200 and r.json()["task"]["status"] == "done"
+    text = ledger(vault_dir)
+    assert "（本人・承認 " in text and ": 候補の根拠どおり）" in text
+    assert "（完了候補 2026-12-18: メールで確認）" in text      # 候補の印は根拠の注記に変わる
+    client.post("/v1/tasks/near01/done", json={})
+    assert "（本人・済 " in ledger(vault_dir)                    # 候補のないタスクは今までどおり
+
+
 def test_lock_timeout_is_503(client, monkeypatch):
     """ほかのプロセスがロックを持ち続けているとき（task_cards.file_lock の TimeoutError）は 503。"""
     tc = client.app.state.ctx.vault.tc

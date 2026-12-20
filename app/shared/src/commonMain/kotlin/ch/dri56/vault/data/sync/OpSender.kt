@@ -13,6 +13,7 @@ import ch.dri56.vault.data.api.WaitBody
 import ch.dri56.vault.data.db.OutboxDao
 import ch.dri56.vault.data.db.OutboxEntry
 import ch.dri56.vault.platform.OutboxScheduler
+import io.ktor.http.encodeURLQueryComponent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -41,14 +42,18 @@ sealed class Op(val label: String) {
     val at: Instant = Clock.System.now()
 
     class Plan(val day: LocalDate, val plan: List<String>, val hold: List<String>) : Op("今日やる・保留の一覧")
-    /** action は done・cancel・reopen */
-    class Action(val task: TaskView, val action: String) : Op("「${task.title}」を${actionLabel(action)}")
-    class Due(val task: TaskView, val due: LocalDate?) :
+    /**
+     * action は done・cancel・reopen。reason は本人の理由（空なら null）。台帳の行の注記に残り、Claude が読む
+     * （Discord のボタンの入力欄と同じ。要件 1節の課題）。完了候補のあるタスクの done は、API が「承認」として書く
+     */
+    class Action(val task: TaskView, val action: String, val reason: String? = null) :
+        Op("「${task.title}」を${actionLabel(action, task)}")
+    class Due(val task: TaskView, val due: LocalDate?, val reason: String? = null) :
         Op(if (due == null) "「${task.title}」の期限を外す" else "「${task.title}」の期限を $due に")
     class Wait(val task: TaskView, val what: String) : Op("「${task.title}」に待ちの印")
     class Unwait(val task: TaskView) : Op("「${task.title}」の待ちを外す")
     class RejectUnwait(val task: TaskView) : Op("「${task.title}」の待ち解除候補を退ける")
-    class RejectCandidate(val task: TaskView) : Op("「${task.title}」の完了候補を却下")
+    class RejectCandidate(val task: TaskView, val reason: String? = null) : Op("「${task.title}」の完了候補を却下")
     class TriageDone(val day: LocalDate, val kind: String) : Op("振り分けを終えた印")
     /** 一言を日次ノートの「## 手動」欄に足す（day は書いた時点の活動日） */
     class Note(val day: LocalDate, val text: String) : Op("一言「${text.lineSequence().first().take(20)}」")
@@ -62,8 +67,8 @@ sealed class Op(val label: String) {
     class Habits(val day: LocalDate, val values: Map<String, JsonElement>) : Op("$day の習慣の値")
 }
 
-private fun actionLabel(action: String) = when (action) {
-    "done" -> "済みに"
+private fun actionLabel(action: String, task: TaskView) = when (action) {
+    "done" -> if (task.candidate != null) "承認して済みに" else "済みに"
     "cancel" -> "取りやめに"
     "reopen" -> "未完了に戻す"
     else -> action
@@ -76,12 +81,13 @@ private fun Op.toEntry(seq: Long): OutboxEntry {
     val at = at.toString()
     val (method, path, body) = when (this) {
         is Op.Plan -> Triple("PUT", "/v1/days/$day/plan", json.encodeToString(PlanBody(plan, hold)))
-        is Op.Action -> Triple("POST", "/v1/tasks/${task.id}/$action", json.encodeToString(ActionBody(at = at)))
-        is Op.Due -> Triple("PUT", "/v1/tasks/${task.id}/due", json.encodeToString(DueBody(due?.toString(), at)))
+        is Op.Action -> Triple("POST", "/v1/tasks/${task.id}/$action", json.encodeToString(ActionBody(at = at, reason = reason)))
+        is Op.Due -> Triple("PUT", "/v1/tasks/${task.id}/due", json.encodeToString(DueBody(due?.toString(), at, reason)))
         is Op.Wait -> Triple("PUT", "/v1/tasks/${task.id}/wait", json.encodeToString(WaitBody(what, at)))
         is Op.Unwait -> Triple("DELETE", "/v1/tasks/${task.id}/wait", null)
         is Op.RejectUnwait -> Triple("DELETE", "/v1/tasks/${task.id}/unwait-candidate", null)
-        is Op.RejectCandidate -> Triple("DELETE", "/v1/tasks/${task.id}/candidate", null)
+        is Op.RejectCandidate ->
+            Triple("DELETE", "/v1/tasks/${task.id}/candidate" + (reason?.let { "?reason=" + it.encodeURLQueryComponent() } ?: ""), null)
         is Op.TriageDone -> Triple("PUT", "/v1/days/$day/triage/$kind", null)
         is Op.Note -> Triple("POST", "/v1/days/$day/notes", json.encodeToString(NoteBody(text, at)))
         is Op.EditNote ->

@@ -105,6 +105,8 @@ class TaskDetailViewModel(
 fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, onConsult: (String?) -> Unit) {
     val vm = viewModel(key = "task-$id") { TaskDetailViewModel(container.api, container.sender, id, container.days) }
     var dialog by remember { mutableStateOf<Dialog?>(null) }
+    // 理由を聞いてから送る操作（Discord のボタンと同じ。要件 1節の課題）
+    var ask by remember { mutableStateOf<Ask?>(null) }
     // 同じタスクの前の会話（「相談する」を押したときに読む。あれば選ぶ画面を出す）
     var pastChats by remember { mutableStateOf<List<ChatView>?>(null) }
     var consulting by remember { mutableStateOf(false) }
@@ -144,8 +146,8 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
         t.candidate?.let { c ->
             Text("完了候補（${c.date}）: ${c.reason}", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.run { Op.Action(it, "done") } }, enabled = !vm.busy) { Text("済みにする") }
-                OutlinedButton(onClick = { vm.run { Op.RejectCandidate(it) } }, enabled = !vm.busy) { Text("却下") }
+                Button(onClick = { ask = Ask.approve }, enabled = !vm.busy) { Text("承認して済みにする") }
+                OutlinedButton(onClick = { ask = Ask.reject }, enabled = !vm.busy) { Text("却下") }
             }
         }
 
@@ -153,11 +155,11 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
         // 操作（要件 2: 相談する・済み・取りやめ・期限の変更・期限を外す・待ちの印）
         if (t.status == "open" && !t.archived) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.run { Op.Action(it, "done") } }, enabled = !vm.busy) { Text("済み") }
-                OutlinedButton(onClick = { dialog = Dialog.Cancel }, enabled = !vm.busy) { Text("取りやめ") }
+                Button(onClick = { ask = if (t.candidate != null) Ask.approve else Ask.done }, enabled = !vm.busy) { Text("済み") }
+                OutlinedButton(onClick = { ask = Ask.cancel }, enabled = !vm.busy) { Text("取りやめ") }
                 OutlinedButton(onClick = { dialog = Dialog.PickDue }, enabled = !vm.busy) { Text("期限を変える") }
                 if (t.due != null) {
-                    OutlinedButton(onClick = { dialog = Dialog.UnsetDue }, enabled = !vm.busy) { Text("期限を外す") }
+                    OutlinedButton(onClick = { ask = Ask.unsetDue }, enabled = !vm.busy) { Text("期限を外す") }
                 }
                 if (t.wait == null) {
                     OutlinedButton(onClick = { dialog = Dialog.Wait }, enabled = !vm.busy) { Text("待ちの印") }
@@ -166,7 +168,7 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
                 }
             }
         } else if (!t.archived) {
-            OutlinedButton(onClick = { vm.run { Op.Action(it, "reopen") } }, enabled = !vm.busy) { Text("未完了に戻す") }
+            OutlinedButton(onClick = { ask = Ask.reopen }, enabled = !vm.busy) { Text("未完了に戻す") }
         }
         OutlinedButton(onClick = ::consult, enabled = !consulting) { Text(if (consulting) "相談する…" else "相談する") }
         if (vm.busy) Text("送っています…", style = MaterialTheme.typography.bodySmall)
@@ -188,19 +190,7 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
     when (dialog) {
         Dialog.PickDue -> DuePickerDialog(
             vm.today,
-            onPick = { d -> dialog = null; vm.run { Op.Due(it, d) } },
-            onDismiss = { dialog = null },
-        )
-        Dialog.UnsetDue -> ConfirmDialog(
-            text = "期限を外して寝かせる（台帳の「## 未完了」の末尾へ移り、元の期限が注記に残る）。",
-            ok = "外す",
-            onOk = { dialog = null; vm.run { Op.Due(it, null) } },
-            onDismiss = { dialog = null },
-        )
-        Dialog.Cancel -> ConfirmDialog(
-            text = "取りやめにする（後で「未完了に戻す」で戻せる）。",
-            ok = "取りやめにする",
-            onOk = { dialog = null; vm.run { Op.Action(it, "cancel") } },
+            onPick = { d -> dialog = null; ask = Ask.due(d) },
             onDismiss = { dialog = null },
         )
         Dialog.Wait -> WaitDialog(
@@ -208,6 +198,16 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
             onDismiss = { dialog = null },
         )
         null -> Unit
+    }
+    ask?.let { a ->
+        ReasonDialog(
+            title = a.title,
+            ok = a.ok,
+            note = a.note,
+            initial = a.initial,
+            onOk = { reason -> ask = null; vm.run { t -> a.make(t, reason) } },
+            onDismiss = { ask = null },
+        )
     }
     pastChats?.let { chats ->
         AlertDialog(
@@ -228,7 +228,30 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
     }
 }
 
-private enum class Dialog { PickDue, UnsetDue, Cancel, Wait }
+private enum class Dialog { PickDue, Wait }
+
+/** 理由を聞く操作。make は理由（空なら null）から送る Op を作る */
+private class Ask(
+    val title: String,
+    val ok: String,
+    val note: String? = null,
+    val initial: String = "",
+    val make: (TaskView, String?) -> Op,
+) {
+    companion object {
+        val done = Ask("済みにする", "済みにする") { t, r -> Op.Action(t, "done", r) }
+        /** 完了候補のあるタスクの済み（Discord の「承認」と同じく、既定の文は「候補の根拠どおり」） */
+        val approve = Ask("完了候補を承認して済みにする", "承認する", initial = "候補の根拠どおり") { t, r -> Op.Action(t, "done", r) }
+        val reject = Ask("完了候補を却下する", "却下する", note = "未完了のまま残る。") { t, r -> Op.RejectCandidate(t, r) }
+        val cancel = Ask("取りやめにする", "取りやめにする", note = "後で「未完了に戻す」で戻せる。") { t, r -> Op.Action(t, "cancel", r) }
+        val reopen = Ask("未完了に戻す", "戻す") { t, r -> Op.Action(t, "reopen", r) }
+        val unsetDue = Ask(
+            "期限を外して寝かせる", "外す",
+            note = "台帳の「## 未完了」の末尾へ移り、元の期限が注記に残る。",
+        ) { t, r -> Op.Due(t, null, r) }
+        fun due(d: LocalDate) = Ask("期限を $d にする", "変える") { t, r -> Op.Due(t, d, r) }
+    }
+}
 
 @Composable
 private fun Facts(t: TaskView) {
@@ -247,16 +270,6 @@ private fun eventLabel(kind: String) = when (kind) {
     "cancelled" -> "取りやめ"
     "reopen" -> "未完了に戻す"
     else -> kind
-}
-
-@Composable
-private fun ConfirmDialog(text: String, ok: String, onOk: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        text = { Text(text) },
-        confirmButton = { TextButton(onClick = onOk) { Text(ok) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
-    )
 }
 
 /** 待ちの印 〔待ち YYYY-MM-DD: 相手・何を〕。日付は API が付ける */

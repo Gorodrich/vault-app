@@ -177,9 +177,38 @@ class TriageViewModel(
         onDone()
     }
 
+    /**
+     * 上（済み）・下（取りやめ）にしたカード。理由を聞いている間は deck から外しておき、
+     * 送ると振り分けたことになり、やめるとカードを先頭に戻す（Discord のボタンと同じく、理由は空でも可。要件 1節の課題）
+     */
+    var asking by mutableStateOf<Pair<Card, Swipe>?>(null)
+        private set
+
     fun swipe(dir: Swipe) {
         val card = deck.firstOrNull() ?: return
         deck.removeAt(0)
+        if (dir == Swipe.Up || dir == Swipe.Down) {
+            asking = card to dir
+            return
+        }
+        sort(card, dir, null)
+    }
+
+    /** 理由を聞いたカードを振り分ける（reason は空なら null） */
+    fun answer(reason: String?) {
+        val (card, dir) = asking ?: return
+        asking = null
+        sort(card, dir, reason)
+    }
+
+    /** 理由を聞くのをやめた: カードを先頭に戻す */
+    fun cancelAsking() {
+        val (card, _) = asking ?: return
+        asking = null
+        deck.add(0, card)
+    }
+
+    private fun sort(card: Card, dir: Swipe, reason: String?) {
         val id = card.task.id
         var planIndex = -1
         val op = when {
@@ -193,8 +222,8 @@ class TriageViewModel(
             dir == Swipe.Right -> { hold -= id; if (id !in plan) plan += id; enqueuePlan(); null }
             // 保留は台帳を変えず、hold に書くだけ（翌朝また候補に出る）
             dir == Swipe.Left -> { plan -= id; if (id !in hold) hold += id; enqueuePlan(); null }
-            dir == Swipe.Up -> Op.Action(card.task, "done").also(::enqueue)
-            else -> Op.Action(card.task, "cancel").also(::enqueue)
+            dir == Swipe.Up -> Op.Action(card.task, "done", reason).also(::enqueue)
+            else -> Op.Action(card.task, "cancel", reason).also(::enqueue)
         }
         history += Sorted(card, dir, op, planIndex)
         if (deck.isEmpty()) step = afterCards()
@@ -230,9 +259,9 @@ class TriageViewModel(
     }
 
     /** タップの操作: 期限を変える（null は期限を外して寝かせる）。どちらも今日の振り分けからは外す */
-    fun changeDue(card: Card, due: LocalDate?) {
+    fun changeDue(card: Card, due: LocalDate?, reason: String?) {
         deck.remove(card)
-        enqueue(Op.Due(card.task, due))
+        enqueue(Op.Due(card.task, due, reason))
         if (deck.isEmpty() && step == Step.Cards) step = afterCards()
     }
 

@@ -61,8 +61,11 @@ def _close(kind: Literal["done", "cancelled"]):
         day = ctx.settings.current_day(at)
 
         def run():
+            # 完了候補の付いたタスクを済みにするのは、Discord の「承認」と同じ（注記は （本人・承認 …））
+            t, _ = ctx.vault.find_task(task_id)
+            label = "承認" if kind == "done" and t is not None and t.candidate else None
             try:
-                line = ctx.vault.tc.close_task(task_id, kind, day, reason=body.reason)
+                line = ctx.vault.tc.close_task(task_id, kind, day, reason=body.reason, label=label)
             except ctx.vault.tc.Refused as e:
                 return _refused(e)
             if line is None:

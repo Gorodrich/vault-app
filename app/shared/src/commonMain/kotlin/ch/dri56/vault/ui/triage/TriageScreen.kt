@@ -52,6 +52,7 @@ import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.api.Card as TriageCard
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.ui.task.DuePickerDialog
+import ch.dri56.vault.ui.task.ReasonDialog
 import ch.dri56.vault.ui.today.dayTitle
 import ch.dri56.vault.ui.today.summaryText
 import kotlinx.coroutines.launch
@@ -131,6 +132,7 @@ private fun SummaryStep(vm: TriageViewModel) {
 @Composable
 private fun CardsStep(vm: TriageViewModel, onOpenTask: (String) -> Unit) {
     var tapped by remember { mutableStateOf<TriageCard?>(null) }
+    var dueAsk by remember { mutableStateOf<DueAsk?>(null) }
     Column(Modifier.fillMaxSize()) {
         Text(
             if (vm.night) "やり残し ${vm.deck.size} 枚（右＝明日やる・左＝保留で明日の朝のカードに）" else "残り ${vm.deck.size} 枚",
@@ -161,12 +163,44 @@ private fun CardsStep(vm: TriageViewModel, onOpenTask: (String) -> Unit) {
         CardActionsDialog(
             card = card,
             today = vm.day,
-            onDue = { due -> vm.changeDue(card, due); tapped = null },
+            onDue = { due -> dueAsk = DueAsk(card, due); tapped = null },
             onOpenTask = { tapped = null; onOpenTask(card.task.id) },
             onDismiss = { tapped = null },
         )
     }
+    // 理由を聞く（Discord のボタンと同じく空でも可。要件 1節の課題）
+    dueAsk?.let { a ->
+        ReasonDialog(
+            title = if (a.due == null) "期限を外して寝かせる" else "期限を ${a.due} にする",
+            ok = if (a.due == null) "外す" else "変える",
+            note = (if (a.due == null) "台帳の「## 未完了」の末尾へ移り、元の期限が注記に残る。" else "") +
+                "今日の振り分けからは外れる。",
+            onOk = { reason -> dueAsk = null; vm.changeDue(a.card, a.due, reason) },
+            onDismiss = { dueAsk = null },
+        )
+    }
+    vm.asking?.let { (card, dir) ->
+        val approve = dir == Swipe.Up && card.task.candidate != null
+        ReasonDialog(
+            title = when {
+                approve -> "「${card.task.title}」の完了候補を承認して済みにする"
+                dir == Swipe.Up -> "「${card.task.title}」を済みにする"
+                else -> "「${card.task.title}」を取りやめにする"
+            },
+            ok = when {
+                approve -> "承認する"
+                dir == Swipe.Up -> "済みにする"
+                else -> "取りやめにする"
+            },
+            initial = if (approve) "候補の根拠どおり" else "",
+            onOk = vm::answer,
+            onDismiss = vm::cancelAsking,
+        )
+    }
 }
+
+/** 期限の変更で理由を聞いている間の中身（due が null なら期限を外す） */
+private data class DueAsk(val card: TriageCard, val due: LocalDate?)
 
 private fun directionOf(o: Offset, threshold: Float): Swipe? = when {
     abs(o.x) >= abs(o.y) && o.x > threshold -> Swipe.Right
@@ -284,7 +318,6 @@ private fun CardActionsDialog(
     onDismiss: () -> Unit,
 ) {
     var picking by remember { mutableStateOf(false) }
-    var confirmUnset by remember { mutableStateOf(false) }
     if (picking) {
         DuePickerDialog(today, onPick = { onDue(it) }, onDismiss = { picking = false })
         return
@@ -294,25 +327,19 @@ private fun CardActionsDialog(
         title = { Text(card.task.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (confirmUnset) {
-                    Text("期限を外して寝かせる（台帳の「## 未完了」の末尾へ移り、元の期限が注記に残る）。今日の振り分けからは外れる。")
-                } else {
-                    Text("期限を変えたものは、今日の振り分けから外れる。")
-                    card.task.due?.let { Text("今の期限 $it") }
-                    TextButton(onClick = { onDue(today.plus(DatePeriod(days = 1))) }) { Text("明日にする") }
-                    TextButton(onClick = { onDue(today.plus(DatePeriod(days = 7))) }) { Text("1週間後にする") }
-                    TextButton(onClick = { picking = true }) { Text("日付を選ぶ…") }
-                    if (card.task.due != null) {
-                        TextButton(onClick = { confirmUnset = true }) { Text("期限を外して寝かせる…") }
-                    }
-                    HorizontalDivider()
-                    TextButton(onClick = onOpenTask) { Text("タスクの詳細を開く") }
+                Text("期限を変えたものは、今日の振り分けから外れる。")
+                card.task.due?.let { Text("今の期限 $it") }
+                TextButton(onClick = { onDue(today.plus(DatePeriod(days = 1))) }) { Text("明日にする…") }
+                TextButton(onClick = { onDue(today.plus(DatePeriod(days = 7))) }) { Text("1週間後にする…") }
+                TextButton(onClick = { picking = true }) { Text("日付を選ぶ…") }
+                if (card.task.due != null) {
+                    TextButton(onClick = { onDue(null) }) { Text("期限を外して寝かせる…") }
                 }
+                HorizontalDivider()
+                TextButton(onClick = onOpenTask) { Text("タスクの詳細を開く") }
             }
         },
-        confirmButton = {
-            if (confirmUnset) TextButton(onClick = { onDue(null) }) { Text("外す") }
-        },
+        confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
     )
 }
