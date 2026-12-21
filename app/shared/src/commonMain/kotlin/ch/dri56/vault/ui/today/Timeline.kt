@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -127,6 +129,7 @@ internal fun Timeline(
     onTapBlock: (Block) -> Unit,
     onLongBlock: (Block) -> Unit,
     onResize: (Block, Int) -> Unit,
+    onMove: (Block, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -170,7 +173,7 @@ internal fun Timeline(
                             Text(e.title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     } else if (b != null) {
-                        BlockView(b, b.taskId != null && b.taskId in doneIds, s.start, s.end, x, w, pxPerMinute, onTapBlock, onLongBlock, onResize)
+                        BlockView(b, b.taskId != null && b.taskId in doneIds, s.start, s.end, x, w, pxPerMinute, onTapBlock, onLongBlock, onResize, onMove)
                     }
                 }
                 nowMinute?.let { m ->
@@ -209,19 +212,46 @@ private fun BlockView(
     onTap: (Block) -> Unit,
     onLong: (Block) -> Unit,
     onResize: (Block, Int) -> Unit,
+    onMove: (Block, Int) -> Unit,
 ) {
     // 下の端を引っ張っている間のずれ（px）。離したら刻みにそろえて送る
     var drag by remember(b.eventId, end) { mutableFloatStateOf(0f) }
-    val shownEnd = snap(end + (drag / pxPerMinute).roundToInt()).coerceAtLeast(start + SNAP)
-    val height = HOUR_HEIGHT * ((shownEnd - start) / 60f)
+    // 左の ⠿ を引っ張っている間のずれ（px）。長さはそのままで、始まりごと動かす
+    var moveDrag by remember(b.eventId, start) { mutableFloatStateOf(0f) }
+    val length = end - start
+    val shownStart = snap(start + (moveDrag / pxPerMinute).roundToInt()).coerceIn(0, DAY_MINUTES - maxOf(length, SNAP))
+    val shownEnd = if (moveDrag != 0f) shownStart + length else snap(end + (drag / pxPerMinute).roundToInt()).coerceAtLeast(start + SNAP)
+    val height = HOUR_HEIGHT * ((shownEnd - shownStart) / 60f)
     Box(
-        Modifier.offset(x = x, y = HOUR_HEIGHT * (start / 60f)).width(w - 2.dp).height(height - 1.dp)
+        Modifier.offset(x = x, y = HOUR_HEIGHT * (shownStart / 60f)).width(w - 2.dp).height(height - 1.dp)
             .alpha(if (done) 0.4f else 1f)
             .clip(RoundedCornerShape(4.dp))
             .background(MaterialTheme.colorScheme.primaryContainer),
     ) {
+        Row(Modifier.fillMaxSize()) {
+        // 左の ⠿: 上下に引っ張って始まりを動かす（帯の ⠿ と同じ印。長押しの「済み」と重ならないよう、つかむところを分ける）
+        if (!done) {
+            Box(
+                Modifier.width(22.dp).fillMaxHeight()
+                    .pointerInput(b.eventId, start) {
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                val newStart = snap(start + (moveDrag / pxPerMinute).roundToInt()).coerceIn(0, DAY_MINUTES - maxOf(length, SNAP))
+                                if (newStart != start) onMove(b, newStart) else moveDrag = 0f
+                            },
+                            onDragCancel = { moveDrag = 0f },
+                        ) { change, amount ->
+                            change.consume()
+                            moveDrag += amount
+                        }
+                    },
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Text("⠿", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
         Column(
-            Modifier.fillMaxSize()
+            Modifier.weight(1f).fillMaxHeight()
                 .combinedClickable(
                     onClick = { onTap(b) },
                     onLongClick = { if (!done) onLong(b) },
@@ -236,9 +266,10 @@ private fun BlockView(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (shownEnd - start >= 45) {
-                Text("${hhmm(start)}〜${hhmm(shownEnd)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (shownEnd - shownStart >= 45 || moveDrag != 0f) {
+                Text("${hhmm(shownStart)}〜${hhmm(shownEnd)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
+        }
         }
         // 下の端: 上下に引っ張って長さを変える
         if (!done) {

@@ -179,6 +179,22 @@ class TodayViewModel(
         }
     }
 
+    /** ブロックを、長さはそのままで [startMinute] から始まるように動かす（左の ⠿ を引っ張った） */
+    fun move(b: Block, startMinute: Int) {
+        if (b.eventId.startsWith("tmp-")) return
+        val length = minuteOf(day, b.end) - minuteOf(day, b.start)
+        val newStart = timeAt(day, startMinute)
+        val newEnd = timeAt(day, minOf(startMinute + length, DAY_MINUTES))
+        setBlocks { l -> l.map { if (it.eventId == b.eventId) it.copy(start = newStart, end = newEnd) else it } }
+        viewModelScope.launch {
+            val r = calendar.moveBlock(b.eventId, newStart, newEnd)
+            if (r !is CalResult.Ok) {
+                setBlocks { l -> l.map { if (it.eventId == b.eventId) it.copy(start = b.start, end = b.end) else it } }
+                calendarFailed("動かせなかった", r)
+            }
+        }
+    }
+
     /** ブロックの終わりを [endMinute] にする（下の端を引っ張った） */
     fun resize(b: Block, endMinute: Int) {
         if (b.eventId.startsWith("tmp-")) return
@@ -353,6 +369,7 @@ fun TodayScreen(
                 onTapBlock = { b -> b.taskId?.let(onOpenTask) },
                 onLongBlock = { b -> vm.taskOf(b)?.let { doneAsk = it } ?: b.taskId?.let(onOpenTask) },
                 onResize = vm::resize,
+                onMove = vm::move,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp).onGloballyPositioned { timelineCoords = it },
             )
         } else if (vm.summary !is SummaryState.Loaded) {
