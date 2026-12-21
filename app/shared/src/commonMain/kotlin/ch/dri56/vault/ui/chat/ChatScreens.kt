@@ -41,6 +41,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.api.ChatView
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.rememberMarkdownState
 
 /** 相談タブ: 会話の一覧（要件 2節の相談タブ）。右下の＋でタスクなしの会話を始める */
 @Composable
@@ -185,14 +188,25 @@ private fun ChatItemView(item: ChatItem) {
                 SelectionContainer { Text(item.text, modifier = Modifier.padding(10.dp)) }
             }
         }
-        // Markdown の見た目にするのは後で（今は文字のまま出す）
-        is ChatItem.Reply -> SelectionContainer { Text(item.text, style = MaterialTheme.typography.bodyMedium) }
+        is ChatItem.Reply -> ReplyView(item.text)
         is ChatItem.Tool -> ToolView(item)
         is ChatItem.Note -> Text(
             item.text,
             style = MaterialTheme.typography.labelMedium,
             color = if (item.warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * Claude の本文を Markdown として出す（太字・見出し・箇条書き・コード・表）。
+ * 読み直しで文が変わっても、前の表示を残したまま読み直す（retainState）。選んで写せるように SelectionContainer で包む
+ */
+@Composable
+private fun ReplyView(text: String) {
+    val state = rememberMarkdownState(text, retainState = true)
+    SelectionContainer {
+        Markdown(state, typography = markdownTypography(paragraph = MaterialTheme.typography.bodyMedium))
     }
 }
 
