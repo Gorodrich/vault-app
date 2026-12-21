@@ -4,8 +4,11 @@ import ch.dri56.vault.data.DAY_START_HOUR
 import ch.dri56.vault.data.api.DiaryNote
 import ch.dri56.vault.data.api.DiaryResponse
 import ch.dri56.vault.data.calendar.CalEvent
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.number
+import kotlinx.datetime.plus
 
 /** 日記タブの列の1行（要件 2 の日記タブ: 一言と自動の記録を時刻順の1本の列に混ぜる） */
 sealed interface DiaryItem {
@@ -95,21 +98,29 @@ fun buildTimeline(d: DiaryResponse, events: List<CalEvent> = emptyList()): List<
     for (e in events) {
         val start = e.start
         if (e.allDay || e.fromBefore || start == null || day == null) {
-            head += DiaryItem.Auto(null, "📅", e.title + if (e.fromBefore) "（前から続く${endText(e)}）" else "")
+            head += DiaryItem.Auto(null, "📅", e.title + if (e.fromBefore) "（前から続く${endText(e, day)}）" else "")
             continue
         }
         // 予定は日付が分かるので、活動日の0時からの分で置く（次の日の0〜4時は後ろ）
         val k = start.hour * 60 + start.minute + if (start.date > day) 24 * 60 else 0
-        out += Keyed(k, 10_000 + order++, DiaryItem.Auto(hhmm(start), "📅", e.title + endText(e)))
+        out += Keyed(k, 10_000 + order++, DiaryItem.Auto(hhmm(start), "📅", e.title + endText(e, day)))
     }
     return head + out.sortedWith(compareBy({ it.key }, { it.order })).map { it.item } + untimed
 }
 
 private fun hhmm(t: LocalDateTime) = "${t.hour.toString().padStart(2, '0')}:${t.minute.toString().padStart(2, '0')}"
 
-/** 「〜11:00」（終わりがないか、始まりと同じなら空） */
-private fun endText(e: CalEvent): String {
+/**
+ * 「〜11:00」（終わりがないか、始まりと同じなら空）。
+ * 活動日（朝4時〜次の朝4時）のうちに終わらないものは「〜1/7 15:00」と日付をつける。
+ */
+private fun endText(e: CalEvent, day: LocalDate?): String {
     val end = e.end ?: return ""
     if (end == e.start) return ""
+    if (day != null) {
+        val next = day.plus(1, DateTimeUnit.DAY)
+        val within = end.date == day || (end.date == next && end.hour * 60 + end.minute <= 4 * 60)
+        if (!within) return "〜${end.date.month.number}/${end.date.day} " + hhmm(end)
+    }
     return "〜" + hhmm(end)
 }

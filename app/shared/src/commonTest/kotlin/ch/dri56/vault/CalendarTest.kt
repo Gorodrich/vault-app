@@ -76,6 +76,20 @@ class CalendarTest {
     }
 
     @Test
+    fun longEventShowsEndDate() {
+        val long = json.decodeFromString<EventsResponse>(
+            """{"items": [
+              {"id": "k", "summary": "申込期間", "start": {"dateTime": "2026-11-27T10:00:00+09:00"}, "end": {"dateTime": "2027-01-07T15:00:00+09:00"}},
+              {"id": "l", "summary": "夜勤", "start": {"dateTime": "2026-12-21T22:00:00+09:00"}, "end": {"dateTime": "2026-12-22T09:00:00+09:00"}}
+            ]}""",
+        ).items
+        val d = DiaryResponse(date = "2026-12-21", exists = true)
+        val items = buildTimeline(d, sortEvents(toDayEvents(day, "cal", long)))
+        val texts = items.map { (it as DiaryItem.Auto).let { a -> "${a.time} ${a.text}" } }
+        assertEquals(listOf("null 申込期間（前から続く〜1/7 15:00）", "22:00 夜勤〜12/22 09:00"), texts)
+    }
+
+    @Test
     fun defaultChoiceAndSummary() {
         val list = json.decodeFromString<CalendarListResponse>(
             """{"items": [
