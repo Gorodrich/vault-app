@@ -41,8 +41,13 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.api.ChatView
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.compose.elements.MarkdownTable
+import com.mikepenz.markdown.compose.elements.MarkdownTableHeader
+import com.mikepenz.markdown.compose.elements.MarkdownTableRow
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.rememberMarkdownState
 
 /** 相談タブ: 会話の一覧（要件 2節の相談タブ）。右下の＋でタスクなしの会話を始める */
@@ -200,13 +205,49 @@ private fun ChatItemView(item: ChatItem) {
 
 /**
  * Claude の本文を Markdown として出す（太字・見出し・箇条書き・コード・表）。
- * 読み直しで文が変わっても、前の表示を残したまま読み直す（retainState）。選んで写せるように SelectionContainer で包む
+ * 読み直しで文が変わっても、前の表示を残したまま読み直す（retainState）。選んで写せるように SelectionContainer で包む。
+ *
+ * スマホの幅に合わせて既定を変える（multiplatform-markdown-renderer 0.46.0）:
+ * - 見出しは既定の display 系だと大きすぎるので title 系にする
+ * - 表の幅は「列数 × tableCellWidth」が画面より広いと横スクロール、狭ければ画面幅を等分する。
+ *   80dp にして4列までは画面に収め、セルは1行で「…」にせず折り返す。余白も 16dp から 8dp に詰める
  */
 @Composable
 private fun ReplyView(text: String) {
     val state = rememberMarkdownState(text, retainState = true)
+    val t = MaterialTheme.typography
+    val typography = markdownTypography(
+        h1 = t.titleLarge,
+        h2 = t.titleMedium,
+        h3 = t.titleSmall,
+        h4 = t.titleSmall,
+        h5 = t.titleSmall,
+        h6 = t.titleSmall,
+        text = t.bodyMedium,
+        paragraph = t.bodyMedium,
+        ordered = t.bodyMedium,
+        bullet = t.bodyMedium,
+        list = t.bodyMedium,
+        table = t.bodySmall,
+    )
+    val dimens = markdownDimens(tableCellWidth = 80.dp, tableCellPadding = 8.dp)
+    val components = markdownComponents(
+        table = { m ->
+            MarkdownTable(
+                content = m.content,
+                node = m.node,
+                style = m.typography.table,
+                headerBlock = { content, header, tableWidth, style ->
+                    MarkdownTableHeader(content, header, tableWidth, style, maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
+                },
+                rowBlock = { content, row, tableWidth, style ->
+                    MarkdownTableRow(content, row, tableWidth, style, maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
+                },
+            )
+        },
+    )
     SelectionContainer {
-        Markdown(state, typography = markdownTypography(paragraph = MaterialTheme.typography.bodyMedium))
+        Markdown(state, typography = typography, dimens = dimens, components = components)
     }
 }
 
