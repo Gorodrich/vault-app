@@ -1,0 +1,43 @@
+#!/bin/sh
+# アプリのリリース（要件 4.30）: リリースの APK を作り、GitHub Releases に v0.1.N として上げる。
+# 13T の Obtainium がこのリポジトリの Releases を見張り、新しい版を入れる。
+# 使い方（リポジトリの一番上で）: sh scripts/release-app.sh
+# 前提: 署名の鍵が ~/.vault-app-signing/（VAULT_SIGNING_DIR で変えられる）、gh にログイン済み。
+set -eu
+cd "$(dirname "$0")/.."
+
+# 入っていない変更があると、APK とコミットが食い違うので止める
+if [ -n "$(git status --porcelain -- app)" ]; then
+  echo "app/ にコミットしていない変更がある。先にコミットする" >&2
+  exit 1
+fi
+git fetch -q origin
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse @{u})" ]; then
+  echo "push していないコミットがある（または origin が先に進んでいる）。先にそろえる" >&2
+  exit 1
+fi
+
+n=$(git rev-list --count HEAD)
+ver="0.1.$n"
+tag="v$ver"
+if gh release view "$tag" >/dev/null 2>&1; then
+  echo "$tag はもう上げてある（新しいコミットがないと版が上がらない）" >&2
+  exit 1
+fi
+
+(cd app && ./gradlew.bat -q :androidApp:assembleRelease)
+apk="app/androidApp/build/outputs/apk/release/androidApp-release.apk"
+out="app/androidApp/build/outputs/apk/release/vault-$ver.apk"
+cp "$apk" "$out"
+
+# 前のリリースからのコミットの題を、リリースの説明にする
+prev=$(git describe --tags --abbrev=0 --match 'v0.1.*' 2>/dev/null || true)
+if [ -n "$prev" ]; then
+  notes=$(git log --format='- %s' "$prev..HEAD" -- app)
+else
+  notes="最初のリリース"
+fi
+[ -n "$notes" ] || notes="（app/ の変更なし）"
+
+gh release create "$tag" "$out" --title "$ver" --notes "$notes" --target "$(git rev-parse HEAD)"
+echo "上げた: $tag"
