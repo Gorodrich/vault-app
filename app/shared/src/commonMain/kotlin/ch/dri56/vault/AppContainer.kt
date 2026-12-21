@@ -36,6 +36,9 @@ class AppContainer internal constructor(
     /** 作業ブロックの開始の通知（AlarmManager）。androidApp が渡す */
     val blockAlarms: BlockAlarms,
 ) {
+    /** 夜の締めの声かけの通知から開いた。MainActivity が true にし、App が夜の締めを開いて false に戻す */
+    val pendingOpenNight = MutableStateFlow(false)
+
     /** ほかのアプリの「共有」から受け取ったもの。MainActivity が入れ、共有の受け口（ui/share/）が取り出す */
     val pendingShare = MutableStateFlow<SharedContent?>(null)
 

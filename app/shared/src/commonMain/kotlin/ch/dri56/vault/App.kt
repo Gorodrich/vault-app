@@ -62,6 +62,17 @@ fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val current = backStackEntry?.destination
+        // 夜の締めの声かけの予約を設定に合わせる（再起動・更新の後も、開けば入る）
+        LaunchedEffect(Unit) { container.reminder.syncNight() }
+        // 夜の締めの声かけの通知から開いたら、夜の締めを開く
+        LaunchedEffect(Unit) {
+            container.pendingOpenNight.collect { open ->
+                if (open) {
+                    container.pendingOpenNight.value = false
+                    navController.navigate(TriageRoute(night = true))
+                }
+            }
+        }
         // 共有で受け取ったら、共有の受け口を開く
         LaunchedEffect(Unit) {
             container.pendingShare.collect { share ->

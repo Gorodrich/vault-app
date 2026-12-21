@@ -211,7 +211,11 @@ class TodayViewModel(
                 events = calendar.events(d)
             }
             summary = when (val r = api.daySummary(d)) {
-                is ApiResult.Ok -> SummaryState.Loaded(r.value)
+                is ApiResult.Ok -> {
+                    // 夜の締めが済んだ日は、声かけを出さない（要件 4.29）
+                    if (r.value.nightDone) reminder.nightDone(d)
+                    SummaryState.Loaded(r.value)
+                }
                 ApiResult.NotConfigured -> SummaryState.NotConfigured
                 is ApiResult.Failure -> SummaryState.Failed(r.message)
                 is ApiResult.Conflict -> SummaryState.Failed(r.message)   // GET では起きない

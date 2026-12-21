@@ -3,6 +3,7 @@ package ch.dri56.vault
 import ch.dri56.vault.data.JST
 import ch.dri56.vault.data.calendar.Block
 import ch.dri56.vault.data.notify.alarmsFor
+import ch.dri56.vault.data.notify.parseHm
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.datetime.LocalDateTime
@@ -23,5 +24,13 @@ class BlockReminderTest {
         assertEquals(listOf("ok", "free"), got.map { it.id })
         assertEquals("16:00〜17:00 の作業ブロック", got[0].text)
         assertEquals(LocalDateTime(2026, 12, 21, 16, 0).toInstant(JST).toEpochMilliseconds(), got[0].atMillis)
+    }
+
+    @Test
+    fun parsesNightTime() {
+        assertEquals(22 to 30, parseHm("22:30"))
+        assertEquals(1 to 5, parseHm(" 1:05 "))
+        assertEquals(null, parseHm("24:00"))
+        assertEquals(null, parseHm("22時"))
     }
 }

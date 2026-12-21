@@ -13,7 +13,7 @@ data class BlockAlarm(
 )
 
 /**
- * 作業ブロックの開始のローカル通知（Android の実装は androidApp/notify/ の AlarmManager）。
+ * ローカル通知（Android の実装は androidApp/notify/ の AlarmManager）: 作業ブロックの開始と、夜の締めの声かけ（要件 4.28・4.29）。
  * 予約は replaceAll で丸ごと入れ替える。端末を再起動したら、Android 側が覚えておいた予約から入れ直す。
  */
 interface BlockAlarms {
@@ -32,4 +32,10 @@ interface BlockAlarms {
 
     /** 正確なアラームの許可の画面（「アラームとリマインダー」）を開く */
     fun openExactAlarmSettings()
+
+    /** 夜の締めの声かけを毎日 [hour]:[minute] に出す（次の分を予約し、出したらその次を予約する）。null で止める */
+    fun setNightReminder(hour: Int?, minute: Int = 0)
+
+    /** 活動日 [day]（YYYY-MM-DD）の夜の締めが済んだ。その日の声かけは出さない */
+    fun markNightDone(day: String)
 }

@@ -6,10 +6,19 @@ import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.platform.BlockAlarm
 import ch.dri56.vault.platform.BlockAlarms
 import kotlinx.coroutines.flow.first
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.toInstant
 import kotlin.time.Clock
 import kotlin.time.Instant
+
+/** "22:30" → (22, 30)。形が違えば null */
+internal fun parseHm(s: String): Pair<Int, Int>? {
+    val m = Regex("""^(\d{1,2}):(\d{2})$""").matchEntire(s.trim()) ?: return null
+    val h = m.groupValues[1].toInt()
+    val mi = m.groupValues[2].toInt()
+    return if (h in 0..23 && mi in 0..59) h to mi else null
+}
 
 private fun hm(t: LocalDateTime) = "${t.hour.toString().padStart(2, '0')}:${t.minute.toString().padStart(2, '0')}"
 
@@ -42,4 +51,13 @@ class BlockReminder internal constructor(
 
     /** 通知をオフにしたとき */
     fun clear() = alarms.replaceAll(emptyList())
+
+    /** 夜の締めの声かけを設定に合わせる（設定を変えたとき・アプリを開いたとき） */
+    suspend fun syncNight() {
+        val (on, time) = settings.night.first()
+        val hm = parseHm(time)
+        if (on && hm != null) alarms.setNightReminder(hm.first, hm.second) else alarms.setNightReminder(null)
+    }
+
+    fun nightDone(day: LocalDate) = alarms.markNightDone(day.toString())
 }

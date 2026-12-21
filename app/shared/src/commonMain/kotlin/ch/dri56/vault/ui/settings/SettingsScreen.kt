@@ -39,6 +39,12 @@ import ch.dri56.vault.data.calendar.defaultIds
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.platform.CalendarTokenResult
 import ch.dri56.vault.data.notify.BlockReminder
+import ch.dri56.vault.data.notify.parseHm
+import ch.dri56.vault.data.settings.DEFAULT_NIGHT_TIME
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.remember
@@ -305,10 +311,31 @@ class NotifySettingsViewModel(
 ) : ViewModel() {
     var blockOn by mutableStateOf<Boolean?>(null)
         private set
+    /** 夜の締めの声かけ: オンか・時刻（HH:MM） */
+    var nightOn by mutableStateOf(false)
+        private set
+    var nightTime by mutableStateOf(DEFAULT_NIGHT_TIME)
+        private set
     var message by mutableStateOf<String?>(null)
 
     init {
-        viewModelScope.launch { blockOn = settings.blockNotify.first() }
+        viewModelScope.launch {
+            val (on, time) = settings.night.first()
+            nightOn = on
+            nightTime = time
+            blockOn = settings.blockNotify.first()
+        }
+    }
+
+    /** 夜の締めの声かけを変える（オンにするのは通知の許可が取れた後） */
+    fun setNight(on: Boolean, time: String = nightTime) {
+        nightOn = on
+        nightTime = time
+        viewModelScope.launch {
+            settings.setNight(on, time)
+            reminder.syncNight()
+            message = if (on) "毎日 $time に夜の締めの声かけを出す（済んだ日は出さない）" else null
+        }
     }
 
     /** 通知の許可が取れた後で呼ぶ。予約は次に今日タブを開いたときに入る */
@@ -326,9 +353,13 @@ class NotifySettingsViewModel(
 private fun NotifySettings(container: AppContainer) {
     val vm = viewModel { NotifySettingsViewModel(container.settings, container.reminder) }
     val alarms = container.blockAlarms
+    // どちらのスイッチから頼んだか（許可が取れたら、そちらをオンにする）
+    var asking by remember { mutableStateOf("block") }
     val ask = alarms.rememberNotificationPermission { ok ->
-        if (ok) vm.setBlock(true) else vm.message = "通知が許可されなかった。端末の設定の「通知」で許可するとオンにできる"
+        if (!ok) vm.message = "通知が許可されなかった。端末の設定の「通知」で許可するとオンにできる"
+        else if (asking == "night") vm.setNight(true) else vm.setBlock(true)
     }
+    var pickTime by remember { mutableStateOf(false) }
     // 画面に戻るたびに、許可の状態を読み直す（端末の設定から戻ったとき）
     var tick by remember { mutableStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -341,15 +372,42 @@ private fun NotifySettings(container: AppContainer) {
     Text("通知", style = MaterialTheme.typography.titleMedium)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("作業ブロックの開始の通知", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = on && allowed, onCheckedChange = { want -> if (want) ask() else vm.setBlock(false) })
+        Switch(checked = on && allowed, onCheckedChange = { want -> if (want) { asking = "block"; ask() } else vm.setBlock(false) })
     }
     Text("今日のタイムラインに置いたブロックの始まりに通知する（済みのものは出さない）。Google カレンダーで直接変えた分は、次にアプリを開いたときに入る。", style = MaterialTheme.typography.bodySmall)
-    if (on && !allowed) Text("通知が許可されていない（端末の設定で許可する）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    if (on && allowed && !exact) {
+    // 夜の締めの声かけ（要件 2・4.29）
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("夜の締めの声かけ", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        TextButton(onClick = { pickTime = true }) { Text(vm.nightTime) }
+        Switch(checked = vm.nightOn && allowed, onCheckedChange = { want -> if (want) { asking = "night"; ask() } else vm.setNight(false) })
+    }
+    Text("毎日この時刻に通知し、タップで夜の締めを開く。その日の夜の締めが済んでいれば出さない。", style = MaterialTheme.typography.bodySmall)
+    if ((on || vm.nightOn) && !allowed) Text("通知が許可されていない（端末の設定で許可する）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    if ((on || vm.nightOn) && allowed && !exact) {
         Text("時刻どおりに出す許可がないので、最大10分ほど遅れうる", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         TextButton(onClick = alarms::openExactAlarmSettings) { Text("「アラームとリマインダー」を開く") }
     }
     vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    if (pickTime) {
+        val (h, m) = parseHm(vm.nightTime) ?: (22 to 30)
+        NightTimeDialog(h, m, onOk = { t -> pickTime = false; vm.setNight(vm.nightOn, t) }, onDismiss = { pickTime = false })
+    }
+}
+
+/** 夜の締めの声かけの時刻を選ぶ（24時間） */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NightTimeDialog(hour: Int, minute: Int, onOk: (String) -> Unit, onDismiss: () -> Unit) {
+    val state = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = true)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("夜の締めの声かけの時刻") },
+        text = { TimeInput(state = state) },
+        confirmButton = {
+            TextButton(onClick = { onOk("${state.hour.toString().padStart(2, '0')}:${state.minute.toString().padStart(2, '0')}") }) { Text("決める") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+    )
 }
 
 @Composable

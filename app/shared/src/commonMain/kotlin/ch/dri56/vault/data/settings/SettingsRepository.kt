@@ -44,6 +44,9 @@ data class CalendarChoice(val on: Boolean, val ids: Set<String>?, val ownId: Str
 
 const val DEFAULT_BASE_URL = "https://vault.56dri.ch"
 
+/** 夜の締めの声かけの既定の時刻（要件 2 の例） */
+const val DEFAULT_NIGHT_TIME = "22:30"
+
 /**
  * 設定（要件 4.3 の data/settings/）。秘密でない値は DataStore にそのまま、
  * サービストークン（ID・シークレット）は SecretStore で暗号化した文字列だけを置く。
@@ -61,6 +64,18 @@ class SettingsRepository internal constructor(
         val calendarIds = stringSetPreferencesKey("calendar_ids")
         val calendarOwnId = stringPreferencesKey("calendar_own_id")
         val blockNotify = booleanPreferencesKey("notify_block_start")
+        val nightNotify = booleanPreferencesKey("notify_night")
+        val nightTime = stringPreferencesKey("notify_night_time")
+    }
+
+    /** 夜の締めの声かけ（要件 2・4.29）: オンか、時刻（HH:MM。既定 22:30） */
+    val night: Flow<Pair<Boolean, String>> = store.data.map { p -> (p[Keys.nightNotify] == true) to (p[Keys.nightTime] ?: DEFAULT_NIGHT_TIME) }
+
+    suspend fun setNight(on: Boolean, time: String) {
+        store.edit { p ->
+            p[Keys.nightNotify] = on
+            p[Keys.nightTime] = time
+        }
     }
 
     /** 作業ブロックの開始の通知（要件 2「設定」の通知・4.28）。既定はオフ（オンにするときに通知の許可を頼む） */
