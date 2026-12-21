@@ -4,7 +4,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Storage
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import ch.dri56.vault.platform.SecretStore
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +36,9 @@ data class ConnectionForm(
     val tokenIssuedOn: String,
 )
 
+/** Google カレンダーをつないだか・選んだカレンダー（null はまだ選んでいない） */
+data class CalendarChoice(val on: Boolean, val ids: Set<String>?)
+
 const val DEFAULT_BASE_URL = "https://vault.56dri.ch"
 
 /**
@@ -49,6 +54,25 @@ class SettingsRepository internal constructor(
         val clientIdEnc = stringPreferencesKey("access_client_id_enc")
         val clientSecretEnc = stringPreferencesKey("access_client_secret_enc")
         val tokenIssuedOn = stringPreferencesKey("access_token_issued_on")
+        val calendarOn = booleanPreferencesKey("calendar_on")
+        val calendarIds = stringSetPreferencesKey("calendar_ids")
+    }
+
+    /**
+     * Google カレンダー（要件 4.24）。on は設定の「つなぐ」で同意が取れたら true。
+     * ids はタイムラインに出すカレンダーの ID。まだ選んでいなければ null（そのときは Google カレンダーで表示中のもの）
+     */
+    val calendar: Flow<CalendarChoice> = store.data.map { p -> CalendarChoice(p[Keys.calendarOn] == true, p[Keys.calendarIds]) }
+
+    suspend fun setCalendarOn(on: Boolean) {
+        store.edit { p ->
+            p[Keys.calendarOn] = on
+            if (!on) p.remove(Keys.calendarIds)
+        }
+    }
+
+    suspend fun setCalendarIds(ids: Set<String>) {
+        store.edit { p -> p[Keys.calendarIds] = ids }
     }
 
     /** そろっていなければ null（今日タブは「設定で接続を入れる」を出す） */

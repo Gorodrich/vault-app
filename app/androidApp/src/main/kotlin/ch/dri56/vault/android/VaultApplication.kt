@@ -2,6 +2,7 @@ package ch.dri56.vault.android
 
 import android.app.Application
 import ch.dri56.vault.AppContainer
+import ch.dri56.vault.android.calendar.AndroidCalendarAuth
 import ch.dri56.vault.android.files.AndroidFilePicker
 import ch.dri56.vault.android.secure.KeystoreSecretStore
 import ch.dri56.vault.android.work.WorkManagerOutboxScheduler
@@ -13,6 +14,6 @@ class VaultApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        container = createAppContainer(this, KeystoreSecretStore(), WorkManagerOutboxScheduler(this), AndroidFilePicker())
+        container = createAppContainer(this, KeystoreSecretStore(), WorkManagerOutboxScheduler(this), AndroidFilePicker(), AndroidCalendarAuth(this))
     }
 }

@@ -3,9 +3,11 @@ package ch.dri56.vault
 import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.data.calendar.GoogleCalendar
 import ch.dri56.vault.data.db.VaultDatabase
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.data.sync.OpSender
+import ch.dri56.vault.platform.CalendarAuth
 import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.OutboxScheduler
 import ch.dri56.vault.platform.SharedContent
@@ -27,11 +29,16 @@ class AppContainer internal constructor(
     outboxScheduler: OutboxScheduler,
     /** ファイルを選ぶ画面（添付の 📎）。androidApp が渡す */
     val filePicker: FilePicker,
+    /** Google の認可（Google カレンダー）。androidApp が渡す */
+    val calendarAuth: CalendarAuth,
 ) {
     /** ほかのアプリの「共有」から受け取ったもの。MainActivity が入れ、共有の受け口（ui/share/）が取り出す */
     val pendingShare = MutableStateFlow<SharedContent?>(null)
 
     internal val api = VaultApi(settings)
+
+    /** Google カレンダー（端末から直接読む。要件 4.24） */
+    internal val calendar = GoogleCalendar(calendarAuth, settings)
 
     /** 今の活動日（API の /status の today。寝るまでは前日） */
     internal val days = DayClock {

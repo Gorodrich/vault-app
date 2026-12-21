@@ -49,6 +49,9 @@ import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DaySummary
 import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.data.calendar.CalEvent
+import ch.dri56.vault.data.calendar.CalResult
+import ch.dri56.vault.data.calendar.GoogleCalendar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
@@ -61,12 +64,21 @@ sealed interface SummaryState {
     data class Failed(val message: String) : SummaryState
 }
 
-class TodayViewModel(private val api: VaultApi, private val sender: OpSender, private val days: DayClock) : ViewModel() {
+class TodayViewModel(
+    private val api: VaultApi,
+    private val sender: OpSender,
+    private val days: DayClock,
+    private val calendar: GoogleCalendar,
+) : ViewModel() {
     var day by mutableStateOf(days.today())
         private set
     var summary by mutableStateOf<SummaryState>(SummaryState.Loading)
         private set
     private var job: Job? = null
+    /** 今日の予定（Google カレンダー。つないでいなければ NotConnected） */
+    var events by mutableStateOf<CalResult<List<CalEvent>>?>(null)
+        private set
+    private var calendarJob: Job? = null
 
     /** 帯で済みにしたタスク（その日の間は薄くして残す。タイムラインのブロックと同じ決まり）。API の plan_tasks は未完了だけなので、ここで持つ */
     val doneTasks = mutableStateMapOf<String, TaskView>()
@@ -100,6 +112,8 @@ class TodayViewModel(private val api: VaultApi, private val sender: OpSender, pr
                 doneTasks.clear()
             }
             day = d
+            calendarJob?.cancel()
+            calendarJob = launch { events = calendar.events(d) }
             summary = when (val r = api.daySummary(d)) {
                 is ApiResult.Ok -> SummaryState.Loaded(r.value)
                 ApiResult.NotConfigured -> SummaryState.NotConfigured
@@ -152,7 +166,7 @@ fun TodayScreen(
     onOpenWaiting: () -> Unit,
     onOpenNight: () -> Unit,
 ) {
-    val vm = viewModel { TodayViewModel(container.api, container.sender, container.days) }
+    val vm = viewModel { TodayViewModel(container.api, container.sender, container.days, container.calendar) }
     var doneAsk by remember { mutableStateOf<TaskView?>(null) }
     LifecycleResumeEffect(Unit) {
         vm.refresh()
@@ -166,7 +180,7 @@ fun TodayScreen(
             TextButton(onClick = onOpenSettings) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
         }
         OutboxLine(container)
-        SummaryLine(vm.summary, onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting, onOpenNight = onOpenNight)
+        SummaryLine(vm.summary, calendarText(vm.events), onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting, onOpenNight = onOpenNight)
         // 「今日やる」の帯（タイムラインを作るまでは、ここが今日タブの主）
         Box(Modifier.weight(1f).fillMaxWidth()) {
             (vm.summary as? SummaryState.Loaded)?.let { PlanBand(it.summary, vm.band(it.summary), vm.doneTasks.keys, onOpenTask) { t -> doneAsk = t } }
@@ -282,10 +296,11 @@ private fun OutboxLine(container: AppContainer) {
     }
 }
 
-/** 要約1行（要件 2 の今日タブ）。予定の数は Google カレンダーをつなぐ版で足す */
+/** 要約1行（要件 2 の今日タブ）。予定の数は Google カレンダー（つないでいるときだけ） */
 @Composable
 private fun SummaryLine(
     state: SummaryState,
+    calendar: String?,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTriage: () -> Unit,
@@ -305,7 +320,7 @@ private fun SummaryLine(
         is SummaryState.Loaded -> Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "期限切れ ${state.summary.overdue} ・ 7日以内 ${state.summary.dueSoon} ・ ",
+                    (calendar?.let { "$it ・ " } ?: "") + "期限切れ ${state.summary.overdue} ・ 7日以内 ${state.summary.dueSoon} ・ ",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 // 「待ち N」をタップすると待ちの一覧（要件 2「待ちの一覧」）
@@ -324,6 +339,14 @@ private fun SummaryLine(
             }
         }
     }
+}
+
+/** 要約の「予定 N」。つないでいない・まだ読んでいないときは null（出さない） */
+internal fun calendarText(r: CalResult<List<CalEvent>>?): String? = when (r) {
+    null, CalResult.NotConnected -> null
+    is CalResult.Ok -> "予定 ${r.value.size}"
+    CalResult.NeedsConsent -> "予定 ?（設定でつなぎ直す）"
+    is CalResult.Failed -> "予定 ?"
 }
 
 internal fun summaryText(s: DaySummary): String =

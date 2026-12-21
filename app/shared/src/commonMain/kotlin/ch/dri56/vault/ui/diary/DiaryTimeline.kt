@@ -3,6 +3,9 @@ package ch.dri56.vault.ui.diary
 import ch.dri56.vault.data.DAY_START_HOUR
 import ch.dri56.vault.data.api.DiaryNote
 import ch.dri56.vault.data.api.DiaryResponse
+import ch.dri56.vault.data.calendar.CalEvent
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 
 /** 日記タブの列の1行（要件 2 の日記タブ: 一言と自動の記録を時刻順の1本の列に混ぜる） */
 sealed interface DiaryItem {
@@ -60,8 +63,9 @@ internal fun isHabitFix(n: DiaryNote): Boolean = HABIT_FIX.matches(n.text)
  * - 時刻のない一言は、書かれた位置のまま（直前の一言の時刻に続けて）置く。先頭なら一番上。
  * - 自動の記録: 起床・済ませたタスク・就寝。時刻のないタスク（Discord のボタンなどで済ませたもの）は最後にまとめる。
  * - 同じ時刻なら一言を先にする。
+ * - 予定（Google カレンダー。要件 2 の日記タブ「自動の記録」）: 時刻つきは始まりの時刻に置く。終日と、朝4時より前から続くものは一番上。
  */
-fun buildTimeline(d: DiaryResponse): List<DiaryItem> {
+fun buildTimeline(d: DiaryResponse, events: List<CalEvent> = emptyList()): List<DiaryItem> {
     data class Keyed(val key: Int, val order: Int, val item: DiaryItem)
 
     val start = dayStartMinutes(d)
@@ -86,5 +90,26 @@ fun buildTimeline(d: DiaryResponse): List<DiaryItem> {
     d.habits.bedtime?.let { t ->
         key(t)?.let { out += Keyed(it, 10_000 + order++, DiaryItem.Auto(t, "☾", "就寝")) }
     }
-    return out.sortedWith(compareBy({ it.key }, { it.order })).map { it.item } + untimed
+    val head = mutableListOf<DiaryItem>()
+    val day = runCatching { LocalDate.parse(d.date) }.getOrNull()
+    for (e in events) {
+        val start = e.start
+        if (e.allDay || e.fromBefore || start == null || day == null) {
+            head += DiaryItem.Auto(null, "📅", e.title + if (e.fromBefore) "（前から続く${endText(e)}）" else "")
+            continue
+        }
+        // 予定は日付が分かるので、活動日の0時からの分で置く（次の日の0〜4時は後ろ）
+        val k = start.hour * 60 + start.minute + if (start.date > day) 24 * 60 else 0
+        out += Keyed(k, 10_000 + order++, DiaryItem.Auto(hhmm(start), "📅", e.title + endText(e)))
+    }
+    return head + out.sortedWith(compareBy({ it.key }, { it.order })).map { it.item } + untimed
+}
+
+private fun hhmm(t: LocalDateTime) = "${t.hour.toString().padStart(2, '0')}:${t.minute.toString().padStart(2, '0')}"
+
+/** 「〜11:00」（終わりがないか、始まりと同じなら空） */
+private fun endText(e: CalEvent): String {
+    val end = e.end ?: return ""
+    if (end == e.start) return ""
+    return "〜" + hhmm(end)
 }

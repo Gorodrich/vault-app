@@ -32,13 +32,23 @@ import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.activityDay
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.data.calendar.CalResult
+import ch.dri56.vault.data.calendar.CalendarEntry
+import ch.dri56.vault.data.calendar.GoogleCalendar
+import ch.dri56.vault.data.calendar.defaultIds
 import ch.dri56.vault.data.settings.SettingsRepository
+import ch.dri56.vault.platform.CalendarTokenResult
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
 
-/** 設定の「接続」（要件 2「設定」）。Google カレンダー・期限・通知は後の版で足す */
+/** 設定の「接続」（要件 2「設定」）。期限・通知は後の版で足す */
 class ConnectionViewModel(
     private val settings: SettingsRepository,
     private val api: VaultApi,
@@ -109,6 +119,115 @@ class ConnectionViewModel(
     }
 }
 
+/** 設定の「Google カレンダー」（要件 2「設定」・4.24）: つなぐ・タイムラインに出すカレンダーを選ぶ・外す */
+class CalendarSettingsViewModel(
+    private val settings: SettingsRepository,
+    private val calendar: GoogleCalendar,
+) : ViewModel() {
+    var on by mutableStateOf(false)
+        private set
+    var loaded by mutableStateOf(false)
+        private set
+    var calendars by mutableStateOf<List<CalendarEntry>>(emptyList())
+        private set
+    /** 選んでいるカレンダー（まだ選んでいなければ、メインと Google カレンダーで表示中のもの） */
+    var chosen by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+    /** 同意をし直す必要がある（取り消された・スコープが足りない） */
+    var needsConsent by mutableStateOf(false)
+        private set
+
+    init {
+        viewModelScope.launch {
+            on = settings.calendar.first().on
+            loaded = true
+            if (on) loadList()
+        }
+    }
+
+    fun onConsent(r: CalendarTokenResult) {
+        when (r) {
+            is CalendarTokenResult.Ok -> viewModelScope.launch {
+                settings.setCalendarOn(true)
+                on = true
+                needsConsent = false
+                message = null
+                loadList()
+            }
+            CalendarTokenResult.NeedsConsent -> message = "同意が取れなかった"
+            is CalendarTokenResult.Failed -> message = r.message
+        }
+    }
+
+    fun loadList() {
+        viewModelScope.launch {
+            message = "カレンダーの一覧を読んでいます…"
+            when (val r = calendar.calendars(refresh = true)) {
+                is CalResult.Ok -> {
+                    calendars = r.value
+                    chosen = settings.calendar.first().ids ?: defaultIds(r.value)
+                    message = null
+                }
+                CalResult.NeedsConsent -> { needsConsent = true; message = "Google の許可が外れている。つなぎ直す" }
+                is CalResult.Failed -> message = "読めない: ${r.message}"
+                CalResult.NotConnected -> message = null
+            }
+        }
+    }
+
+    fun toggle(id: String) {
+        chosen = if (id in chosen) chosen - id else chosen + id
+        val ids = chosen
+        viewModelScope.launch { settings.setCalendarIds(ids) }
+    }
+
+    fun disconnect() {
+        viewModelScope.launch {
+            settings.setCalendarOn(false)
+            on = false
+            calendars = emptyList()
+            chosen = emptySet()
+            message = "外した（予定を出さない）。Google 側の許可は、Google アカウントの「サードパーティのアプリとサービス」で外せる"
+        }
+    }
+}
+
+@Composable
+private fun CalendarSettings(container: AppContainer) {
+    val vm = viewModel { CalendarSettingsViewModel(container.settings, container.calendar) }
+    val consent = container.calendarAuth.rememberConsent(onResult = vm::onConsent)
+    Text("Google カレンダー", style = MaterialTheme.typography.titleMedium)
+    if (!vm.loaded) return
+    if (!vm.on || vm.needsConsent) {
+        Text(
+            "予定を読むだけ（今日の要約の予定の数・日記の列）。カレンダーの一覧と予定を読む許可を頼む。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Button(onClick = consent) { Text(if (vm.on) "つなぎ直す" else "Google カレンダーにつなぐ") }
+    }
+    if (vm.on && vm.calendars.isNotEmpty()) {
+        Text("出すカレンダー", style = MaterialTheme.typography.labelLarge)
+        vm.calendars.forEach { c ->
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.toggle(c.id) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = c.id in vm.chosen, onCheckedChange = { vm.toggle(c.id) })
+                Text(c.name + if (c.primary) "（メイン）" else "", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+    if (vm.on) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = vm::loadList) { Text("一覧を読み直す") }
+            TextButton(onClick = vm::disconnect) { Text("外す") }
+        }
+    }
+    vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
 @Composable
 fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val vm = viewModel { ConnectionViewModel(container.settings, container.api) }
@@ -119,7 +238,8 @@ fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
         Row {
             TextButton(onClick = onBack) { Text("← 戻る") }
         }
-        Text("設定・接続", style = MaterialTheme.typography.titleLarge)
+        Text("設定", style = MaterialTheme.typography.titleLarge)
+        Text("接続", style = MaterialTheme.typography.titleMedium)
         Text(
             "サービストークンは Bitwarden からコピーして貼り付ける。端末の中で暗号化して保存する。",
             style = MaterialTheme.typography.bodySmall,
@@ -158,5 +278,7 @@ fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
             OutlinedButton(onClick = onBack) { Text("閉じる") }
         }
         vm.message?.let { Text(it) }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        CalendarSettings(container)
     }
 }

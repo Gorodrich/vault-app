@@ -55,6 +55,9 @@ import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DiaryNote
 import ch.dri56.vault.data.api.DiaryResponse
+import ch.dri56.vault.data.calendar.CalEvent
+import ch.dri56.vault.data.calendar.CalResult
+import ch.dri56.vault.data.calendar.GoogleCalendar
 import ch.dri56.vault.data.api.Habits
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.sync.Op
@@ -83,11 +86,19 @@ sealed interface DiaryState {
 /** さかのぼれる日数（スワイプの範囲。月のカレンダーからもこの範囲で選ぶ） */
 private const val DAYS_BACK = 365 * 5
 
-class DiaryViewModel(private val api: VaultApi, private val sender: OpSender, private val days: DayClock) : ViewModel() {
+class DiaryViewModel(
+    private val api: VaultApi,
+    private val sender: OpSender,
+    private val days: DayClock,
+    private val calendar: GoogleCalendar,
+) : ViewModel() {
     var today by mutableStateOf(days.today())
         private set
     /** 日付ごとの中身。スワイプで行き来しても読み直さない（画面に戻ったときと書いた後に読み直す） */
     val states = mutableStateMapOf<LocalDate, DiaryState>()
+    /** 日付ごとの予定（Google カレンダー。つないでいない・読めないときは空で、読めないときは calendarNote に理由） */
+    val events = mutableStateMapOf<LocalDate, List<CalEvent>>()
+    val calendarNote = mutableStateMapOf<LocalDate, String>()
     var message by mutableStateOf<String?>(null)
         private set
 
@@ -105,6 +116,14 @@ class DiaryViewModel(private val api: VaultApi, private val sender: OpSender, pr
 
     fun load(day: LocalDate) {
         if (states[day] !is DiaryState.Loaded) states[day] = DiaryState.Loading
+        viewModelScope.launch {
+            when (val r = calendar.events(day)) {
+                is CalResult.Ok -> { events[day] = r.value; calendarNote -= day }
+                CalResult.NotConnected -> { events -= day; calendarNote -= day }
+                CalResult.NeedsConsent -> calendarNote[day] = "予定を読めない（設定で Google カレンダーをつなぎ直す）"
+                is CalResult.Failed -> calendarNote[day] = "予定を読めない: ${r.message}"
+            }
+        }
         viewModelScope.launch {
             states[day] = when (val r = api.diary(day)) {
                 is ApiResult.Ok -> DiaryState.Loaded(r.value)
@@ -170,7 +189,7 @@ class DiaryViewModel(private val api: VaultApi, private val sender: OpSender, pr
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
-    val vm = viewModel { DiaryViewModel(container.api, container.sender, container.days) }
+    val vm = viewModel { DiaryViewModel(container.api, container.sender, container.days, container.calendar) }
     LifecycleResumeEffect(Unit) {
         vm.onResume()
         onPauseOrDispose { }
@@ -250,7 +269,8 @@ private fun DiaryPage(vm: DiaryViewModel, day: LocalDate, state: DiaryState, onO
 private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, d: DiaryResponse, onOpenTask: (String) -> Unit) {
     var editing by remember(day) { mutableStateOf<DiaryNote?>(null) }
     var aiOpen by remember(day) { mutableStateOf(false) }
-    val items = remember(d) { buildTimeline(d) }
+    val dayEvents = vm.events[day].orEmpty()
+    val items = remember(d, dayEvents) { buildTimeline(d, dayEvents) }
     LazyColumn(Modifier.fillMaxSize()) {
         item { HabitsBlock(vm, day, d.habits) }
         // AI の日記（diary スキルが書いた「## 日記」欄）。できていれば一番上に畳んで置く
@@ -262,6 +282,7 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, d: DiaryResponse, o
             }
             HorizontalDivider()
         }
+        vm.calendarNote[day]?.let { note -> item { Text(note, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp)) } }
         if (items.isEmpty()) item {
             Text(if (d.exists) "まだ何もない" else "この日の日次ノートはない", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
         }
