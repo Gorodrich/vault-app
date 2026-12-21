@@ -258,6 +258,8 @@ data class ChatView(
     @SerialName("updated_at") val updatedAt: String,
     /** いま返事を作っている */
     val running: Boolean = false,
+    /** Claude アプリで続けている間の claude.ai/code の URL（続けていなければ null） */
+    @SerialName("remote_url") val remoteUrl: String? = null,
 )
 
 @Serializable
@@ -269,6 +271,14 @@ data class ChatResponse(val chat: ChatView)
 @Serializable
 data class StopResponse(val stopped: Boolean, val chat: ChatView)
 
+/** POST /v1/chats/{id}/remote の応答 */
+@Serializable
+data class RemoteResponse(val url: String, val chat: ChatView)
+
+/** DELETE /v1/chats/{id}/remote の応答 */
+@Serializable
+data class EndRemoteResponse(val ended: Boolean, val chat: ChatView)
+
 @Serializable
 internal data class NewChatBody(val text: String, @SerialName("task_id") val taskId: String? = null)
 
@@ -276,8 +286,9 @@ internal data class NewChatBody(val text: String, @SerialName("task_id") val tas
 internal data class MessageBody(val text: String)
 
 /**
- * GET /v1/chats/{id}/events の1件。kind は SSE の event（user・claude・end）、data は API が保存した中身
- * （user は {"text"}、claude は stream-json の1行そのまま、end は {"status","detail"}）。
+ * GET /v1/chats/{id}/events の1件。kind は SSE の event（user・claude・end・remote）、data は API が保存した中身
+ * （user は {"text"}、claude は stream-json の1行そのまま、end は {"status","detail"}、
+ * remote は Claude アプリで続けた印 {"state":"start","url"} か {"state":"end","reason"}）。
  */
 data class ChatEvent(val seq: Int, val kind: String, val at: String, val data: kotlinx.serialization.json.JsonObject)
 

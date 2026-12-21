@@ -55,5 +55,6 @@ def status(ctx: Ctx = Depends(get_ctx)):
         "today": today.isoformat(),   # 今の活動日（寝るまでは前日。routine_bot と同じ決め方）
         "vault_reachable": ctx.vault.note_path(today).parent.parent.is_dir(),
         "chats_running": ctx.chats.running_count(),   # API を再起動すると止まる相談の数（requirements 5節）
+        "chats_remote": len(ctx.remote.active) if ctx.remote else 0,   # Claude アプリで続けている相談の数（再起動で終わる）
         "claude_sign_in": claude_sign_in(ctx),
     }

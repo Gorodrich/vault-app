@@ -13,6 +13,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
 from ..context import Ctx, get_ctx, write_op
+from ..remote import RemoteError
 
 router = APIRouter(prefix="/chats", tags=["chats"])
 
@@ -30,7 +31,8 @@ class Message(BaseModel):
 
 
 def _json(ctx: Ctx, c: dict) -> dict:
-    return dict(c, running=ctx.chats.running(c["id"]))
+    """remote_url は Claude アプリで続けている間の claude.ai/code の URL（続けていなければ null）。"""
+    return dict(c, running=ctx.chats.running(c["id"]), remote_url=ctx.remote.url(c["id"]) if ctx.remote else None)
 
 
 def _chat(chat_id: str, ctx: Ctx = Depends(get_ctx)) -> dict:
@@ -87,6 +89,8 @@ async def send_message(body: Message, request: Request, c: dict = Depends(_chat)
     def run():
         if ctx.chats.running(c["id"]):
             return 409, {"detail": "まだ返事を作っている（終わってから送るか、止める）", "chat": _json(ctx, c)}
+        if ctx.remote and ctx.remote.busy(c["id"]):
+            return 409, {"detail": "Claude アプリで続けている（アプリに戻してから送る）", "chat": _json(ctx, c)}
         ctx.chats.start_turn(c["id"], body.text)
         return 202, {"chat": _json(ctx, ctx.db.chat(c["id"]))}
     return write_op(ctx, request, run, vault_lock=False)
@@ -99,10 +103,37 @@ async def stop(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
     return {"stopped": stopped, "chat": _json(ctx, ctx.db.chat(c["id"]))}
 
 
+@router.post("/{chat_id}/remote")
+async def start_remote(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
+    """Claude アプリで続ける: 同じ会話をリモートコントロール付きの対話の claude で起動し、URL を返す（remote.py）。
+    もう続けていれば、その URL を返す。"""
+    if ctx.settings.read_only:
+        raise HTTPException(503, "書き込みは止めてある（VAULT_API_READ_ONLY）")
+    if ctx.chats.running(c["id"]):
+        raise HTTPException(409, "まだ返事を作っている（終わってから続ける）")
+    if not c.get("session_id"):
+        raise HTTPException(409, "まだ Claude の会話ができていない（一度返事が来てから続ける）")
+    try:
+        url = await ctx.remote.start(c["id"], c["session_id"], c["title"])
+    except RemoteError as e:
+        raise HTTPException(502, f"Claude アプリで続ける用意ができなかった: {e}") from None
+    except OSError as e:
+        raise HTTPException(502, f"tmux を動かせない: {e}") from None
+    return {"url": url, "chat": _json(ctx, ctx.db.chat(c["id"]))}
+
+
+@router.delete("/{chat_id}/remote")
+async def end_remote(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
+    """アプリに戻す: 対話の claude を終える。次の送信からは今までどおり -p --resume で続く。"""
+    ended = await ctx.remote.end(c["id"], "アプリに戻した")
+    return {"ended": ended, "chat": _json(ctx, ctx.db.chat(c["id"]))}
+
+
 @router.get("/{chat_id}/events", response_class=EventSourceResponse)
 async def events(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx),
                  last_event_id: Annotated[str | None, Header()] = None, after: int = 0):
-    """出力の列。event は user（本人の発言）・claude（stream-json の1行）・end（返事の終わり。status と detail）。
+    """出力の列。event は user（本人の発言）・claude（stream-json の1行）・end（返事の終わり。status と detail）・
+    remote（Claude アプリで続けた印。state が start なら url、end なら reason）。
     data は {"seq", "at", "data"}。id は会話ごとの連番。"""
     seq = int(last_event_id) if last_event_id and last_event_id.isdigit() else after
     runner = ctx.chats

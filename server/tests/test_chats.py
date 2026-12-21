@@ -170,3 +170,75 @@ def test_status_reports_chats_and_sign_in(cc):
     assert s["claude_sign_in"] == {"text": "between 2026-12-21 and 2026-12-24 (2026-12-24T05:03:17.632Z)",
                                    "until": "2026-12-24T05:03:17.632Z"}
     assert parse_sign_in("Login method: x\n") is None
+
+
+# ---------- Claude アプリで続ける（remote.py。tmux は偽物の fake_tmux.py） ----------
+
+def _tmux_window(chat_settings, chat_id) -> dict:
+    return json.loads((Path(chat_settings.tmux_cmd[2]) / f"chat-{chat_id}.json").read_text(encoding="utf-8"))
+
+
+def test_remote_starts_interactive_claude_and_blocks_sending(cc, chat_settings):
+    chat = cc.post("/v1/chats", json={"text": "続きは外で"}).json()["chat"]
+    first = events(cc, chat["id"])
+    sid = cc.get(f"/v1/chats/{chat['id']}").json()["chat"]["session_id"]
+
+    r = cc.post(f"/v1/chats/{chat['id']}/remote")
+    assert r.status_code == 200
+    assert r.json()["url"] == "https://claude.ai/code/session_01TEST"
+    assert r.json()["chat"]["remote_url"] == r.json()["url"]
+    w = _tmux_window(chat_settings, chat["id"])
+    cmd = w["cmd"]
+    assert f"--resume {sid}" in cmd and "--remote-control" in cmd and "--add-dir" not in cmd   # 対話では add-dir の確認で止まる
+    assert "--permission-mode auto" in cmd and "PATH=" in cmd and "'vault-app: 続きは外で'" in cmd
+    assert Path(w["cwd"]) == chat_settings.vault_dir
+    assert cc.post(f"/v1/chats/{chat['id']}/remote").json()["url"] == r.json()["url"]   # 二度押しても同じ
+    assert cc.get("/v1/status").json()["chats_remote"] == 1
+
+    busy = cc.post(f"/v1/chats/{chat['id']}/messages", json={"text": "アプリから"})
+    assert busy.status_code == 409 and "Claude アプリ" in busy.json()["detail"]
+
+    r = cc.delete(f"/v1/chats/{chat['id']}/remote")
+    assert r.json()["ended"] is True and r.json()["chat"]["remote_url"] is None
+    assert not (Path(chat_settings.tmux_cmd[2]) / f"chat-{chat['id']}.json").exists()
+    assert cc.delete(f"/v1/chats/{chat['id']}/remote").json()["ended"] is False
+
+    rest = events(cc, chat["id"], **{"Last-Event-ID": first[-1]["id"]})
+    assert [(e["event"], e["data"]["data"]["state"]) for e in rest] == [("remote", "start"), ("remote", "end")]
+    assert rest[1]["data"]["data"]["reason"] == "アプリに戻した"
+    assert cc.post(f"/v1/chats/{chat['id']}/messages", json={"text": "戻った"}).status_code == 202   # また -p で続く
+
+
+def test_remote_refusals(cc, chat_settings, monkeypatch):
+    from vault_api import remote
+    monkeypatch.setattr(remote, "URL_WAIT", 1)
+    chat = cc.post("/v1/chats", json={"text": "sleep して"}).json()["chat"]
+    assert cc.post(f"/v1/chats/{chat['id']}/remote").status_code == 409   # 返事を作っている間は続けられない
+    cc.post(f"/v1/chats/{chat['id']}/stop")
+    events(cc, chat["id"])
+    cc.app.state.ctx.db.update_chat(chat["id"], session_id=None)
+    assert cc.post(f"/v1/chats/{chat['id']}/remote").status_code == 409   # まだ会話がない
+
+    nourl = cc.post("/v1/chats", json={"text": "URLなし"}).json()["chat"]
+    events(cc, nourl["id"])
+    r = cc.post(f"/v1/chats/{nourl['id']}/remote")
+    assert r.status_code == 502 and "URL が出ない" in r.json()["detail"] and "Claude Code" in r.json()["detail"]
+    assert not (Path(chat_settings.tmux_cmd[2]) / f"chat-{nourl['id']}.json").exists()   # 片付けた
+    assert cc.get(f"/v1/chats/{nourl['id']}").json()["chat"]["remote_url"] is None
+
+
+def test_remote_watch_ends_idle_and_dead_windows(cc, chat_settings):
+    import asyncio
+    ctx = cc.app.state.ctx
+    a = cc.post("/v1/chats", json={"text": "放っておく"}).json()["chat"]
+    b = cc.post("/v1/chats", json={"text": "勝手に終わる"}).json()["chat"]
+    for c in (a, b):
+        events(cc, c["id"])
+        assert cc.post(f"/v1/chats/{c['id']}/remote").status_code == 200
+    (Path(chat_settings.tmux_cmd[2]) / f"chat-{b['id']}.json").unlink()   # claude が自分で終わった
+    cc.portal.call(ctx.remote.check, ctx.remote.active[a["id"]]["since"] + 59 * 60)
+    assert ctx.remote.url(a["id"]) and ctx.remote.url(b["id"]) is None
+    cc.portal.call(ctx.remote.check, ctx.remote.active[a["id"]]["since"] + 61 * 60)
+    assert ctx.remote.url(a["id"]) is None
+    assert events(cc, a["id"])[-1]["data"]["data"] == {"state": "end", "reason": "1時間動きがなかった"}
+    assert events(cc, b["id"])[-1]["data"]["data"] == {"state": "end", "reason": "Claude が終わっていた"}

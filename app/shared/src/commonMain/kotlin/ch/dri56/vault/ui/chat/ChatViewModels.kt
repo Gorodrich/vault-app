@@ -120,6 +120,10 @@ class ChatViewModel(
                 try {
                     api.chatEvents(id, events.lastOrNull()?.seq ?: 0).collect { e ->
                         if (e.seq > (events.lastOrNull()?.seq ?: 0)) events.add(e)
+                        if (e.kind == "remote") {
+                            val url = (e.data["url"] as? JsonPrimitive)?.contentOrNull
+                            chat = chat?.copy(remoteUrl = url)
+                        }
                         if (e.kind == "end") {
                             val status = (e.data["status"] as? JsonPrimitive)?.contentOrNull ?: "done"
                             chat = chat?.copy(running = false, status = status)
@@ -162,7 +166,48 @@ class ChatViewModel(
         attachments.remove(a)
     }
 
-    val canSend: Boolean get() = !sending && !running && !uploading && (input.isNotBlank() || attachments.isNotEmpty())
+    /** Claude アプリで続けている間の URL（その間はここから送れない） */
+    val remoteUrl: String? get() = chat?.remoteUrl
+    var remoteBusy by mutableStateOf(false)
+        private set
+
+    /** 「Claude で続ける」を出せるか: 一度返事が来ていて（会話がある）、返事を作っていない */
+    val canContinueInClaude: Boolean get() = chat?.sessionId != null && !running && remoteUrl == null && !remoteBusy
+
+    val canSend: Boolean get() = !sending && !running && !uploading && remoteUrl == null && !remoteBusy &&
+        (input.isNotBlank() || attachments.isNotEmpty())
+
+    /** Claude アプリで続ける: 常時稼働機で対話の claude を起動し、出た URL を open で開く */
+    fun continueInClaude(open: (String) -> Unit) {
+        val id = chatId ?: return
+        remoteBusy = true
+        viewModelScope.launch {
+            when (val r = api.startRemote(id)) {
+                is ApiResult.Ok -> { chat = r.value.chat; error = null; open(r.value.url) }
+                else -> error = failureText(r)
+            }
+            remoteBusy = false
+            stream?.cancel()   // 「ここから Claude アプリで続けた」の印を受ける
+            stream = null
+            openStream()
+        }
+    }
+
+    /** アプリに戻す: 常時稼働機の対話の claude を終える。次の送信からはここで続く */
+    fun backToApp() {
+        val id = chatId ?: return
+        remoteBusy = true
+        viewModelScope.launch {
+            when (val r = api.endRemote(id, newKey())) {
+                is ApiResult.Ok -> { chat = r.value.chat; error = null }
+                else -> error = failureText(r)
+            }
+            remoteBusy = false
+            stream?.cancel()
+            stream = null
+            openStream()
+        }
+    }
 
     fun send() {
         if (!canSend) return
@@ -186,7 +231,10 @@ class ChatViewModel(
                     stream = null
                     openStream()
                 }
-                is ApiResult.Conflict -> error = "まだ返事を作っている（終わってから送るか、止める）"
+                is ApiResult.Conflict -> {
+                    error = r.message
+                    (api.chat(chatId ?: return@launch) as? ApiResult.Ok)?.let { chat = it.value }
+                }
                 else -> error = failureText(r)
             }
         }

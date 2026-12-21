@@ -38,6 +38,8 @@ class Settings:
     claude_cmd: tuple[str, ...] = ("claude",)
     chat_model: str = "opus"
     chat_timeout: int = 30 * 60   # 1回の返事にかけてよい秒数（routine_bot のチャットと同じ）
+    # 相談を Claude アプリで続けるときに使う tmux（remote.py）。試験では偽物にする
+    tmux_cmd: tuple[str, ...] = ("tmux",)
 
     @property
     def uploads_dir(self) -> Path:

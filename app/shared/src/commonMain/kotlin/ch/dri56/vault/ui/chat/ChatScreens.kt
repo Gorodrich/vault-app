@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -124,6 +125,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         val last = items.size + (if (running) 1 else 0) - 1
         if (last >= 0) listState.animateScrollToItem(last)
     }
+    val uri = LocalUriHandler.current
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("← 戻る") }
@@ -135,6 +137,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                 modifier = Modifier.weight(1f),
             )
             if (running) TextButton(onClick = vm::stop) { Text("止める", color = MaterialTheme.colorScheme.error) }
+            if (vm.canContinueInClaude) TextButton(onClick = { vm.continueInClaude(uri::openUri) }) { Text("Claude で続ける") }
         }
         vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         LazyColumn(
@@ -147,6 +150,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                 Text("返事を作っています…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        RemoteBar(vm.remoteUrl, vm.remoteBusy, onOpen = uri::openUri, onBack = vm::backToApp)
         if (vm.attachments.isNotEmpty() || vm.uploading) {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 vm.attachments.forEach { a ->
@@ -168,7 +172,15 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
             OutlinedTextField(
                 value = vm.input,
                 onValueChange = { vm.input = it },
-                placeholder = { Text(if (running) "返事が終わってから送れる" else "相談すること") },
+                placeholder = {
+                    Text(
+                        when {
+                            vm.remoteUrl != null -> "Claude アプリで続けている間は送れない"
+                            running -> "返事が終わってから送れる"
+                            else -> "相談すること"
+                        },
+                    )
+                },
                 maxLines = 6,
                 modifier = Modifier.weight(1f),
             )
@@ -177,6 +189,35 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                 enabled = vm.canSend,
                 modifier = Modifier.padding(start = 8.dp),
             ) { Text(if (vm.sending) "送信中" else "送る") }
+        }
+    }
+}
+
+/**
+ * Claude アプリで続けている間の帯: 開き直す・アプリに戻す。続けている間はここから送れない。
+ * 最後の動きから1時間で常時稼働機が自分で終える（そのときは、画面に戻ったときに帯が消える）
+ */
+@Composable
+private fun RemoteBar(url: String?, busy: Boolean, onOpen: (String) -> Unit, onBack: () -> Unit) {
+    if (url == null && !busy) return
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+    ) {
+        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when {
+                    url == null -> "常時稼働機で用意しています…"
+                    else -> "Claude アプリで続けています"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            if (url != null) {
+                TextButton(onClick = { onOpen(url) }, enabled = !busy) { Text("開く") }
+                TextButton(onClick = onBack, enabled = !busy) { Text("アプリに戻す") }
+            }
         }
     }
 }

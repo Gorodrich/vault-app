@@ -167,6 +167,25 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
         write<Unit?, StopResponse>(HttpMethod.Post, "/v1/chats/$id/stop", null, key)
 
     /**
+     * POST /v1/chats/{id}/remote（Claude アプリで続ける）。常時稼働機が対話の claude を起動し、
+     * claude.ai/code の URL が画面に出るまで待つ（約8秒、長くて40秒）ので、この要求だけ長く待つ
+     */
+    suspend fun startRemote(id: String): ApiResult<RemoteResponse> {
+        val conn = settings.connection.first() ?: return ApiResult.NotConfigured
+        return call {
+            client.request(conn.baseUrl + "/v1/chats/$id/remote") {
+                method = HttpMethod.Post
+                access(conn)
+                timeout { requestTimeoutMillis = 60_000L }
+            }
+        }
+    }
+
+    /** DELETE /v1/chats/{id}/remote（アプリに戻す。常時稼働機の対話の claude を終える） */
+    suspend fun endRemote(id: String, key: String): ApiResult<EndRemoteResponse> =
+        write<Unit?, EndRemoteResponse>(HttpMethod.Delete, "/v1/chats/$id/remote", null, key)
+
+    /**
      * GET /v1/chats/{id}/events（SSE）。after の次から受ける。API は、返事が終わって送り切ったら閉じるので、そこで流れも終わる。
      * つながらない・切れた・断られたときは ChatStreamException（retryable なら、受けた最後の seq から開き直せばよい）。
      * 空のコメント（`: ping`）は API が15秒ごとに送るので、60秒なにも来なければ切れたとみなす。

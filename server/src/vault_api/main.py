@@ -11,6 +11,7 @@ from .bot_queue import BotQueue
 from .chat_runner import ChatRunner
 from .context import Ctx
 from .db import Db
+from .remote import RemoteSessions
 from .routers import chats, days, diary, files, projects, status, tasks
 from .vault import Vault
 
@@ -20,13 +21,16 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
     db = Db(settings.state_dir / "vault-api.db")
     ctx = Ctx(settings=settings, vault=Vault(settings.vault_dir), db=db, chats=ChatRunner(settings, db),
               bot=BotQueue(settings.routine_dir))
+    ctx.remote = RemoteSessions(settings, db, ctx.chats._append)
     ctx.db.purge()
     files.purge_uploads(settings.uploads_dir)
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)   # claude に --add-dir で渡すので、先に作っておく
 
     @asynccontextmanager
     async def lifespan(_app):
+        await ctx.remote.startup()
         yield
+        await ctx.remote.shutdown()
         await ctx.chats.shutdown()   # 止めるときは動いている claude も止める（次の起動で interrupted にする）
 
     app = FastAPI(title="vault-api", lifespan=lifespan, docs_url=None if not settings.auth_disabled else "/docs", redoc_url=None,

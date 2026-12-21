@@ -57,10 +57,16 @@ fun chatItems(events: List<ChatEvent>): List<ChatItem> {
                 "user" -> add(ChatItem.Mine("${e.seq}", e.data.str("text").orEmpty()))
                 "claude" -> claudeLine(e.seq, e.data, results, this)
                 "end" -> endNote(e)?.let(::add)
+                "remote" -> add(remoteNote(e))
             }
         }
     }
 }
+
+/** Claude アプリで続けた印。Claude アプリで話した分はここには出ない（API は -p の出力だけを持っている） */
+private fun remoteNote(e: ChatEvent): ChatItem.Note =
+    if (e.data.str("state") == "start") ChatItem.Note("${e.seq}", "↗ ここから Claude アプリで続けた")
+    else ChatItem.Note("${e.seq}", "↩ アプリに戻った（${e.data.str("reason") ?: "終えた"}）。Claude アプリで話した分も Claude は覚えている")
 
 private fun isMain(line: JsonObject): Boolean = line["parent_tool_use_id"].let { it == null || it is JsonNull }
 
