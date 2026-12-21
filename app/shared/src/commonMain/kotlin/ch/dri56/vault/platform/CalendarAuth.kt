@@ -13,6 +13,13 @@ val CALENDAR_READ_SCOPES = listOf(
     "https://www.googleapis.com/auth/calendar.events.readonly",
 )
 
+/**
+ * 専用カレンダー（3b。要件 4.26）を作って、その予定（タイムラインのブロック）を書くときのスコープ。
+ * calendar.app.created は「アプリが作ったカレンダーだけ」を作る・読む・書く。既存のカレンダーには書けない（決定済み）。
+ * 設定の「専用カレンダーを作る」を押したときに、読む2つに足して頼む
+ */
+val CALENDAR_OWN_SCOPES = CALENDAR_READ_SCOPES + "https://www.googleapis.com/auth/calendar.app.created"
+
 /** アクセストークンを取った結果 */
 sealed interface CalendarTokenResult {
     data class Ok(val token: String) : CalendarTokenResult

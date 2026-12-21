@@ -38,6 +38,8 @@ import ch.dri56.vault.data.calendar.GoogleCalendar
 import ch.dri56.vault.data.calendar.defaultIds
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.platform.CalendarTokenResult
+import ch.dri56.vault.platform.CALENDAR_OWN_SCOPES
+import ch.dri56.vault.data.calendar.OWN_CALENDAR_NAME
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -138,12 +140,20 @@ class CalendarSettingsViewModel(
     /** 同意をし直す必要がある（取り消された・スコープが足りない） */
     var needsConsent by mutableStateOf(false)
         private set
+    /** 専用カレンダー（3b）: 作ってあるか。null はまだ確かめていない */
+    var ownReady by mutableStateOf<Boolean?>(null)
+        private set
+    var ownMessage by mutableStateOf<String?>(null)
+        private set
 
     init {
         viewModelScope.launch {
             on = settings.calendar.first().on
             loaded = true
-            if (on) loadList()
+            if (on) {
+                loadList()
+                checkOwn()
+            }
         }
     }
 
@@ -155,6 +165,7 @@ class CalendarSettingsViewModel(
                 needsConsent = false
                 message = null
                 loadList()
+                checkOwn()
             }
             CalendarTokenResult.NeedsConsent -> message = "同意が取れなかった"
             is CalendarTokenResult.Failed -> message = r.message
@@ -174,6 +185,41 @@ class CalendarSettingsViewModel(
                 is CalResult.Failed -> message = "読めない: ${r.message}"
                 CalResult.NotConnected -> message = null
             }
+        }
+    }
+
+    /** 覚えている専用カレンダーが Google 側にまだあるか（消されていたら覚えを消す） */
+    fun checkOwn() {
+        viewModelScope.launch {
+            if (settings.calendar.first().ownId == null) { ownReady = false; return@launch }
+            when (val r = calendar.checkOwnCalendar()) {
+                is CalResult.Ok -> { ownReady = true; ownMessage = null }
+                CalResult.NotConnected -> { ownReady = false; ownMessage = "専用カレンダーが見つからない（Google 側で消した？）。作り直せる" }
+                CalResult.NeedsConsent -> { ownReady = true; ownMessage = "専用カレンダーに書く許可が外れている。もう一度「作る」を押すと頼み直す" }
+                is CalResult.Failed -> { ownReady = true; ownMessage = "確かめられない: ${r.message}" }
+            }
+        }
+    }
+
+    /** 「専用カレンダーを作る」の同意の後。作ってあれば（許可を頼み直しただけなら）作らない */
+    fun onOwnConsent(r: CalendarTokenResult) {
+        when (r) {
+            is CalendarTokenResult.Ok -> viewModelScope.launch {
+                if (settings.calendar.first().ownId != null && calendar.checkOwnCalendar() is CalResult.Ok) {
+                    ownReady = true
+                    ownMessage = null
+                    return@launch
+                }
+                ownMessage = "作っています…"
+                when (val c = calendar.createOwnCalendar()) {
+                    is CalResult.Ok -> { ownReady = true; ownMessage = "作った。今日タブの帯の ⠿ からタイムラインに置ける"; loadList() }
+                    CalResult.NeedsConsent -> ownMessage = "許可が足りない"
+                    is CalResult.Failed -> ownMessage = "作れなかった: ${c.message}"
+                    CalResult.NotConnected -> ownMessage = null
+                }
+            }
+            CalendarTokenResult.NeedsConsent -> ownMessage = "同意が取れなかった"
+            is CalendarTokenResult.Failed -> ownMessage = r.message
         }
     }
 
@@ -198,6 +244,7 @@ class CalendarSettingsViewModel(
 private fun CalendarSettings(container: AppContainer) {
     val vm = viewModel { CalendarSettingsViewModel(container.settings, container.calendar) }
     val consent = container.calendarAuth.rememberConsent(onResult = vm::onConsent)
+    val ownConsent = container.calendarAuth.rememberConsent(CALENDAR_OWN_SCOPES, onResult = vm::onOwnConsent)
     Text("Google カレンダー", style = MaterialTheme.typography.titleMedium)
     if (!vm.loaded) return
     if (!vm.on || vm.needsConsent) {
@@ -218,6 +265,24 @@ private fun CalendarSettings(container: AppContainer) {
                 Text(c.name + if (c.primary) "（メイン）" else "", style = MaterialTheme.typography.bodyMedium)
             }
         }
+    }
+    if (vm.on && !vm.needsConsent) {
+        // 専用カレンダー（3b。要件 4.26）: タイムラインのブロックはここにだけ書く
+        Text("専用カレンダー", style = MaterialTheme.typography.labelLarge)
+        when (vm.ownReady) {
+            null -> Unit
+            true -> Text("「$OWN_CALENDAR_NAME」に今日のタイムラインのブロックを書く（ほかのカレンダーには書かない）", style = MaterialTheme.typography.bodySmall)
+            false -> {
+                Text(
+                    "今日のタイムラインにタスクを置くための、このアプリだけが書くカレンダー「$OWN_CALENDAR_NAME」を作る。アプリが作ったカレンダーにだけ書く許可を足して頼む。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        if (vm.ownReady == false || vm.ownMessage?.contains("許可") == true) {
+            Button(onClick = ownConsent) { Text("専用カレンダーを作る") }
+        }
+        vm.ownMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
     if (vm.on) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

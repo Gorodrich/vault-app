@@ -42,14 +42,21 @@ import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.ui.chat.shortTime
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.datetime.LocalDate
+import ch.dri56.vault.data.calendar.Block
+import ch.dri56.vault.data.calendar.CalResult
+import ch.dri56.vault.data.calendar.GoogleCalendar
 
 class TaskDetailViewModel(
     private val api: VaultApi,
     private val sender: OpSender,
     val id: String,
     days: DayClock,
+    private val calendar: GoogleCalendar,
 ) : ViewModel() {
     val today: LocalDate = days.today()
+    /** 今日のタイムラインのこのタスクのブロック（要件 4.26。あれば「タイムラインから外す」を出す） */
+    var block by mutableStateOf<Block?>(null)
+        private set
     var task by mutableStateOf<TaskView?>(null)
         private set
     var loadError by mutableStateOf<String?>(null)
@@ -62,6 +69,24 @@ class TaskDetailViewModel(
 
     init {
         load()
+        viewModelScope.launch {
+            block = (calendar.blocks(today) as? CalResult.Ok)?.value?.firstOrNull { it.taskId == id }
+        }
+    }
+
+    /** 今日のタイムラインから外す（専用カレンダーの予定を消す。タスクはそのまま） */
+    fun removeBlock() {
+        val b = block ?: return
+        busy = true
+        viewModelScope.launch {
+            message = when (val r = calendar.removeBlock(b.eventId)) {
+                is CalResult.Ok -> { block = null; "タイムラインから外した（帯に戻る）" }
+                CalResult.NeedsConsent -> "外せなかった: Google の許可が足りない（設定でつなぎ直す）"
+                CalResult.NotConnected -> "外せなかった: 専用カレンダーがない"
+                is CalResult.Failed -> "外せなかった: ${r.message}"
+            }
+            busy = false
+        }
     }
 
     fun load() {
@@ -103,7 +128,7 @@ class TaskDetailViewModel(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, onConsult: (String?) -> Unit) {
-    val vm = viewModel(key = "task-$id") { TaskDetailViewModel(container.api, container.sender, id, container.days) }
+    val vm = viewModel(key = "task-$id") { TaskDetailViewModel(container.api, container.sender, id, container.days, container.calendar) }
     var dialog by remember { mutableStateOf<Dialog?>(null) }
     // 理由を聞いてから送る操作（Discord のボタンと同じ。要件 1節の課題）
     var ask by remember { mutableStateOf<Ask?>(null) }
@@ -171,6 +196,11 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
             OutlinedButton(onClick = { ask = Ask.reopen }, enabled = !vm.busy) { Text("未完了に戻す") }
         }
         OutlinedButton(onClick = ::consult, enabled = !consulting) { Text(if (consulting) "相談する…" else "相談する") }
+        vm.block?.let { b ->
+            OutlinedButton(onClick = vm::removeBlock, enabled = !vm.busy) {
+                Text("タイムラインから外す（${b.start.hour.toString().padStart(2, '0')}:${b.start.minute.toString().padStart(2, '0')}〜）")
+            }
+        }
         if (vm.busy) Text("送っています…", style = MaterialTheme.typography.bodySmall)
         vm.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 

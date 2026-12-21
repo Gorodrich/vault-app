@@ -36,8 +36,11 @@ data class ConnectionForm(
     val tokenIssuedOn: String,
 )
 
-/** Google カレンダーをつないだか・選んだカレンダー（null はまだ選んでいない） */
-data class CalendarChoice(val on: Boolean, val ids: Set<String>?)
+/**
+ * Google カレンダーをつないだか・選んだカレンダー（null はまだ選んでいない）・
+ * 専用カレンダーの ID（3b。まだ作っていなければ null）
+ */
+data class CalendarChoice(val on: Boolean, val ids: Set<String>?, val ownId: String? = null)
 
 const val DEFAULT_BASE_URL = "https://vault.56dri.ch"
 
@@ -56,13 +59,14 @@ class SettingsRepository internal constructor(
         val tokenIssuedOn = stringPreferencesKey("access_token_issued_on")
         val calendarOn = booleanPreferencesKey("calendar_on")
         val calendarIds = stringSetPreferencesKey("calendar_ids")
+        val calendarOwnId = stringPreferencesKey("calendar_own_id")
     }
 
     /**
      * Google カレンダー（要件 4.24）。on は設定の「つなぐ」で同意が取れたら true。
      * ids はタイムラインに出すカレンダーの ID。まだ選んでいなければ null（そのときは Google カレンダーで表示中のもの）
      */
-    val calendar: Flow<CalendarChoice> = store.data.map { p -> CalendarChoice(p[Keys.calendarOn] == true, p[Keys.calendarIds]) }
+    val calendar: Flow<CalendarChoice> = store.data.map { p -> CalendarChoice(p[Keys.calendarOn] == true, p[Keys.calendarIds], p[Keys.calendarOwnId]) }
 
     suspend fun setCalendarOn(on: Boolean) {
         store.edit { p ->
@@ -73,6 +77,11 @@ class SettingsRepository internal constructor(
 
     suspend fun setCalendarIds(ids: Set<String>) {
         store.edit { p -> p[Keys.calendarIds] = ids }
+    }
+
+    /** 専用カレンダーの ID（calendars.insert が返したもの）。null で忘れる（本人が Google 側で消したとき） */
+    suspend fun setCalendarOwnId(id: String?) {
+        store.edit { p -> if (id == null) p.remove(Keys.calendarOwnId) else p[Keys.calendarOwnId] = id }
     }
 
     /** そろっていなければ null（今日タブは「設定で接続を入れる」を出す） */
