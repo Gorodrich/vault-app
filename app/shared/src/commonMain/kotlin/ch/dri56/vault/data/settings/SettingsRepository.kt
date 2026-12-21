@@ -60,6 +60,14 @@ class SettingsRepository internal constructor(
         val calendarOn = booleanPreferencesKey("calendar_on")
         val calendarIds = stringSetPreferencesKey("calendar_ids")
         val calendarOwnId = stringPreferencesKey("calendar_own_id")
+        val blockNotify = booleanPreferencesKey("notify_block_start")
+    }
+
+    /** 作業ブロックの開始の通知（要件 2「設定」の通知・4.28）。既定はオフ（オンにするときに通知の許可を頼む） */
+    val blockNotify: Flow<Boolean> = store.data.map { p -> p[Keys.blockNotify] == true }
+
+    suspend fun setBlockNotify(on: Boolean) {
+        store.edit { p -> p[Keys.blockNotify] = on }
     }
 
     /**

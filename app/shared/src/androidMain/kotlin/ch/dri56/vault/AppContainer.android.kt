@@ -4,6 +4,7 @@ import android.content.Context
 import ch.dri56.vault.data.db.createVaultDatabase
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.data.settings.createSettingsDataStore
+import ch.dri56.vault.platform.BlockAlarms
 import ch.dri56.vault.platform.CalendarAuth
 import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.OutboxScheduler
@@ -16,6 +17,7 @@ fun createAppContainer(
     outboxScheduler: OutboxScheduler,
     filePicker: FilePicker,
     calendarAuth: CalendarAuth,
+    blockAlarms: BlockAlarms,
 ): AppContainer =
     AppContainer(
         database = createVaultDatabase(context),
@@ -23,4 +25,5 @@ fun createAppContainer(
         outboxScheduler = outboxScheduler,
         filePicker = filePicker,
         calendarAuth = calendarAuth,
+        blockAlarms = blockAlarms,
     )

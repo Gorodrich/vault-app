@@ -50,6 +50,7 @@ import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DaySummary
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.calendar.Block
+import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.data.calendar.CalEvent
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.heightIn
@@ -86,6 +87,7 @@ class TodayViewModel(
     private val sender: OpSender,
     private val days: DayClock,
     private val calendar: GoogleCalendar,
+    private val reminder: BlockReminder,
 ) : ViewModel() {
     var day by mutableStateOf(days.today())
         private set
@@ -141,6 +143,14 @@ class TodayViewModel(
     private fun setBlocks(f: (List<Block>) -> List<Block>) {
         val cur = (blocks as? CalResult.Ok)?.value ?: return
         blocks = CalResult.Ok(f(cur))
+        resync()
+    }
+
+    /** 作業ブロックの開始の通知の予約を、今のブロックに合わせる（要件 4.28） */
+    private fun resync() {
+        val list = (blocks as? CalResult.Ok)?.value ?: return
+        val done = doneIds()
+        viewModelScope.launch { reminder.sync(list, done) }
     }
 
     private fun calendarFailed(what: String, r: CalResult<*>) {
@@ -195,8 +205,9 @@ class TodayViewModel(
             day = d
             calendarJob?.cancel()
             calendarJob = launch {
-                launch { blocks = calendar.blocks(d) }
-                launch { (api.diary(d) as? ApiResult.Ok)?.let { r -> doneToday = r.value.doneTasks.mapNotNull { it.id }.toSet() } }
+                val b = launch { blocks = calendar.blocks(d) }
+                val dn = launch { (api.diary(d) as? ApiResult.Ok)?.let { r -> doneToday = r.value.doneTasks.mapNotNull { it.id }.toSet() } }
+                launch { b.join(); dn.join(); resync() }
                 events = calendar.events(d)
             }
             summary = when (val r = api.daySummary(d)) {
@@ -211,6 +222,7 @@ class TodayViewModel(
     /** 帯の長押し: 済み（reason は本人の理由。空なら null） */
     fun markDone(task: TaskView, reason: String?) {
         doneTasks[task.id] = task
+        resync()
         viewModelScope.launch {
             when (val r = sender.submit(Op.Action(task, "done", reason)).await()) {
                 is ApiResult.Conflict -> noteMessage = "「${task.title}」: ${r.message}"
@@ -251,7 +263,7 @@ fun TodayScreen(
     onOpenWaiting: () -> Unit,
     onOpenNight: () -> Unit,
 ) {
-    val vm = viewModel { TodayViewModel(container.api, container.sender, container.days, container.calendar) }
+    val vm = viewModel { TodayViewModel(container.api, container.sender, container.days, container.calendar, container.reminder) }
     var doneAsk by remember { mutableStateOf<TaskView?>(null) }
     // 帯の ⠿ から引っ張っているタスクと、指の位置（画面の左上から）
     var dragTask by remember { mutableStateOf<TaskView?>(null) }

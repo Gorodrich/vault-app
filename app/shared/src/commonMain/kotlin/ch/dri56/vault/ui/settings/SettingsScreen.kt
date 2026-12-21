@@ -38,6 +38,11 @@ import ch.dri56.vault.data.calendar.GoogleCalendar
 import ch.dri56.vault.data.calendar.defaultIds
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.platform.CalendarTokenResult
+import ch.dri56.vault.data.notify.BlockReminder
+import androidx.compose.material3.Switch
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import ch.dri56.vault.platform.CALENDAR_OWN_SCOPES
 import ch.dri56.vault.data.calendar.OWN_CALENDAR_NAME
 import androidx.compose.foundation.clickable
@@ -293,6 +298,60 @@ private fun CalendarSettings(container: AppContainer) {
     vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
+/** 設定の「通知」（要件 2「設定」・4.28）: 作業ブロックの開始の通知のオン・オフ */
+class NotifySettingsViewModel(
+    private val settings: SettingsRepository,
+    private val reminder: BlockReminder,
+) : ViewModel() {
+    var blockOn by mutableStateOf<Boolean?>(null)
+        private set
+    var message by mutableStateOf<String?>(null)
+
+    init {
+        viewModelScope.launch { blockOn = settings.blockNotify.first() }
+    }
+
+    /** 通知の許可が取れた後で呼ぶ。予約は次に今日タブを開いたときに入る */
+    fun setBlock(on: Boolean) {
+        blockOn = on
+        viewModelScope.launch {
+            settings.setBlockNotify(on)
+            if (!on) reminder.clear()
+            message = if (on) "オンにした。今日タブを開くと、これからのブロックの始まりに通知を予約する" else null
+        }
+    }
+}
+
+@Composable
+private fun NotifySettings(container: AppContainer) {
+    val vm = viewModel { NotifySettingsViewModel(container.settings, container.reminder) }
+    val alarms = container.blockAlarms
+    val ask = alarms.rememberNotificationPermission { ok ->
+        if (ok) vm.setBlock(true) else vm.message = "通知が許可されなかった。端末の設定の「通知」で許可するとオンにできる"
+    }
+    // 画面に戻るたびに、許可の状態を読み直す（端末の設定から戻ったとき）
+    var tick by remember { mutableStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        tick++
+        onPauseOrDispose { }
+    }
+    val on = vm.blockOn ?: return
+    val allowed = remember(tick) { alarms.notificationsAllowed() }
+    val exact = remember(tick) { alarms.canExact() }
+    Text("通知", style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("作業ブロックの開始の通知", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = on && allowed, onCheckedChange = { want -> if (want) ask() else vm.setBlock(false) })
+    }
+    Text("今日のタイムラインに置いたブロックの始まりに通知する（済みのものは出さない）。Google カレンダーで直接変えた分は、次にアプリを開いたときに入る。", style = MaterialTheme.typography.bodySmall)
+    if (on && !allowed) Text("通知が許可されていない（端末の設定で許可する）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    if (on && allowed && !exact) {
+        Text("時刻どおりに出す許可がないので、最大10分ほど遅れうる", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = alarms::openExactAlarmSettings) { Text("「アラームとリマインダー」を開く") }
+    }
+    vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
 @Composable
 fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val vm = viewModel { ConnectionViewModel(container.settings, container.api) }
@@ -345,5 +404,7 @@ fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
         vm.message?.let { Text(it) }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         CalendarSettings(container)
+        HorizontalDivider()
+        NotifySettings(container)
     }
 }

@@ -7,7 +7,9 @@ import ch.dri56.vault.data.calendar.GoogleCalendar
 import ch.dri56.vault.data.db.VaultDatabase
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.data.sync.OpSender
+import ch.dri56.vault.platform.BlockAlarms
 import ch.dri56.vault.platform.CalendarAuth
+import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.OutboxScheduler
 import ch.dri56.vault.platform.SharedContent
@@ -31,6 +33,8 @@ class AppContainer internal constructor(
     val filePicker: FilePicker,
     /** Google の認可（Google カレンダー）。androidApp が渡す */
     val calendarAuth: CalendarAuth,
+    /** 作業ブロックの開始の通知（AlarmManager）。androidApp が渡す */
+    val blockAlarms: BlockAlarms,
 ) {
     /** ほかのアプリの「共有」から受け取ったもの。MainActivity が入れ、共有の受け口（ui/share/）が取り出す */
     val pendingShare = MutableStateFlow<SharedContent?>(null)
@@ -39,6 +43,9 @@ class AppContainer internal constructor(
 
     /** Google カレンダー（端末から直接読む。要件 4.24） */
     internal val calendar = GoogleCalendar(calendarAuth, settings)
+
+    /** 作業ブロックの開始の通知の予約（要件 4.28） */
+    internal val reminder = BlockReminder(settings, blockAlarms)
 
     /** 今の活動日（API の /status の today。寝るまでは前日） */
     internal val days = DayClock {
