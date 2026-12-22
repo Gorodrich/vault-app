@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 単色のアイコン（icon/ic_launcher_foreground.svg と同じ形） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M39,27h30a10,10 0 0 1 10,10v30a10,10 0 0 1 -10,10h-30a10,10 0 0 1 -10,-10v-30a10,10 0 0 1 10,-10z"
+        android:strokeWidth="3.6"
+        android:strokeColor="#FF000000" />
+    <path
+        android:pathData="M39,78v3M69,78v3"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeColor="#FF000000" />
+    <group
+        android:translateX="37.5"
+        android:translateY="35.5"
+        android:scaleX="0.0825"
+        android:scaleY="0.0825">
+        <path
+            android:pathData="M0,0h80v160h80V0h240v80H240v80h40a120,120 0 1 1 -120,120v-40H80v160H0zM240,240v40a40,40 0 1 0 40,-40z"
+            android:fillType="evenOdd"
+            android:fillColor="#FF000000" />
+    </group>
+</vector>
