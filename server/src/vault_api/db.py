@@ -58,6 +58,11 @@ CREATE TABLE IF NOT EXISTS chat_events (
     at TEXT NOT NULL,
     PRIMARY KEY (chat_id, seq)
 );
+-- 全部の端末で共通の設定（専用カレンダーの ID、予定を出すカレンダー。4.48）
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 IDEMPOTENCY_DAYS = 30
@@ -96,6 +101,17 @@ class Db:
     def purge(self) -> None:
         limit = (dt.datetime.now(JST) - dt.timedelta(days=IDEMPOTENCY_DAYS)).isoformat(timespec="seconds")
         self._exec("DELETE FROM idempotency WHERE created_at < ?", (limit,))
+
+    # ---------- 共通の設定 ----------
+    def setting(self, key: str) -> str | None:
+        rows = self._exec("SELECT value FROM settings WHERE key = ?", (key,))
+        return rows[0][0] if rows else None
+
+    def set_setting(self, key: str, value: str | None) -> None:
+        if value is None:
+            self._exec("DELETE FROM settings WHERE key = ?", (key,))
+        else:
+            self._exec("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
 
     # ---------- タスクの時刻 ----------
     def add_task_event(self, task_id: str, kind: str, at: str) -> None:

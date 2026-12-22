@@ -6,10 +6,11 @@
 |---|---|
 | `src/vault_api/` | FastAPI のアプリ。入口は `asgi.py` |
 | `tests/` | 試験。架空の Vault を一時フォルダに作る |
+| `scripts/google_authorize.py` | Google カレンダーの認可を取る（obsidian で1回だけ） |
 | `scripts/dev_snapshot.py` | 開発用。Vault の写しを一時フォルダに作る |
 | `deploy/` | obsidian に置く systemd のファイルと設定の見本 |
 
-今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、日記（`diary`・`notes/{行}` の PATCH と DELETE・`habits`。2026-12-20）、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・unwait-candidate・candidate）、`/v1/projects`、相談（`/v1/chats`・`{id}`・`messages`・`events`（SSE）・`stop`。2026-12-20）、添付と資料の受け口（`/v1/uploads`・`/v1/inbox`。2026-12-20）。
+今ある API（最初の版。requirements 1節）: `/v1/status`、`/v1/days/{日付}/summary`・`cards`・`plan`・`triage/{morning|night}`・`notes`、日記（`diary`・`notes/{行}` の PATCH と DELETE・`habits`。2026-12-20）、`/v1/tasks`（一覧・詳細・done・cancel・reopen・due・wait・unwait-candidate・candidate）、`/v1/projects`、相談（`/v1/chats`・`{id}`・`messages`・`events`（SSE）・`stop`。2026-12-20）、添付と資料の受け口（`/v1/uploads`・`/v1/inbox`。2026-12-20）、Google カレンダー（`/v1/calendar`・`calendar/selection`・`calendar/own`、`/v1/days/{日付}/calendar`・`blocks`、`/v1/blocks/{id}`。2026-12-23）。
 
 書き込みは `VAULT_API_READ_ONLY=1`（既定）のあいだ 503 を返す。
 
@@ -91,6 +92,27 @@ curl -H "CF-Access-Client-Id: $CF_ID" -H "CF-Access-Client-Secret: $CF_SECRET" -
   -d '{"text":"「OK」とだけ返して"}' https://vault.56dri.ch/v1/chats          # 返った chat.id を使う
 curl -N -H "CF-Access-Client-Id: $CF_ID" -H "CF-Access-Client-Secret: $CF_SECRET" https://vault.56dri.ch/v1/chats/<id>/events
 ```
+
+## Google カレンダーにつなぐ（1回だけ）
+認可のファイル `~/.config/vault-api/google.json` がない間、カレンダーの API は `not_connected` を返すだけで、ほかは今までどおり動く。
+
+1. メインPCから、クライアントの JSON（Google Cloud の「デスクトップ アプリ」）を obsidian に写し、ポートをつないで入る。
+
+   ```sh
+   scp <クライアントの JSON> obsidian:client.json
+   ssh -L 8765:127.0.0.1:8765 obsidian
+   ```
+2. そのまま obsidian で動かし、出てきた URL をメインPCのブラウザで開いて許可する。専用カレンダー「Vault」を作った Google アカウントを選ぶ。
+
+   ```sh
+   chmod 600 ~/client.json
+   cd ~/vault-app/server && python3 scripts/google_authorize.py ~/client.json
+   rm ~/client.json      # 要る値は google.json に入った
+   ```
+
+API の再起動は要らない。つながると、API が1分ごとに台帳の変化を見て、済み・取りやめのタスクのブロックを灰色にする（昨日から先の分。`VAULT_API_READ_ONLY=1` の間はしない）。やり直すときも同じ手順でよい。
+
+⚠ Google アカウントの画面でこのアプリの許可を取り消すと、スマホのアプリと API の両方が外れる。
 
 ## 書き込みを有効にする
 `~/.config/vault-api/env` の `VAULT_API_READ_ONLY=1` を `0` にして `sudo systemctl restart vault-api`。`/v1/status` の `read_only` が `false` になる。止めるときは `1` に戻して再起動する。
