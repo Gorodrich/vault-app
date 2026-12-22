@@ -1,20 +1,30 @@
 package ch.dri56.vault.ui.chat
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
@@ -27,21 +37,30 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.api.ChatView
+import ch.dri56.vault.ui.share.sizeLabel
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownTable
 import com.mikepenz.markdown.compose.elements.MarkdownTableHeader
@@ -50,6 +69,7 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.rememberMarkdownState
+import kotlinx.coroutines.launch
 
 /** 相談タブ: 会話の一覧（要件 2節の相談タブ）。右下の＋でタスクなしの会話を始める */
 @Composable
@@ -118,12 +138,27 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         vm.resume()
         onPauseOrDispose { }
     }
-    val items = remember(vm.events.size) { chatItems(vm.events.toList()) }
+    val items = remember(vm.events.size) { groupTools(chatItems(vm.events.toList())) }
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val running = vm.running
-    LaunchedEffect(items.size, running) {
+    // 新しい行に合わせて下へ動かすか。本人が引っ張ったらやめ、一番下まで戻ったら（か「最新へ」・送るで）また動かす
+    var follow by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        launch {
+            listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false }
+        }
+        snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
+            .collect { (moving, more) -> if (!moving && !more) follow = true }
+    }
+    var wasRunning by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.events.size, running) {
         val last = items.size + (if (running) 1 else 0) - 1
-        if (last >= 0) listState.animateScrollToItem(last)
+        // 前の会話を開いたときは、上から流さずに末尾を出す
+        val animate = running || wasRunning
+        wasRunning = running
+        if (last < 0 || !follow) return@LaunchedEffect
+        if (animate) listState.animateScrollToItem(last) else listState.scrollToItem(last)
     }
     val uri = LocalUriHandler.current
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp)) {
@@ -140,31 +175,47 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
             if (vm.canContinueInClaude) TextButton(onClick = { vm.continueInClaude(uri::openUri) }) { Text("Claude で続ける") }
         }
         vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(items, key = { it.key }) { ChatItemView(it) }
-            if (running) item(key = "running") {
-                Text("返事を作っています…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                itemsIndexed(items, key = { _, item -> item.key }) { i, item ->
+                    Box(Modifier.padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item) }
+                }
+                if (running) item(key = "running") {
+                    Text(
+                        "返事を作っています…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+                item(key = "tail") { Spacer(Modifier.height(8.dp)) }
+            }
+            if (!follow && listState.canScrollForward) {
+                Surface(
+                    onClick = {
+                        follow = true
+                        scope.launch { listState.animateScrollToItem(items.size + if (running) 1 else 0) }   // 末尾の余白
+                    },
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(20.dp),
+                    shadowElevation = 3.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                ) {
+                    Text("↓ 最新へ", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                }
             }
         }
         RemoteBar(vm.remoteUrl, vm.remoteBusy, onOpen = uri::openUri, onBack = vm::backToApp)
         if (vm.attachments.isNotEmpty() || vm.uploading) {
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // 数が増えても入力欄を押し下げないよう、横に流す
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 vm.attachments.forEach { a ->
-                    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
-                        Text(
-                            "📎 ${a.name}  ✕",
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { vm.removeAttachment(a) }.padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 200.dp),
-                        )
-                    }
+                    AttachmentCard(a.file.name, sizeLabel(a.file.size), a.thumb, onRemove = { vm.removeAttachment(a) })
                 }
-                if (vm.uploading) Text("添付を置いています…", style = MaterialTheme.typography.bodySmall)
+                vm.uploadingFile?.let { AttachmentCard(it.name, "置いています…", it.thumb, onRemove = null) }
             }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
@@ -185,7 +236,10 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                 modifier = Modifier.weight(1f),
             )
             Button(
-                onClick = vm::send,
+                onClick = {
+                    follow = true
+                    vm.send()
+                },
                 enabled = vm.canSend,
                 modifier = Modifier.padding(start = 8.dp),
             ) { Text(if (vm.sending) "送信中" else "送る") }
@@ -222,20 +276,76 @@ private fun RemoteBar(url: String?, busy: Boolean, onOpen: (String) -> Unit, onB
     }
 }
 
+/** 前の行との間。やりとりの区切り（本人の発言の前）は広く、続いた作業の行は詰める */
+private fun gapBefore(prev: ChatItem?, item: ChatItem): Dp = when {
+    prev == null -> 4.dp
+    item is ChatItem.Mine -> 28.dp
+    prev is ChatItem.Mine -> 14.dp
+    item.isWork && prev.isWork -> 0.dp
+    else -> 10.dp
+}
+
+private val ChatItem.isWork: Boolean get() = this is ChatItem.Tool || this is ChatItem.Tools
+
+/** 送る前の添付1つ: 画像なら小さな絵、ほかは拡張子。外すのは ✕ だけ（onRemove が null なら置いている途中） */
+@Composable
+private fun AttachmentCard(name: String, note: String, thumb: ImageBitmap?, onRemove: (() -> Unit)?) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
+        Row(Modifier.padding(start = 6.dp, end = if (onRemove == null) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.padding(vertical = 6.dp).size(48.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (thumb != null) Image(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                else Text(fileKind(name), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+            Column(Modifier.padding(start = 8.dp).widthIn(max = 150.dp)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (onRemove != null) Box(
+                Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "添付を外す", onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) { Text("✕") }
+        }
+    }
+}
+
+/** 送った後の添付（吹き出しの中）。常時稼働機のパスは出さず、名前だけにする */
+@Composable
+private fun SentFile(name: String) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp)) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(fileKind(name), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text(
+                name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun ChatItemView(item: ChatItem) {
     when (item) {
         is ChatItem.Mine -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp),
                 modifier = Modifier.widthIn(max = 320.dp),
             ) {
-                SelectionContainer { Text(item.text, modifier = Modifier.padding(10.dp)) }
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (item.text.isNotEmpty()) SelectionContainer { Text(item.text) }
+                    item.files.forEach { SentFile(it) }
+                }
             }
         }
         is ChatItem.Reply -> ReplyView(item.text)
         is ChatItem.Tool -> ToolView(item)
+        is ChatItem.Tools -> ToolsView(item)
         is ChatItem.Note -> Text(
             item.text,
             style = MaterialTheme.typography.labelMedium,
@@ -255,7 +365,8 @@ private fun ChatItemView(item: ChatItem) {
  */
 @Composable
 private fun ReplyView(text: String) {
-    val state = rememberMarkdownState(text, retainState = true)
+    // immediate: その場で解析する。後から高さが変わると、会話を開いたときに末尾へ動かせない
+    val state = rememberMarkdownState(text, retainState = true, immediate = true)
     val t = MaterialTheme.typography
     val typography = markdownTypography(
         h1 = t.titleLarge,
@@ -295,10 +406,32 @@ private fun ReplyView(text: String) {
 /** 結果を開いたときに出す文字数の上限（API は2万字まで保存している） */
 private const val RESULT_SHOWN = 3_000
 
-/** ツールの呼び出し: 1行に畳み、タップで中身を開く。Edit・Write は差分を最初から開いて見せる（2節） */
+/** 続いたツールの呼び出しのまとめ: タップで1件ずつの行を開く */
+@Composable
+private fun ToolsView(g: ChatItem.Tools) {
+    var open by rememberSaveable(g.key) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            (if (open) "▾ " else "▸ ") + g.label,
+            style = MaterialTheme.typography.bodySmall,
+            // 途中の失敗は Claude が立て直すことが多いので赤くしない（件数は出る。中の行は赤い）
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp),
+        )
+        if (open) Column(Modifier.padding(start = 16.dp)) {
+            g.tools.forEach { t -> key(t.key) { ToolView(t) } }
+        }
+    }
+}
+
+/** ツールの呼び出し: 1行に畳み、タップで中身を開く。Edit・Write は差分の初めの10行ほどを最初から見せる（2節） */
 @Composable
 private fun ToolView(t: ChatItem.Tool) {
-    var open by remember(t.key) { mutableStateOf(t.diff != null) }
+    // 画面の外に出ても開いたままにする（LazyColumn は外に出た行の remember を忘れる）
+    var open by rememberSaveable(t.key) { mutableStateOf(t.diff != null) }
+    var wholeDiff by rememberSaveable(t.key) { mutableStateOf(false) }
     val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
     Column(Modifier.fillMaxWidth()) {
         Text(
@@ -307,7 +440,7 @@ private fun ToolView(t: ChatItem.Tool) {
             color = if (t.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = if (open) 3 else 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 2.dp),
+            modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp),
         )
         if (!open) return@Column
         Surface(
@@ -318,7 +451,18 @@ private fun ToolView(t: ChatItem.Tool) {
             SelectionContainer {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (t.detail.isNotBlank()) Text(t.detail, style = mono)
-                    t.diff?.forEach { DiffRow(it, mono) }
+                    t.diff?.let { diff ->
+                        val shown = if (wholeDiff) diff else diffHead(diff)
+                        Column { shown.forEach { DiffRow(it, mono) } }
+                        if (shown.size < diff.size) DisableSelection {
+                            Text(
+                                "残り ${diff.size - shown.size} 行を開く",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.fillMaxWidth().clickable { wholeDiff = true }.padding(vertical = 10.dp),
+                            )
+                        }
+                    }
                     // 書き換えは差分で足りるので、結果（「書き換えた」の知らせ）は失敗したときだけ出す
                     val result = t.result?.takeIf { it.isNotBlank() && (t.diff == null || t.failed) }
                     if (result != null) {

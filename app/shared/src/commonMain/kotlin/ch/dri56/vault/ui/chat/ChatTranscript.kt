@@ -12,8 +12,8 @@ import kotlinx.serialization.json.contentOrNull
 sealed interface ChatItem {
     val key: String
 
-    /** 本人の発言 */
-    data class Mine(override val key: String, val text: String) : ChatItem
+    /** 本人の発言。files は添付の名前（文だけなら空。添付だけなら text が空） */
+    data class Mine(override val key: String, val text: String, val files: List<String> = emptyList()) : ChatItem
 
     /** Claude の本文 */
     data class Reply(override val key: String, val text: String) : ChatItem
@@ -31,6 +31,19 @@ sealed interface ChatItem {
         val failed: Boolean = false,
         val diff: List<DiffLine>? = null,
     ) : ChatItem
+
+    /** 続いたツールの呼び出しを1行にまとめたもの（groupTools が作る。2件以上） */
+    data class Tools(override val key: String, val tools: List<Tool>) : ChatItem {
+        /** 動いている間は今の作業、終わったら件数（失敗があればその数も） */
+        val label: String get() {
+            val failed = tools.count { it.failed }
+            return "🔧 ${tools.size}件の作業" + when {
+                tools.last().result == null -> "  ${tools.last().label}"
+                failed > 0 -> "（${failed}件失敗）"
+                else -> ""
+            }
+        }
+    }
 
     /** 区切りの知らせ（フックに止められた・止めた・失敗した） */
     data class Note(override val key: String, val text: String, val warn: Boolean = false) : ChatItem
@@ -54,13 +67,33 @@ fun chatItems(events: List<ChatEvent>): List<ChatItem> {
     return buildList {
         for (e in events) {
             when (e.kind) {
-                "user" -> add(ChatItem.Mine("${e.seq}", e.data.str("text").orEmpty()))
+                "user" -> {
+                    val (text, paths) = splitAttachments(e.data.str("text").orEmpty())
+                    add(ChatItem.Mine("${e.seq}", text, paths.map(::fileName)))
+                }
                 "claude" -> claudeLine(e.seq, e.data, results, this)
                 "end" -> endNote(e)?.let(::add)
                 "remote" -> add(remoteNote(e))
             }
         }
     }
+}
+
+/**
+ * 続いたツールの呼び出しを1つにまとめる（本文が作業の行に埋もれないように）。
+ * 書き換え（差分のあるもの）は何を変えたかを見せたいので、まとめずに残す。1件だけのものもそのまま。
+ * まとめの key は最初の1件のものにして、作業が増えても同じ行として扱う
+ */
+fun groupTools(items: List<ChatItem>): List<ChatItem> = buildList {
+    val run = mutableListOf<ChatItem.Tool>()
+    fun flush() {
+        if (run.size == 1) add(run.single()) else if (run.size > 1) add(ChatItem.Tools(run.first().key, run.toList()))
+        run.clear()
+    }
+    for (item in items) {
+        if (item is ChatItem.Tool && item.diff == null) run += item else { flush(); add(item) }
+    }
+    flush()
 }
 
 /** Claude アプリで続けた印。Claude アプリで話した分はここには出ない（API は -p の出力だけを持っている） */
@@ -145,6 +178,10 @@ private fun JsonObject.text(key: String): String = str(key).orEmpty()
 
 private fun fileName(path: String): String = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { path }
 
+/** 添付の札に出す種類（拡張子。長い・ないときは「ファイル」） */
+internal fun fileKind(name: String): String =
+    name.substringAfterLast('.', "").takeIf { it.length in 1..4 }?.uppercase() ?: "ファイル"
+
 private fun oneLine(s: String, max: Int = 60): String {
     val line = s.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
     return if (line.length > max || s.trim().contains('\n')) line.take(max) + "…" else line
@@ -193,6 +230,12 @@ data class DiffLine(val kind: DiffKind, val text: String)
 private const val DIFF_CONTEXT = 2
 /** これより行の多い差分は、最長共通部分列を取らずに「消した行 → 足した行」で出す（計算が重くならないように） */
 private const val DIFF_MAX_LINES = 600
+
+/** 差分を最初に見せる行数。残りは「残り N 行を開く」で開く */
+const val DIFF_SHOWN = 10
+
+/** 最初に見せる差分。残りが少し（2行まで）なら、開く行を出すより全部見せる */
+fun diffHead(diff: List<DiffLine>): List<DiffLine> = if (diff.size <= DIFF_SHOWN + 2) diff else diff.take(DIFF_SHOWN)
 
 /** 行ごとの差分（最長共通部分列）。Edit の old_string → new_string、Write は "" → 内容 */
 fun lineDiff(old: String, new: String): List<DiffLine> {

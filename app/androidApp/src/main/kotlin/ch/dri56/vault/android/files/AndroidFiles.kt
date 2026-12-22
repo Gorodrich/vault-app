@@ -2,12 +2,15 @@ package ch.dri56.vault.android.files
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.MAX_FILE_BYTES
@@ -16,6 +19,7 @@ import ch.dri56.vault.platform.SharedContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
 
 /** content:// の中身を読む（名前は OpenableColumns.DISPLAY_NAME）。大きすぎる・読めないときは例外の文 */
 fun readUri(context: Context, uri: Uri, mimeHint: String? = null): Result<PickedFile> = runCatching {
@@ -35,8 +39,18 @@ fun readUri(context: Context, uri: Uri, mimeHint: String? = null): Result<Picked
         }
         out.toByteArray()
     } ?: error("開けない")
-    PickedFile(name, mime, bytes)
+    PickedFile(name, mime, bytes, if (mime.startsWith("image/")) thumbnail(bytes) else null)
 }
+
+/** 小さな絵の短いほうの辺のおよその大きさ（px） */
+private const val THUMB_PX = 200
+
+/** 画像の小さな絵。間引いて読むので、大きな写真でもメモリを使いすぎない（向きは ImageDecoder が直す）。読めなければ null */
+private fun thumbnail(bytes: ByteArray): ImageBitmap? = runCatching {
+    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+        decoder.setTargetSampleSize((minOf(info.size.width, info.size.height) / THUMB_PX).coerceAtLeast(1))
+    }.asImageBitmap()
+}.getOrNull()
 
 /** ほかのアプリの「共有」（ACTION_SEND）の中身。文字は EXTRA_TEXT（題 EXTRA_SUBJECT があれば前に付ける）、ファイルは EXTRA_STREAM */
 suspend fun readShare(context: Context, intent: Intent): SharedContent? {

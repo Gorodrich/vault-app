@@ -1,9 +1,13 @@
 package ch.dri56.vault.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.ImageBitmap
 
-/** 端末で選んだ・共有されたファイル（中身を読み込んだもの）。添付と資料の受け口（要件 2節）で使う */
-class PickedFile(val name: String, val mime: String, val bytes: ByteArray) {
+/**
+ * 端末で選んだ・共有されたファイル（中身を読み込んだもの）。添付と資料の受け口（要件 2節）で使う。
+ * thumb は画像のときの小さな絵（送る前の添付に出す。画像でない・読めないときは null）
+ */
+class PickedFile(val name: String, val mime: String, val bytes: ByteArray, val thumb: ImageBitmap? = null) {
     val size: Int get() = bytes.size
 }
 

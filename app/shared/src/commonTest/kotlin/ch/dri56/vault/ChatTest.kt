@@ -8,6 +8,9 @@ import ch.dri56.vault.ui.chat.shortTime
 import ch.dri56.vault.ui.chat.DiffKind
 import ch.dri56.vault.ui.chat.DiffLine
 import ch.dri56.vault.ui.chat.lineDiff
+import ch.dri56.vault.ui.chat.diffHead
+import ch.dri56.vault.ui.chat.groupTools
+import ch.dri56.vault.ui.chat.splitAttachments
 import ch.dri56.vault.ui.chat.withAttachments
 import ch.dri56.vault.ui.share.needsSizeWarning
 import ch.dri56.vault.data.api.UploadResult
@@ -16,6 +19,8 @@ import kotlin.test.assertTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 /** 相談の出力（server の chat_runner が保存する形。obsidian で本物の claude が出した行の並び）を画面の形にできるか */
@@ -108,6 +113,39 @@ class ChatTest {
         assertEquals("これ見て", withAttachments("これ見て", emptyList()))
         assertEquals("これ見て\n\n📎 添付（Read で読める）:\n- ${a.path}", withAttachments("これ見て", listOf(a)))
         assertTrue(withAttachments("", listOf(a)).startsWith("添付を見てほしい。"))
+    }
+
+    @Test
+    fun sentAttachmentsShowNamesNotPaths() {
+        val a = UploadResult("/home/akihiro/.local/state/vault-api/uploads/2026-12-20/ab12cd34/写真.png", "写真.png", 10)
+        val b = UploadResult("/home/akihiro/.local/state/vault-api/uploads/2026-12-20/ef56ab78/資料 1.pdf", "資料 1.pdf", 10)
+        assertEquals("これ見て" to listOf(a.path, b.path), splitAttachments(withAttachments("これ見て", listOf(a, b))))
+        assertEquals("" to listOf(a.path), splitAttachments(withAttachments("", listOf(a))))
+        // 本人が似た文を書いただけなら、そのまま出す
+        val typed = "手順\n\n📎 添付（Read で読める）:\n- なし"
+        assertEquals(typed to emptyList(), splitAttachments(typed))
+        val mine = chatItems(listOf(ChatEvent(1, "user", "2026-12-20T15:04:00+09:00", JsonObject(mapOf("text" to JsonPrimitive(withAttachments("これ見て", listOf(a, b)))))))).single()
+        assertEquals(ChatItem.Mine("1", "これ見て", listOf("写真.png", "資料 1.pdf")), mine)
+    }
+
+    @Test
+    fun groupsConsecutiveToolsButKeepsEdits() {
+        fun tool(k: String, result: String? = "ok", failed: Boolean = false, diff: List<DiffLine>? = null) = ChatItem.Tool(k, "Read", "📖 $k", result = result, failed = failed, diff = diff)
+        val edit = tool("e", diff = listOf(DiffLine(DiffKind.Added, "x")))
+        val reply = ChatItem.Reply("r", "答え")
+        val items = groupTools(listOf(tool("a"), tool("b", failed = true), edit, tool("c"), reply, tool("d"), tool("f", result = null)))
+        assertEquals(listOf("a", "e", "c", "r", "d"), items.map { it.key })
+        assertEquals("🔧 2件の作業（1件失敗）", (items[0] as ChatItem.Tools).label)
+        assertEquals(edit, items[1])
+        assertTrue(items[2] is ChatItem.Tool)   // 1件だけならまとめない
+        assertEquals("🔧 2件の作業  📖 f", (items[4] as ChatItem.Tools).label)   // 動いている間は今の作業
+    }
+
+    @Test
+    fun longDiffShowsHeadOnly() {
+        fun lines(n: Int) = List(n) { DiffLine(DiffKind.Added, "l$it") }
+        assertEquals(12, diffHead(lines(12)).size)
+        assertEquals(10, diffHead(lines(13)).size)
     }
 
     @Test

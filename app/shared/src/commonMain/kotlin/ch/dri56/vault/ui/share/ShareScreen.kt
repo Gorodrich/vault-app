@@ -143,7 +143,7 @@ internal const val SYNC_FILE_LIMIT = 5 * 1024 * 1024
 internal fun needsSizeWarning(name: String, mime: String, size: Int): Boolean =
     size > SYNC_FILE_LIMIT && mime != "application/pdf" && !name.lowercase().endsWith(".pdf")
 
-private fun sizeLabel(bytes: Int): String = when {
+internal fun sizeLabel(bytes: Int): String = when {
     bytes >= 1024 * 1024 -> "${bytes / 1024 / 1024}MB"
     bytes >= 1024 -> "${bytes / 1024}KB"
     else -> "${bytes}B"

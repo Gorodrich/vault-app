@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ch.dri56.vault.data.api.ApiResult
@@ -32,11 +33,29 @@ internal fun failureText(r: ApiResult<*>): String? = when (r) {
 @OptIn(ExperimentalUuidApi::class)
 private fun newKey() = Uuid.random().toString()
 
-/** 発言に添付のパスを書き足す（Claude はパスを Read で読む。決定済み） */
+private const val ATTACH_HEAD = "\n\n📎 添付（Read で読める）:\n"
+private const val ATTACH_ONLY = "添付を見てほしい。"
+
+/** 送る前の添付（常時稼働機に置いたもの）と、画像のときの小さな絵 */
+class Attachment(val file: UploadResult, val thumb: ImageBitmap?)
+
+/** 発言に添付のパスを書き足す（Claude はパスを Read で読む。決定済み）。画面では splitAttachments で分ける */
 internal fun withAttachments(text: String, files: List<UploadResult>): String {
     if (files.isEmpty()) return text
-    val head = text.ifEmpty { "添付を見てほしい。" }
-    return head + "\n\n📎 添付（Read で読める）:\n" + files.joinToString("\n") { "- ${it.path}" }
+    val head = text.ifEmpty { ATTACH_ONLY }
+    return head + ATTACH_HEAD + files.joinToString("\n") { "- ${it.path}" }
+}
+
+/**
+ * withAttachments の逆: 発言を、本人の文と添付のパスに分ける（パスを文字のまま画面に出さないため）。
+ * 形が違えば（本人が似た文を書いただけなど）分けない。文なしで送ったときの既定の文は空にする
+ */
+internal fun splitAttachments(text: String): Pair<String, List<String>> {
+    val at = text.lastIndexOf(ATTACH_HEAD)
+    if (at < 0) return text to emptyList()
+    val lines = text.substring(at + ATTACH_HEAD.length).lines()
+    if (!lines.all { it.startsWith("- ") && it.contains("/uploads/") }) return text to emptyList()
+    return text.substring(0, at).let { if (it == ATTACH_ONLY) "" else it } to lines.map { it.removePrefix("- ") }
 }
 
 /** 相談タブの会話の一覧（要件 2節の相談タブ）。新しく話した順 */
@@ -78,9 +97,12 @@ class ChatViewModel(
     var input by mutableStateOf("")
 
     /** 送る前の添付（常時稼働機に置いたもの。送ったら発言に path を書く） */
-    val attachments = mutableStateListOf<UploadResult>()
-    var uploading by mutableStateOf(false)
+    val attachments = mutableStateListOf<Attachment>()
+
+    /** いま常時稼働機に置いている途中のファイル */
+    var uploadingFile by mutableStateOf<PickedFile?>(null)
         private set
+    val uploading: Boolean get() = uploadingFile != null
 
     /** 送り直すときに同じ Idempotency-Key を使う（応答だけが届かなかったとき、同じ発言が2回入らないように） */
     private var pending: Pair<String, String>? = null
@@ -148,13 +170,13 @@ class ChatViewModel(
 
     /** 添付を常時稼働機に置く（📎・共有から）。置けたら送る前の添付に並べる */
     fun attach(file: PickedFile) {
-        uploading = true
+        uploadingFile = file
         viewModelScope.launch {
             when (val r = api.upload(file)) {
-                is ApiResult.Ok -> { attachments.add(r.value); error = null }
+                is ApiResult.Ok -> { attachments.add(Attachment(r.value, file.thumb)); error = null }
                 else -> error = "添付を置けなかった: ${failureText(r)}"
             }
-            uploading = false
+            uploadingFile = null
         }
     }
 
@@ -162,7 +184,7 @@ class ChatViewModel(
         error = message
     }
 
-    fun removeAttachment(a: UploadResult) {
+    fun removeAttachment(a: Attachment) {
         attachments.remove(a)
     }
 
@@ -211,7 +233,7 @@ class ChatViewModel(
 
     fun send() {
         if (!canSend) return
-        val text = withAttachments(input.trim(), attachments.toList())
+        val text = withAttachments(input.trim(), attachments.map { it.file })
         val key = pending?.takeIf { it.first == text }?.second ?: newKey()
         pending = text to key
         sending = true
