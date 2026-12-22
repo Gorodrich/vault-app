@@ -60,18 +60,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
+import ch.dri56.vault.data.JST
 import ch.dri56.vault.data.api.ChatView
+import ch.dri56.vault.platform.textClip
 import ch.dri56.vault.ui.share.sizeLabel
 import ch.dri56.vault.ui.theme.AppIcons
+import ch.dri56.vault.ui.theme.added
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownTable
 import com.mikepenz.markdown.compose.elements.MarkdownTableHeader
@@ -80,7 +87,9 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.rememberMarkdownState
+import kotlin.time.Clock
 import kotlinx.coroutines.launch
+import kotlinx.datetime.toLocalDateTime
 
 /** 相談タブ: 会話の一覧（要件 2節の相談タブ）。右下の＋でタスクなしの会話を始める */
 @Composable
@@ -399,7 +408,7 @@ private fun gapBefore(prev: ChatItem?, item: ChatItem): Dp = when {
     prev == null -> 4.dp
     item is ChatItem.Mine -> 28.dp
     prev is ChatItem.Mine -> 14.dp
-    item.isWork && prev.isWork -> 0.dp
+    item.isWork && prev.isWork -> 6.dp
     else -> 10.dp
 }
 
@@ -459,7 +468,7 @@ private fun SentFile(name: String) {
 @Composable
 private fun ChatItemView(item: ChatItem) {
     when (item) {
-        is ChatItem.Mine -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        is ChatItem.Mine -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp),
@@ -470,10 +479,14 @@ private fun ChatItemView(item: ChatItem) {
                     item.files.forEach { SentFile(it) }
                 }
             }
+            item.at?.let { TimeText(it, Modifier.padding(top = 4.dp)) }
         }
-        is ChatItem.Reply -> ReplyView(item.text)
-        is ChatItem.Tool -> ToolView(item)
-        is ChatItem.Tools -> ToolsView(item)
+        is ChatItem.Reply -> Column {
+            ReplyView(item.text)
+            item.at?.let { ReplyFooter(it, item.text) }
+        }
+        is ChatItem.Tool -> WorkFrame { ToolView(item) }
+        is ChatItem.Tools -> WorkFrame { ToolsView(item) }
         is ChatItem.Note -> {
             val color = if (item.kind == NoteKind.Warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             Row {
@@ -511,6 +524,8 @@ private fun ReplyView(text: String) {
         bullet = t.bodyMedium,
         list = t.bodyMedium,
         table = t.bodySmall,
+        // 既定は bodyLarge の太字で、リンクだけ字が大きくなる。大きさは周りの文に合わせる
+        textLink = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)),
     )
     val dimens = markdownDimens(tableCellWidth = 80.dp, tableCellPadding = 8.dp)
     val components = markdownComponents(
@@ -530,6 +545,31 @@ private fun ReplyView(text: String) {
     )
     SelectionContainer {
         Markdown(state, typography = typography, dimens = dimens, components = components)
+    }
+}
+
+/** 会話の中の時刻（小さく薄く） */
+@Composable
+private fun TimeText(at: String, modifier: Modifier = Modifier) {
+    val today = Clock.System.now().toLocalDateTime(JST).date.toString()
+    Text(chatTime(at, today), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+}
+
+/** 返事の終わり: 時刻と、本文を Markdown のまま写すボタン（写したことは Android が画面の下に出す） */
+@Composable
+private fun ReplyFooter(at: String, text: String) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TimeText(at)
+        IconButton(onClick = { scope.launch { clipboard.setClipEntry(textClip(text)) } }) {
+            Icon(
+                AppIcons.ContentCopy,
+                contentDescription = "返事をコピー",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
@@ -556,11 +596,30 @@ private val ToolKind.icon: ImageVector get() = when (this) {
     ToolKind.Other -> AppIcons.Build
 }
 
-/** 作業の1行（ツール1件・まとめ）: 左に種類、右に開閉の印 */
+/** 作業の枠。会話の本文と見分けられるように囲む */
 @Composable
-private fun WorkRow(icon: ImageVector, label: String, open: Boolean, color: Color, maxLines: Int, onClick: () -> Unit) {
+private fun WorkFrame(content: @Composable () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) { Column { content() } }
+}
+
+/** 作業の1行（ツール1件・まとめ）: 左に種類、右に差分の行数と開閉の印 */
+@Composable
+private fun WorkRow(
+    icon: ImageVector,
+    label: String,
+    open: Boolean,
+    color: Color,
+    maxLines: Int,
+    counts: Pair<Int, Int>? = null,
+    onClick: () -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "閉じる" else "開く", onClick = onClick).padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "閉じる" else "開く", onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
@@ -572,6 +631,11 @@ private fun WorkRow(icon: ImageVector, label: String, open: Boolean, color: Colo
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
         )
+        counts?.let { (added, removed) ->
+            val style = MaterialTheme.typography.labelMedium
+            if (added > 0) Text("+$added", style = style, color = MaterialTheme.colorScheme.added, modifier = Modifier.padding(end = 6.dp))
+            if (removed > 0) Text("-$removed", style = style, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(end = 6.dp))
+        }
         Icon(if (open) AppIcons.ExpandMore else AppIcons.ChevronRight, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
     }
 }
@@ -580,11 +644,12 @@ private fun WorkRow(icon: ImageVector, label: String, open: Boolean, color: Colo
 @Composable
 private fun ToolsView(g: ChatItem.Tools) {
     var open by rememberSaveable(g.key) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth()) {
-        // 途中の失敗は Claude が立て直すことが多いので赤くしない（件数は出る。中の行は赤い）
-        WorkRow(AppIcons.Build, g.label, open, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) { open = !open }
-        if (open) Column(Modifier.padding(start = 16.dp)) {
-            g.tools.forEach { t -> key(t.key) { ToolView(t) } }
+    // 途中の失敗は Claude が立て直すことが多いので赤くしない（件数は出る。中の行は赤い）
+    WorkRow(AppIcons.Build, g.label, open, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) { open = !open }
+    if (open) g.tools.forEach { t ->
+        key(t.key) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ToolView(t)
         }
     }
 }
@@ -596,40 +661,32 @@ private fun ToolView(t: ChatItem.Tool) {
     var open by rememberSaveable(t.key) { mutableStateOf(t.diff != null) }
     var wholeDiff by rememberSaveable(t.key) { mutableStateOf(false) }
     val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-    Column(Modifier.fillMaxWidth()) {
-        val color = if (t.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-        WorkRow(t.kind.icon, t.label, open, color, maxLines = if (open) 3 else 1) { open = !open }
-        if (!open) return@Column
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-        ) {
-            SelectionContainer {
-                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (t.detail.isNotBlank()) Text(t.detail, style = mono)
-                    t.diff?.let { diff ->
-                        val shown = if (wholeDiff) diff else diffHead(diff)
-                        Column { shown.forEach { DiffRow(it, mono) } }
-                        if (shown.size < diff.size) DisableSelection {
-                            Text(
-                                "残り ${diff.size - shown.size} 行を開く",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.fillMaxWidth().clickable { wholeDiff = true }.padding(vertical = 10.dp),
-                            )
-                        }
-                    }
-                    // 書き換えは差分で足りるので、結果（「書き換えた」の知らせ）は失敗したときだけ出す
-                    val result = t.result?.takeIf { it.isNotBlank() && (t.diff == null || t.failed) }
-                    if (result != null) {
-                        Text("結果", style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            if (result.length > RESULT_SHOWN) result.take(RESULT_SHOWN) + "\n…（${result.length - RESULT_SHOWN}字を省いた）" else result,
-                            style = mono,
-                        )
-                    }
+    val color = if (t.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    val counts = remember(t.diff) { t.diff?.let(::diffCounts) }
+    WorkRow(t.kind.icon, t.label, open, color, maxLines = if (open) 3 else 1, counts = counts) { open = !open }
+    if (open) SelectionContainer {
+        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (t.detail.isNotBlank()) Text(t.detail, style = mono)
+            t.diff?.let { diff ->
+                val shown = if (wholeDiff) diff else diffHead(diff)
+                Column { shown.forEach { DiffRow(it, mono) } }
+                if (shown.size < diff.size) DisableSelection {
+                    Text(
+                        "残り ${diff.size - shown.size} 行を開く",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxWidth().clickable { wholeDiff = true }.padding(vertical = 10.dp),
+                    )
                 }
+            }
+            // 書き換えは差分で足りるので、結果（「書き換えた」の知らせ）は失敗したときだけ出す
+            val result = t.result?.takeIf { it.isNotBlank() && (t.diff == null || t.failed) }
+            if (result != null) {
+                Text("結果", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    if (result.length > RESULT_SHOWN) result.take(RESULT_SHOWN) + "\n…（${result.length - RESULT_SHOWN}字を省いた）" else result,
+                    style = mono,
+                )
             }
         }
     }

@@ -1,11 +1,13 @@
 package ch.dri56.vault.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 
 /** 明るい配色: 少し温かいオフホワイトの地に紺の文字、押すところは藍色。error は Material 3 の既定のまま */
 internal val LightColors = lightColorScheme(
@@ -76,6 +78,9 @@ internal val DarkColors = darkColorScheme(
     surfaceContainerHigh = Color(0xFF252C37),
     surfaceContainerHighest = Color(0xFF2E3642),
 )
+
+/** 差分で足した行の数の色（Material の配色に「足した」がないので足す。消したほうは error を使う） */
+internal val ColorScheme.added: Color get() = if (surface.luminance() < 0.5f) Color(0xFF7FD69A) else Color(0xFF1B6E3C)
 
 /** アプリ全体の見た目。明るい・暗いは端末の設定に合わせる。起動の瞬間の地の色は androidApp の res/values(-night)/colors.xml（そろえて変える） */
 @Composable

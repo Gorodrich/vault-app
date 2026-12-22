@@ -19,10 +19,10 @@ sealed interface ChatItem {
     val key: String
 
     /** 本人の発言。files は添付の名前（文だけなら空。添付だけなら text が空） */
-    data class Mine(override val key: String, val text: String, val files: List<String> = emptyList()) : ChatItem
+    data class Mine(override val key: String, val text: String, val files: List<String> = emptyList(), val at: String? = null) : ChatItem
 
-    /** Claude の本文 */
-    data class Reply(override val key: String, val text: String) : ChatItem
+    /** Claude の本文。at は返事の最後の本文にだけ入る（下に時刻とコピーを出す。途中の本文は null） */
+    data class Reply(override val key: String, val text: String, val at: String? = null) : ChatItem
 
     /**
      * ツールの呼び出し。label は畳んだときの1行（例「タスク.md を読んだ」）、detail は開いたときの入力、
@@ -72,21 +72,33 @@ private val TOOL_KEYS = listOf("file_path", "path", "command", "pattern", "skill
 fun chatItems(events: List<ChatEvent>): List<ChatItem> {
     val results = toolResults(events)
     return buildList {
+        var replyAt = ""   // 最後に本文が増えた時刻
         for (e in events) {
+            // 返事の区切り: 最後の本文に時刻を付ける
+            if (e.kind != "claude") closeReply(replyAt)
+            val before = size
             when (e.kind) {
-                "user" -> add(mineItem("${e.seq}", e.data.str("text").orEmpty()))
+                "user" -> add(mineItem("${e.seq}", e.data.str("text").orEmpty(), e.at))
                 "claude" -> claudeLine(e.seq, e.data, results, this)
                 "end" -> endNote(e)?.let(::add)
                 "remote" -> add(remoteNote(e))
             }
+            if (subList(before, size).any { it is ChatItem.Reply }) replyAt = e.at
         }
     }
 }
 
+/** 終わった返事の最後の本文に時刻を付ける（本人の発言まで戻って本文がなければ、何もしない） */
+private fun MutableList<ChatItem>.closeReply(at: String) {
+    val i = indexOfLast { it is ChatItem.Reply || it is ChatItem.Mine }
+    val reply = getOrNull(i) as? ChatItem.Reply ?: return
+    if (reply.at == null) this[i] = reply.copy(at = at)
+}
+
 /** 本人の発言（送ったままの文。添付のパスは名前にする） */
-internal fun mineItem(key: String, sent: String): ChatItem.Mine {
+internal fun mineItem(key: String, sent: String, at: String? = null): ChatItem.Mine {
     val (text, paths) = splitAttachments(sent)
-    return ChatItem.Mine(key, text, paths.map(::fileName))
+    return ChatItem.Mine(key, text, paths.map(::fileName), at)
 }
 
 /**
@@ -182,6 +194,9 @@ private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)
 /** 一覧に出す時刻（"2026-12-20T15:03:16+09:00" → "12-20 15:03"） */
 fun shortTime(iso: String): String = if (iso.length >= 16) iso.substring(5, 16).replace('T', ' ') else iso
 
+/** 会話の中の時刻: 今日なら「15:03」、ほかの日は「12-20 15:03」。today は日本時間の今日（YYYY-MM-DD） */
+fun chatTime(iso: String, today: String): String = if (iso.length >= 16 && iso.startsWith(today)) iso.substring(11, 16) else shortTime(iso)
+
 // ---------- ツールの呼び出し（要件 2節の相談タブ「ツールの呼び出し」） ----------
 
 private fun JsonObject.text(key: String): String = str(key).orEmpty()
@@ -252,6 +267,9 @@ data class DiffLine(val kind: DiffKind, val text: String)
 private const val DIFF_CONTEXT = 2
 /** これより行の多い差分は、最長共通部分列を取らずに「消した行 → 足した行」で出す（計算が重くならないように） */
 private const val DIFF_MAX_LINES = 600
+
+/** 足した行と消した行の数（「+12 -4」） */
+fun diffCounts(diff: List<DiffLine>): Pair<Int, Int> = diff.count { it.kind == DiffKind.Added } to diff.count { it.kind == DiffKind.Removed }
 
 /** 差分を最初に見せる行数。残りは「残り N 行を開く」で開く */
 const val DIFF_SHOWN = 10

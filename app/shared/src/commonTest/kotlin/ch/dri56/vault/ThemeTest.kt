@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import ch.dri56.vault.ui.theme.DarkColors
 import ch.dri56.vault.ui.theme.LightColors
+import ch.dri56.vault.ui.theme.added
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -25,6 +26,9 @@ class ThemeTest {
             "primary/surface" to (c.primary to c.surface),
             "primary/surfaceVariant" to (c.primary to c.surfaceVariant),
             "error/surface" to (c.error to c.surface),
+            "added/containerLow" to (c.added to c.surfaceContainerLow),
+            "error/containerLow" to (c.error to c.surfaceContainerLow),
+            "onSurfaceVariant/containerLow" to (c.onSurfaceVariant to c.surfaceContainerLow),
             "onPrimary/primary" to (c.onPrimary to c.primary),
             "onPrimaryContainer" to (c.onPrimaryContainer to c.primaryContainer),
             "onSecondaryContainer" to (c.onSecondaryContainer to c.secondaryContainer),

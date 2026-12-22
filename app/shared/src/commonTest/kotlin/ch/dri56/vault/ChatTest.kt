@@ -10,6 +10,8 @@ import ch.dri56.vault.ui.chat.shortTime
 import ch.dri56.vault.ui.chat.DiffKind
 import ch.dri56.vault.ui.chat.DiffLine
 import ch.dri56.vault.ui.chat.lineDiff
+import ch.dri56.vault.ui.chat.chatTime
+import ch.dri56.vault.ui.chat.diffCounts
 import ch.dri56.vault.ui.chat.diffHead
 import ch.dri56.vault.ui.chat.groupTools
 import ch.dri56.vault.ui.chat.splitAttachments
@@ -27,9 +29,10 @@ import kotlinx.serialization.json.jsonObject
 
 /** 相談の出力（server の chat_runner が保存する形。obsidian で本物の claude が出した行の並び）を画面の形にできるか */
 class ChatTest {
+    private val AT = "2026-12-20T15:04:00+09:00"
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun ev(seq: Int, kind: String, data: String) = ChatEvent(seq, kind, "2026-12-20T15:04:00+09:00", json.parseToJsonElement(data).jsonObject)
+    private fun ev(seq: Int, kind: String, data: String) = ChatEvent(seq, kind, AT, json.parseToJsonElement(data).jsonObject)
 
     @Test
     fun hidesSystemLinesAndShowsTextToolsAndNotes() {
@@ -52,12 +55,12 @@ class ChatTest {
         )
         assertEquals(
             listOf(
-                ChatItem.Mine("1", "相談したい"),
+                ChatItem.Mine("1", "相談したい", at = AT),
                 ChatItem.Reply("4-0", "読みます"),
                 ChatItem.Tool("4-1", "Read", ToolKind.Read, "タスク.md を読んだ", detail = "50_運用/タスク.md", result = "中身"),
                 ChatItem.Note("8", "フック（本文チェック・推測チェック）に止められたので、ここから書き直し", NoteKind.Retry),
-                ChatItem.Reply("9-0", "書き直した答え"),
-                ChatItem.Mine("12", "続き"),
+                ChatItem.Reply("9-0", "書き直した答え", at = AT),
+                ChatItem.Mine("12", "続き", at = AT),
                 ChatItem.Note("13", "返事を作れなかった（exit 1）", NoteKind.Warning),
             ),
             chatItems(events),
@@ -127,7 +130,7 @@ class ChatTest {
         val typed = "手順\n\n📎 添付（Read で読める）:\n- なし"
         assertEquals(typed to emptyList(), splitAttachments(typed))
         val mine = chatItems(listOf(ChatEvent(1, "user", "2026-12-20T15:04:00+09:00", JsonObject(mapOf("text" to JsonPrimitive(withAttachments("これ見て", listOf(a, b)))))))).single()
-        assertEquals(ChatItem.Mine("1", "これ見て", listOf("写真.png", "資料 1.pdf")), mine)
+        assertEquals(ChatItem.Mine("1", "これ見て", listOf("写真.png", "資料 1.pdf"), AT), mine)
     }
 
     @Test
@@ -144,10 +147,26 @@ class ChatTest {
     }
 
     @Test
+    fun onlyFinishedRepliesGetTime() {
+        fun text(seq: Int, at: String) = ev(seq, "claude", """{"type": "assistant", "message": {"content": [{"type": "text", "text": "t$seq"}]}}""").copy(at = at)
+        val running = listOf(ev(1, "user", """{"text": "q"}"""), text(2, "2026-12-20T15:05:00+09:00"), text(3, "2026-12-20T15:06:00+09:00"))
+        fun times(events: List<ChatEvent>) = chatItems(events).filterIsInstance<ChatItem.Reply>().map { it.at }
+        assertEquals(listOf<String?>(null, null), times(running))   // 作っている途中
+        // 終わったら最後の本文だけ。時刻は終わりの印ではなく、その本文のもの
+        assertEquals(listOf(null, "2026-12-20T15:06:00+09:00"), times(running + ev(4, "end", """{"status": "done"}""")))
+        // 本文のないまま失敗した2つ目の返事が、前の返事を書き換えない
+        val more = running + ev(4, "end", """{"status": "done"}""") + ev(5, "user", """{"text": "q2"}""") + ev(6, "end", """{"status": "error"}""")
+        assertEquals(listOf(null, "2026-12-20T15:06:00+09:00"), times(more))
+        assertEquals("15:06", chatTime("2026-12-20T15:06:00+09:00", "2026-12-20"))
+        assertEquals("12-20 15:06", chatTime("2026-12-20T15:06:00+09:00", "2026-12-21"))
+    }
+
+    @Test
     fun longDiffShowsHeadOnly() {
         fun lines(n: Int) = List(n) { DiffLine(DiffKind.Added, "l$it") }
         assertEquals(12, diffHead(lines(12)).size)
         assertEquals(10, diffHead(lines(13)).size)
+        assertEquals(2 to 1, diffCounts(lineDiff("a\nb", "a\nB\nc")))
     }
 
     @Test
