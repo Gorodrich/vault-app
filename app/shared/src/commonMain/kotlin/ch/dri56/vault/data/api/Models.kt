@@ -36,7 +36,13 @@ data class ApiStatus(
     /** API の側の活動日 */
     val today: String,
     @SerialName("vault_reachable") val vaultReachable: Boolean,
+    /** 常時稼働機の Claude Code のログインの終わり。読めなければ null */
+    @SerialName("claude_sign_in") val claudeSignIn: ClaudeSignIn? = null,
 )
+
+/** `claude auth status` の `Sign-in ends:` の後ろ（[text] はそのまま、[until] はかっこの中の時刻） */
+@Serializable
+data class ClaudeSignIn(val text: String = "", val until: String? = null)
 
 /** タスクの画面の形（triage.task_json）。待ちの一覧では wait_days も付く */
 @Serializable
