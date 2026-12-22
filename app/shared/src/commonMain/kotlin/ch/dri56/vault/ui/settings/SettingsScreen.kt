@@ -62,17 +62,13 @@ import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.ApiStatus
 import ch.dri56.vault.data.api.ClaudeSignIn
 import ch.dri56.vault.data.api.VaultApi
-import ch.dri56.vault.data.calendar.CalResult
-import ch.dri56.vault.data.calendar.CalendarEntry
-import ch.dri56.vault.data.calendar.GoogleCalendar
-import ch.dri56.vault.data.calendar.OWN_CALENDAR_NAME
-import ch.dri56.vault.data.calendar.defaultIds
+import ch.dri56.vault.data.api.CalendarEntry
+import ch.dri56.vault.data.api.OwnState
+import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.data.notify.parseHm
 import ch.dri56.vault.data.settings.DEFAULT_NIGHT_TIME
 import ch.dri56.vault.data.settings.SettingsRepository
-import ch.dri56.vault.platform.CALENDAR_OWN_SCOPES
-import ch.dri56.vault.platform.CalendarTokenResult
 import ch.dri56.vault.ui.parts.BackTopBar
 import ch.dri56.vault.ui.parts.GroupCard
 import ch.dri56.vault.ui.parts.StatusPill
@@ -83,6 +79,8 @@ import kotlin.time.Clock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
@@ -219,170 +217,140 @@ class ConnectionViewModel(
     }
 }
 
-/** 設定の「Google カレンダー」（要件 2「設定」・4.24）: つなぐ・タイムラインに出すカレンダーを選ぶ・外す */
-class CalendarSettingsViewModel(
-    private val settings: SettingsRepository,
-    private val calendar: GoogleCalendar,
-) : ViewModel() {
-    var on by mutableStateOf(false)
-        private set
-    var loaded by mutableStateOf(false)
+/** 設定の「Google カレンダー」（要件 2「設定」・4.48）: 予定を出すカレンダーを選ぶ・専用カレンダーを用意する。どちらも全部の端末で共通 */
+class CalendarSettingsViewModel(private val calendar: VaultCalendar) : ViewModel() {
+    /** API が Google につながっているか。null はまだ読めていない */
+    var connected by mutableStateOf<Boolean?>(null)
         private set
     var calendars by mutableStateOf<List<CalendarEntry>>(emptyList())
         private set
-    /** 選んでいるカレンダー（まだ選んでいなければ、メインと Google カレンダーで表示中のもの） */
     var chosen by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var own by mutableStateOf<OwnState?>(null)
         private set
     var message by mutableStateOf<String?>(null)
         private set
-    /** 同意をし直す必要がある（取り消された・スコープが足りない） */
-    var needsConsent by mutableStateOf(false)
+    var busy by mutableStateOf(false)
         private set
-    /** 専用カレンダー（3b）: 作ってあるか。null はまだ確かめていない */
-    var ownReady by mutableStateOf<Boolean?>(null)
-        private set
-    var ownMessage by mutableStateOf<String?>(null)
-        private set
+
+    /** API に通っている選択（送れなかったら、ここに戻す） */
+    private var saved: Set<String> = emptySet()
+    private val saving = Mutex()
 
     init {
+        load()
+    }
+
+    fun load() {
+        if (busy) return
+        busy = true
+        message = "読んでいます…"
         viewModelScope.launch {
-            on = settings.calendar.first().on
-            loaded = true
-            if (on) {
-                loadList()
-                checkOwn()
-            }
+            message = saving.withLock { fetch() }
+            busy = false
         }
     }
 
-    fun onConsent(r: CalendarTokenResult) {
-        when (r) {
-            is CalendarTokenResult.Ok -> viewModelScope.launch {
-                settings.setCalendarOn(true)
-                on = true
-                needsConsent = false
-                message = null
-                loadList()
-                checkOwn()
-            }
-            CalendarTokenResult.NeedsConsent -> message = "同意が取れなかった"
-            is CalendarTokenResult.Failed -> message = r.message
-        }
-    }
-
-    fun loadList() {
-        viewModelScope.launch {
-            message = "カレンダーの一覧を読んでいます…"
-            when (val r = calendar.calendars(refresh = true)) {
-                is CalResult.Ok -> {
-                    calendars = r.value
-                    chosen = settings.calendar.first().ids ?: defaultIds(r.value)
-                    message = null
-                }
-                CalResult.NeedsConsent -> { needsConsent = true; message = "Google の許可が外れている。つなぎ直す" }
-                is CalResult.Failed -> message = "読めない: ${r.message}"
-                CalResult.NotConnected -> message = null
+    /** 読み直す。出す文（なければ null）を返す */
+    private suspend fun fetch(): String? = when (val r = calendar.settings()) {
+        is ApiResult.Ok -> {
+            connected = r.value.state == "ok"
+            calendars = r.value.calendars
+            saved = r.value.calendars.filter { it.selected }.map { it.id }.toSet()
+            chosen = saved
+            own = r.value.own
+            when (r.value.state) {
+                "ok" -> null
+                "not_connected" -> "常時稼働機が Google につながっていない。つなぐと、どの端末でも予定が出る（手順は server/README.md）"
+                "needs_auth" -> "Google の許可が外れている。常時稼働機でつなぎ直す（手順は server/README.md）"
+                else -> "読めない: ${r.value.message}"
             }
         }
-    }
-
-    /** 覚えている専用カレンダーが Google 側にまだあるか（消されていたら覚えを消す） */
-    fun checkOwn() {
-        viewModelScope.launch {
-            if (settings.calendar.first().ownId == null) { ownReady = false; return@launch }
-            when (val r = calendar.checkOwnCalendar()) {
-                is CalResult.Ok -> { ownReady = true; ownMessage = null }
-                CalResult.NotConnected -> { ownReady = false; ownMessage = "専用カレンダーが見つからない（Google 側で消した？）。作り直せる" }
-                CalResult.NeedsConsent -> { ownReady = true; ownMessage = "専用カレンダーに書く許可が外れている。もう一度「作る」を押すと頼み直す" }
-                is CalResult.Failed -> { ownReady = true; ownMessage = "確かめられない: ${r.message}" }
-            }
-        }
-    }
-
-    /** 「専用カレンダーを作る」の同意の後。作ってあれば（許可を頼み直しただけなら）作らない */
-    fun onOwnConsent(r: CalendarTokenResult) {
-        when (r) {
-            is CalendarTokenResult.Ok -> viewModelScope.launch {
-                if (settings.calendar.first().ownId != null && calendar.checkOwnCalendar() is CalResult.Ok) {
-                    ownReady = true
-                    ownMessage = null
-                    return@launch
-                }
-                ownMessage = "作っています…"
-                when (val c = calendar.createOwnCalendar()) {
-                    is CalResult.Ok -> { ownReady = true; ownMessage = "作った。今日タブの「今日やる」の行の左の印を引っ張ると、タイムラインに置ける"; loadList() }
-                    CalResult.NeedsConsent -> ownMessage = "許可が足りない"
-                    is CalResult.Failed -> ownMessage = "作れなかった: ${c.message}"
-                    CalResult.NotConnected -> ownMessage = null
-                }
-            }
-            CalendarTokenResult.NeedsConsent -> ownMessage = "同意が取れなかった"
-            is CalendarTokenResult.Failed -> ownMessage = r.message
-        }
+        is ApiResult.Failure -> "読めない: ${r.message}"
+        is ApiResult.Conflict -> "読めない: ${r.message}"
+        ApiResult.NotConfigured -> "上の「接続」を入れて保存すると使える"
     }
 
     fun toggle(id: String) {
         chosen = if (id in chosen) chosen - id else chosen + id
-        val ids = chosen
-        viewModelScope.launch { settings.setCalendarIds(ids) }
+        viewModelScope.launch {
+            // 続けて押したときに順番が入れ替わらないよう1つずつ、そのときの選択を送る
+            saving.withLock {
+                val ids = chosen
+                if (ids == saved) return@withLock
+                val r = calendar.select(ids)
+                if (r is ApiResult.Ok) {
+                    saved = ids
+                    message = null
+                } else {
+                    chosen = saved
+                    message = "選択を保存できなかった: ${failText(r)}"
+                }
+            }
+        }
     }
 
-    fun disconnect() {
+    fun ensureOwn() {
+        if (busy) return
+        busy = true
+        message = "用意しています…"
         viewModelScope.launch {
-            settings.setCalendarOn(false)
-            on = false
-            calendars = emptyList()
-            chosen = emptySet()
-            message = "外した（予定を出さない）。Google 側の許可は、Google アカウントの「サードパーティのアプリとサービス」で外せる"
+            val r = calendar.ensureOwn()
+            message = if (r is ApiResult.Ok) {
+                saving.withLock { fetch() }
+                    ?: if (r.value.created) "作った。今日タブの「今日やる」の行の左の印を引っ張ると、タイムラインに置ける" else null
+            } else {
+                "用意できなかった: ${failText(r)}"
+            }
+            busy = false
         }
+    }
+
+    private fun failText(r: ApiResult<*>): String = when (r) {
+        is ApiResult.Failure -> r.message
+        is ApiResult.Conflict -> r.message
+        else -> "接続が入っていない"
     }
 }
 
 @Composable
 private fun CalendarSettings(container: AppContainer) {
-    val vm = viewModel { CalendarSettingsViewModel(container.settings, container.calendar) }
-    val consent = container.calendarAuth.rememberConsent(onResult = vm::onConsent)
-    val ownConsent = container.calendarAuth.rememberConsent(CALENDAR_OWN_SCOPES, onResult = vm::onOwnConsent)
-    if (!vm.loaded) return
-    SectionTitle("Google カレンダー", instant = vm.on)
+    val vm = viewModel { CalendarSettingsViewModel(container.calendar) }
+    SectionTitle("Google カレンダー", instant = vm.connected == true)
     GroupCard {
-        if (!vm.on || vm.needsConsent) CardPart {
-            Muted("予定を読むだけ（今日の要約の予定の数・日記の列）。カレンダーの一覧と予定を読む許可を頼む。")
-            Button(onClick = consent) { Text(if (vm.on) "つなぎ直す" else "Google カレンダーにつなぐ") }
-        }
-        if (vm.on) vm.calendars.forEach { c ->
-            val checked = c.id in vm.chosen
-            Row(
-                Modifier.fillMaxWidth()
-                    .toggleable(value = checked, role = Role.Checkbox, onValueChange = { vm.toggle(c.id) })
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = checked, onCheckedChange = null)
-                Text(c.name + if (c.primary) "（メイン）" else "", style = MaterialTheme.typography.bodyLarge)
+        if (vm.connected == true) {
+            CardPart { Muted("予定を出すカレンダー。どの端末でも同じ選択になる。") }
+            vm.calendars.forEach { c ->
+                val checked = c.id in vm.chosen
+                Row(
+                    Modifier.fillMaxWidth()
+                        .toggleable(value = checked, role = Role.Checkbox, enabled = !vm.busy, onValueChange = { vm.toggle(c.id) })
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = checked, onCheckedChange = null)
+                    Text(c.name + if (c.primary) "（メイン）" else "", style = MaterialTheme.typography.bodyLarge)
+                }
+                InsetDivider()
             }
-            InsetDivider()
-        }
-        // 専用カレンダー（3b。要件 4.26）: タイムラインのブロックはここにだけ書く
-        if (vm.on && !vm.needsConsent && (vm.ownReady != null || vm.ownMessage != null)) CardPart {
-            when (vm.ownReady) {
-                true -> Muted("作業ブロックは専用カレンダー「$OWN_CALENDAR_NAME」にだけ書き込む。")
-                false -> Muted("今日のタイムラインにタスクを置くための、このアプリだけが書くカレンダー「$OWN_CALENDAR_NAME」を作る。アプリが作ったカレンダーにだけ書く許可を足して頼む。")
-                null -> Unit
-            }
-            vm.ownMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            if (vm.ownReady == false || vm.ownMessage?.contains("許可") == true) {
-                Button(onClick = ownConsent) { Text("専用カレンダーを作る") }
+            // 専用カレンダー（要件 4.26）: タイムラインのブロックはここにだけ書く
+            vm.own?.let { own ->
+                CardPart {
+                    when (own.state) {
+                        "ok" -> Muted("作業ブロックは専用カレンダー「${own.name}」にだけ書き込む。")
+                        "no_calendar" -> {
+                            Muted("今日のタイムラインにタスクを置くための専用カレンダー「${own.name}」がない。")
+                            Button(onClick = vm::ensureOwn, enabled = !vm.busy) { Text("専用カレンダーを作る") }
+                        }
+                        else -> Text(own.message ?: "専用カレンダーを確かめられない", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
         vm.message?.let { CardPart { Text(it, style = MaterialTheme.typography.bodySmall) } }
-        if (vm.on) Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
-            TextButton(onClick = vm::loadList) { Text("一覧を読み直す") }
-            TextButton(
-                onClick = vm::disconnect,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-            ) { Text("外す") }
+        Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
+            TextButton(onClick = vm::load, enabled = !vm.busy) { Text("読み直す") }
         }
     }
 }

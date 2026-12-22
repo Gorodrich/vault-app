@@ -65,7 +65,7 @@ sealed interface ApiResult<out T> {
  * どの要求にも Cloudflare Access のサービストークンのヘッダ（CF-Access-Client-Id・CF-Access-Client-Secret）を付ける（3.1）。
  * エンジンは指定せず、androidMain の依存にある OkHttp が使われる（Ktor は依存にあるエンジンを自動で選ぶ）。
  */
-class VaultApi internal constructor(private val settings: SettingsRepository) : ChatApi {
+class VaultApi internal constructor(private val settings: SettingsRepository) : ChatApi, CalendarApi {
     // API が項目を足しても、アプリが古いままで読めるようにする
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -148,6 +148,34 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
     /** DELETE /v1/tasks/{id}/unwait-candidate（待ちを外す候補を退ける。待ちは続く） */
     suspend fun deleteUnwaitCandidate(id: String, key: String): ApiResult<TaskView?> =
         write<Unit?, TaskResponse>(HttpMethod.Delete, "/v1/tasks/$id/unwait-candidate", null, key).map { it.task }
+
+    // ---------- 予定と作業ブロック（要件 4.48）。オンラインのときだけ使う（送信待ちには入れない） ----------
+
+    /** GET /v1/calendar（つながっているか、カレンダーの一覧と選択、専用カレンダー） */
+    override suspend fun calendarSettings(): ApiResult<CalendarSettingsResponse> = get("/v1/calendar")
+
+    /** PUT /v1/calendar/selection（予定を出すカレンダー。全部の端末で共通） */
+    override suspend fun putCalendarSelection(ids: List<String>, key: String): ApiResult<Unit> =
+        write<SelectionBody, Unit>(HttpMethod.Put, "/v1/calendar/selection", SelectionBody(ids), key)
+
+    /** POST /v1/calendar/own（専用カレンダーを用意する。もうあればそれを使う） */
+    override suspend fun ensureOwnCalendar(key: String): ApiResult<OwnCalendarResponse> =
+        write<Unit?, OwnCalendarResponse>(HttpMethod.Post, "/v1/calendar/own", null, key)
+
+    /** GET /v1/days/{date}/calendar（予定とブロック） */
+    override suspend fun dayCalendar(date: LocalDate): ApiResult<DayCalendarResponse> = get("/v1/days/$date/calendar")
+
+    /** POST /v1/days/{date}/blocks（タスクを時間に置く） */
+    override suspend fun postBlock(date: LocalDate, body: BlockBody, key: String): ApiResult<BlockResponse> =
+        write(HttpMethod.Post, "/v1/days/$date/blocks", body, key)
+
+    /** PATCH /v1/blocks/{id}（動かす・長さを変える） */
+    override suspend fun patchBlock(eventId: String, body: SpanBody, key: String): ApiResult<BlockResponse> =
+        write(HttpMethod.Patch, "/v1/blocks/${eventId.encodeURLPathPart()}", body, key)
+
+    /** DELETE /v1/blocks/{id}（タイムラインから外す） */
+    override suspend fun deleteBlock(eventId: String, key: String): ApiResult<Unit> =
+        write<Unit?, Unit>(HttpMethod.Delete, "/v1/blocks/${eventId.encodeURLPathPart()}", null, key)
 
     // ---------- 相談（要件 2節の相談タブ・4.17）。オンラインのときだけ使う（送信待ちには入れない） ----------
 

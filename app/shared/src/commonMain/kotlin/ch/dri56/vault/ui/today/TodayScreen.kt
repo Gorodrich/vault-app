@@ -80,7 +80,7 @@ import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.calendar.Block
 import ch.dri56.vault.data.calendar.CalEvent
 import ch.dri56.vault.data.calendar.CalResult
-import ch.dri56.vault.data.calendar.GoogleCalendar
+import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
@@ -127,7 +127,7 @@ class TodayViewModel(
     private val api: VaultApi,
     private val sender: OpSender,
     private val days: DayClock,
-    private val calendar: GoogleCalendar,
+    private val calendar: VaultCalendar,
     private val reminder: BlockReminder,
 ) : ViewModel() {
     var day by mutableStateOf(days.today())
@@ -135,7 +135,7 @@ class TodayViewModel(
     var summary by mutableStateOf<SummaryState>(SummaryState.Loading)
         private set
     private var job: Job? = null
-    /** 今日の予定（Google カレンダー。つないでいなければ NotConnected） */
+    /** 今日の予定（Google カレンダー。API がつながっていなければ NotConnected） */
     var events by mutableStateOf<CalResult<List<CalEvent>>?>(null)
         private set
     private var calendarJob: Job? = null
@@ -195,7 +195,7 @@ class TodayViewModel(
 
     private fun calendarFailed(what: String, r: CalResult<*>) {
         noteMessage = when (r) {
-            CalResult.NeedsConsent -> "$what: Google の許可が足りない（設定でつなぎ直す）"
+            CalResult.NeedsConsent -> "$what: Google の許可が外れている（常時稼働機でつなぎ直す）"
             CalResult.NotConnected -> "$what: 専用カレンダーがない（設定で作る）"
             is CalResult.Failed -> "$what: ${r.message}"
             is CalResult.Ok -> null
@@ -209,7 +209,7 @@ class TodayViewModel(
         val temp = Block("tmp-${task.id}", task.id, task.title, start, end)
         setBlocks { it + temp }
         viewModelScope.launch {
-            when (val r = calendar.placeBlock(task.id, task.title, start, end)) {
+            when (val r = calendar.placeBlock(day, task.id, start, end)) {
                 is CalResult.Ok -> setBlocks { l -> l.map { if (it.eventId == temp.eventId) r.value else it } }
                 else -> {
                     setBlocks { l -> l.filter { it.eventId != temp.eventId } }
@@ -261,7 +261,11 @@ class TodayViewModel(
             day = d
             calendarJob?.cancel()
             calendarJob = launch {
-                val b = launch { blocks = calendar.blocks(d) }
+                val b = launch {
+                    val r = calendar.day(d)
+                    events = r.events
+                    blocks = r.blocks
+                }
                 val lg = launch {
                     // 送り終えたものだけ、台帳の状態に任せる（ほかで戻されたら薄いのも戻る）。送信待ちのものは薄いまま持つ
                     val sent = if (sender.pendingCount.first() == 0) doneTasks.keys.toSet() else emptySet()
@@ -270,8 +274,9 @@ class TodayViewModel(
                         sent.forEach { doneTasks -= it }
                     }
                 }
-                launch { b.join(); lg.join(); resync() }
-                events = calendar.events(d)
+                b.join()
+                lg.join()
+                resync()
             }
             summary = when (val r = api.daySummary(d)) {
                 is ApiResult.Ok -> {
@@ -743,7 +748,7 @@ private fun MorningBanner(onClick: () -> Unit, modifier: Modifier = Modifier) {
 internal fun calendarText(r: CalResult<List<CalEvent>>?): String? = when (r) {
     null, CalResult.NotConnected -> null
     is CalResult.Ok -> "予定 ${r.value.size}"
-    CalResult.NeedsConsent -> "予定 ?（設定でつなぎ直す）"
+    CalResult.NeedsConsent -> "予定 ?（Google の許可が外れている）"
     is CalResult.Failed -> "予定 ?"
 }
 

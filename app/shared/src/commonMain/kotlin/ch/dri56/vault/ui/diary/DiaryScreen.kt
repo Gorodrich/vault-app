@@ -79,7 +79,7 @@ import ch.dri56.vault.data.api.Habits
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.calendar.CalEvent
 import ch.dri56.vault.data.calendar.CalResult
-import ch.dri56.vault.data.calendar.GoogleCalendar
+import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.ui.MarkdownText
@@ -117,7 +117,7 @@ class DiaryViewModel(
     private val api: VaultApi,
     private val sender: OpSender,
     private val days: DayClock,
-    private val calendar: GoogleCalendar,
+    private val calendar: VaultCalendar,
 ) : ViewModel() {
     var today by mutableStateOf(days.today())
         private set
@@ -144,10 +144,10 @@ class DiaryViewModel(
     fun load(day: LocalDate) {
         if (states[day] !is DiaryState.Loaded) states[day] = DiaryState.Loading
         viewModelScope.launch {
-            when (val r = calendar.events(day)) {
+            when (val r = calendar.day(day).events) {
                 is CalResult.Ok -> { events[day] = r.value; calendarNote -= day }
                 CalResult.NotConnected -> { events -= day; calendarNote -= day }
-                CalResult.NeedsConsent -> calendarNote[day] = "予定を読めない（設定で Google カレンダーをつなぎ直す）"
+                CalResult.NeedsConsent -> calendarNote[day] = "予定を読めない（Google の許可が外れている。常時稼働機でつなぎ直す）"
                 is CalResult.Failed -> calendarNote[day] = "予定を読めない: ${r.message}"
             }
         }

@@ -57,7 +57,7 @@ import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.calendar.Block
 import ch.dri56.vault.data.calendar.CalResult
-import ch.dri56.vault.data.calendar.GoogleCalendar
+import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.ui.chat.shortTime
@@ -79,7 +79,7 @@ class TaskDetailViewModel(
     private val sender: OpSender,
     val id: String,
     days: DayClock,
-    private val calendar: GoogleCalendar,
+    private val calendar: VaultCalendar,
 ) : ViewModel() {
     val today: LocalDate = days.today()
     /** 今日のタイムラインのこのタスクのブロック（要件 4.26。あれば「タイムラインから外す」を出す） */
@@ -98,7 +98,7 @@ class TaskDetailViewModel(
     init {
         load()
         viewModelScope.launch {
-            block = (calendar.blocks(today) as? CalResult.Ok)?.value?.firstOrNull { it.taskId == id }
+            block = (calendar.day(today).blocks as? CalResult.Ok)?.value?.firstOrNull { it.taskId == id }
         }
     }
 
@@ -109,7 +109,7 @@ class TaskDetailViewModel(
         viewModelScope.launch {
             message = when (val r = calendar.removeBlock(b.eventId)) {
                 is CalResult.Ok -> { block = null; "タイムラインから外した（帯に戻る）" }
-                CalResult.NeedsConsent -> "外せなかった: Google の許可が足りない（設定でつなぎ直す）"
+                CalResult.NeedsConsent -> "外せなかった: Google の許可が外れている（常時稼働機でつなぎ直す）"
                 CalResult.NotConnected -> "外せなかった: 専用カレンダーがない"
                 is CalResult.Failed -> "外せなかった: ${r.message}"
             }

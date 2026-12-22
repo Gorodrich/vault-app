@@ -3,12 +3,11 @@ package ch.dri56.vault
 import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.VaultApi
-import ch.dri56.vault.data.calendar.GoogleCalendar
+import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.db.VaultDatabase
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.platform.BlockAlarms
-import ch.dri56.vault.platform.CalendarAuth
 import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.OutboxScheduler
@@ -31,8 +30,6 @@ class AppContainer internal constructor(
     outboxScheduler: OutboxScheduler,
     /** ファイルを選ぶ画面（添付の 📎）。androidApp が渡す */
     val filePicker: FilePicker,
-    /** Google の認可（Google カレンダー）。androidApp が渡す */
-    val calendarAuth: CalendarAuth,
     /** 作業ブロックの開始の通知（AlarmManager）。androidApp が渡す */
     val blockAlarms: BlockAlarms,
 ) {
@@ -44,8 +41,8 @@ class AppContainer internal constructor(
 
     internal val api = VaultApi(settings)
 
-    /** Google カレンダー（端末から直接読む。要件 4.24） */
-    internal val calendar = GoogleCalendar(calendarAuth, settings)
+    /** 予定と作業ブロック（API を通す。要件 4.48） */
+    internal val calendar = VaultCalendar(api, settings::legacyCalendarIds, settings::clearLegacyCalendar)
 
     /** 作業ブロックの開始の通知の予約（要件 4.28） */
     internal val reminder = BlockReminder(settings, blockAlarms)
