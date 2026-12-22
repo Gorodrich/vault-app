@@ -65,6 +65,41 @@ internal fun StatusPill(
     }
 }
 
+/** 期限・プロジェクトなどの札（押せない） */
+@Composable
+internal fun FactChip(
+    text: String,
+    icon: ImageVector? = null,
+    container: Color = MaterialTheme.colorScheme.card,
+    content: Color = MaterialTheme.colorScheme.onSurface,
+    border: Boolean = true,
+) {
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = RoundedCornerShape(8.dp),
+        border = if (border) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 小さなアイコンと控えめな1行（待ち・開始日などの補足） */
+@Composable
+internal fun IconText(icon: ImageVector?, text: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        icon?.let { Icon(it, contentDescription = null, tint = color, modifier = Modifier.size(16.dp)) }
+        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+    }
+}
+
 /** 戻る画面の上の段: 戻る・題・右端の操作 */
 @Composable
 internal fun BackTopBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {

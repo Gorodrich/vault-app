@@ -1,6 +1,5 @@
 package ch.dri56.vault.ui.task
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,10 +42,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -65,6 +62,7 @@ import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.ui.chat.shortTime
 import ch.dri56.vault.ui.parts.BackTopBar
+import ch.dri56.vault.ui.parts.FactChip
 import ch.dri56.vault.ui.parts.GroupCard
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.parts.isOverdue
@@ -370,32 +368,6 @@ private fun Header(t: TaskView, open: Boolean, today: LocalDate) {
             (listOfNotNull(t.group) + t.tags).forEach {
                 FactChip(it, container = colors.surfaceContainerHigh, content = colors.onSurfaceVariant, border = false)
             }
-        }
-    }
-}
-
-/** 期限・プロジェクトなどの札（押せない） */
-@Composable
-private fun FactChip(
-    text: String,
-    icon: ImageVector? = null,
-    container: Color = MaterialTheme.colorScheme.card,
-    content: Color = MaterialTheme.colorScheme.onSurface,
-    border: Boolean = true,
-) {
-    Surface(
-        color = container,
-        contentColor = content,
-        shape = RoundedCornerShape(8.dp),
-        border = if (border) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(16.dp)) }
-            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
