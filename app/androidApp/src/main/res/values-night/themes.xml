@@ -3,4 +3,11 @@
     <style name="Theme.Vault" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
     </style>
+    <!-- 共有の受け口: 後ろの元のアプリが見えるように、地を透明にする（暗くするのはシートの側） -->
+    <style name="Theme.Vault.Share">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

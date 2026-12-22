@@ -25,7 +25,6 @@ import ch.dri56.vault.ui.diary.DiaryScreen
 import ch.dri56.vault.ui.projects.ProjectDetailScreen
 import ch.dri56.vault.ui.projects.ProjectsScreen
 import ch.dri56.vault.ui.settings.ConnectionSettingsScreen
-import ch.dri56.vault.ui.share.ShareScreen
 import ch.dri56.vault.ui.task.TaskDetailScreen
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.VaultTheme
@@ -47,8 +46,6 @@ import kotlinx.serialization.Serializable
 @Serializable data class ProjectRoute(val name: String)
 /** 1つの会話（チャット）。id が null なら新しい会話（taskId があればタスクから始めた相談） */
 @Serializable data class ChatThreadRoute(val id: String? = null, val taskId: String? = null, val fromShare: Boolean = false, val draft: String? = null)
-/** 共有の受け口（ほかのアプリの「共有」から） */
-@Serializable object ShareRoute
 
 private data class Tab(val label: String, val icon: ImageVector, val route: Any)
 
@@ -59,9 +56,9 @@ private val tabs = listOf(
     Tab("相談", AppIcons.Chat, ChatRoute),
 )
 
-/** onShareFinished: 共有の受け口を終えたとき（共有から開いた画面なら閉じて、共有した元のアプリに戻る。MainActivity） */
+/** [fromShare] なら、共有で受け取ったものを入れた新しい相談から始める（戻ると [onExit] で閉じ、共有した元のアプリに戻る） */
 @Composable
-fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
+fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit = {}) {
     VaultTheme {
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
@@ -77,18 +74,8 @@ fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
                 }
             }
         }
-        // 共有で受け取ったら、共有の受け口を開く
-        LaunchedEffect(Unit) {
-            container.pendingShare.collect { share ->
-                val dest = navController.currentDestination
-                if (share != null && dest?.hasRoute(ShareRoute::class) != true && dest?.hasRoute(ChatThreadRoute::class) != true) {
-                    navController.navigate(ShareRoute)
-                }
-            }
-        }
-
         // 全画面の流れ（朝の振り分け）・設定・詳細の画面では、下のタブを隠す
-        val fullScreen = listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class, ChatThreadRoute::class, ShareRoute::class).any { current?.hasRoute(it) == true }
+        val fullScreen = listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class, ChatThreadRoute::class).any { current?.hasRoute(it) == true }
         Scaffold(
             bottomBar = {
                 if (!fullScreen) NavigationBar {
@@ -112,7 +99,7 @@ fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
         ) { padding ->
             NavHost(
                 navController = navController,
-                startDestination = TodayRoute,
+                startDestination = if (fromShare) ChatThreadRoute(fromShare = true) else TodayRoute,
                 // 下のタブ・画面の端の分は取ったと伝える（キーボードを出したとき、imePadding が二重に空けないように）
                 modifier = Modifier.padding(padding).consumeWindowInsets(padding),
             ) {
@@ -176,17 +163,9 @@ fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
                 }
                 composable<ChatThreadRoute> { entry ->
                     val route = entry.toRoute<ChatThreadRoute>()
-                    ChatScreen(container, route.id, route.taskId, route.fromShare, route.draft, onBack = { navController.popBackStack() })
-                }
-                composable<ShareRoute> {
-                    ShareScreen(
-                        container,
-                        onConsult = { navController.navigate(ChatThreadRoute(fromShare = true)) },
-                        onFinished = {
-                            navController.popBackStack()
-                            onShareFinished()
-                        },
-                    )
+                    ChatScreen(container, route.id, route.taskId, route.fromShare, route.draft, onBack = {
+                        if (navController.previousBackStackEntry == null) onExit() else navController.popBackStack()
+                    })
                 }
             }
         }

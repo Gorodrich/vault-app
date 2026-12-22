@@ -39,7 +39,7 @@ class AppContainer internal constructor(
     /** 夜の締めの声かけの通知から開いた。MainActivity が true にし、App が夜の締めを開いて false に戻す */
     val pendingOpenNight = MutableStateFlow(false)
 
-    /** ほかのアプリの「共有」から受け取ったもの。MainActivity が入れ、共有の受け口（ui/share/）が取り出す */
+    /** ほかのアプリの「共有」から受け取ったもの。共有の受け口の「相談する」で入れ、新しい相談の画面が取り出す */
     val pendingShare = MutableStateFlow<SharedContent?>(null)
 
     internal val api = VaultApi(settings)

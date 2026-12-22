@@ -21,7 +21,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- 共有の受け口（要件 2節）: ほかのアプリの「共有」で、文字もファイルも受ける -->
+        </activity>
+        <!-- 共有の受け口（要件 2節・4.45）: ほかのアプリの「共有」で、文字もファイルも受ける。
+             taskAffinity を空にして、開いているこのアプリの上ではなく、共有した元のアプリの上に出す -->
+        <activity
+            android:name=".ShareActivity"
+            android:theme="@style/Theme.Vault.Share"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|fontScale|keyboard|keyboardHidden|navigation"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
