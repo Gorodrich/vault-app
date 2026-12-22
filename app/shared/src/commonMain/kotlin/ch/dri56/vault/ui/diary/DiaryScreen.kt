@@ -1,6 +1,39 @@
 package ch.dri56.vault.ui.diary
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import ch.dri56.vault.ui.MarkdownText
+import ch.dri56.vault.ui.noteBody
+import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.NoteInputBar
+import ch.dri56.vault.ui.parts.StatusPill
+import ch.dri56.vault.ui.theme.AppIcons
+import ch.dri56.vault.ui.theme.card
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +46,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -24,7 +56,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -43,7 +74,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -205,21 +235,35 @@ fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
 
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }, enabled = pager.currentPage > 0) { Text("◀") }
-                Text(
-                    dayTitle(shown) + if (shown == today) " 今日" else "",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f).clickable(onClickLabel = "日付を選ぶ") { picking = true },
-                )
-                TextButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }, enabled = pager.currentPage < DAYS_BACK) { Text("▶") }
+                IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }, enabled = pager.currentPage > 0) {
+                    Icon(AppIcons.ChevronLeft, contentDescription = "前の日")
+                }
+                Row(
+                    Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "日付を選ぶ") { picking = true },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(dayTitle(shown), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    if (shown == today) {
+                        StatusPill("今日", container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer)
+                    } else {
+                        Icon(AppIcons.CalendarToday, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    }
+                }
+                IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }, enabled = pager.currentPage < DAYS_BACK) {
+                    Icon(AppIcons.ChevronRight, contentDescription = "次の日")
+                }
             }
-            HorizontalPager(pager, modifier = Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 0) { page ->
+            HorizontalPager(pager, pageSpacing = 16.dp, modifier = Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 0) { page ->
                 val day = dayOf(page)
                 LaunchedEffect(day) { vm.ensure(day) }
-                DiaryPage(vm, day, vm.states[day] ?: DiaryState.Loading, onOpenTask)
+                DiaryPage(vm, day, day == today, vm.states[day] ?: DiaryState.Loading, onOpenTask)
             }
-            vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            if (shown == today) NoteInput(vm)
+            Column(Modifier.fillMaxWidth().imePadding()) {
+                vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, top = 8.dp)) }
+                // 一言は今日の日付のときだけ。今日タブのものと同じく「## 手動」欄に HH:MM 本文 で足す
+                if (shown == today) NoteInputBar(vm.note, vm::sendNote, Modifier.padding(top = 8.dp))
+            }
         }
 
         if (picking) {
@@ -252,7 +296,7 @@ fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
 }
 
 @Composable
-private fun DiaryPage(vm: DiaryViewModel, day: LocalDate, state: DiaryState, onOpenTask: (String) -> Unit) {
+private fun DiaryPage(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, state: DiaryState, onOpenTask: (String) -> Unit) {
     when (state) {
         DiaryState.Loading -> Text("読み込み中…", modifier = Modifier.padding(top = 8.dp))
         DiaryState.NotConfigured -> Text("API につながっていない。今日タブの右上の設定で接続を入れる", modifier = Modifier.padding(top = 8.dp))
@@ -260,68 +304,156 @@ private fun DiaryPage(vm: DiaryViewModel, day: LocalDate, state: DiaryState, onO
             Text(state.message)
             TextButton(onClick = { vm.load(day) }) { Text("再読み込み") }
         }
-        is DiaryState.Loaded -> DiaryContent(vm, day, state.diary, onOpenTask)
+        is DiaryState.Loaded -> DiaryContent(vm, day, isToday, state.diary, onOpenTask)
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, d: DiaryResponse, onOpenTask: (String) -> Unit) {
+private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d: DiaryResponse, onOpenTask: (String) -> Unit) {
     var editing by remember(day) { mutableStateOf<DiaryNote?>(null) }
-    var aiOpen by remember(day) { mutableStateOf(false) }
+    // 今日のまだ入れていない値があるときだけ開いて出す。入れている途中で勝手に畳まないよう、決めるのは開いたときの1回
+    var habitsOpen by remember(day) { mutableStateOf(isToday && !habitsEntered(d.habits)) }
     val dayEvents = vm.events[day].orEmpty()
     val items = remember(d, dayEvents) { buildTimeline(d, dayEvents) }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item { HabitsBlock(vm, day, d.habits) }
-        // AI の日記（diary スキルが書いた「## 日記」欄）。できていれば一番上に畳んで置く
-        if (d.diary.isNotBlank()) item {
-            Column(Modifier.fillMaxWidth().clickable { aiOpen = !aiOpen }.padding(vertical = 8.dp)) {
-                Text((if (aiOpen) "▾ " else "▸ ") + "日記" + if (d.summary.isNotBlank()) "　${d.summary}" else "",
-                    style = MaterialTheme.typography.titleSmall, maxLines = if (aiOpen) 3 else 1)
-                if (aiOpen) Text(d.diary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-            }
-            HorizontalDivider()
-        }
-        vm.calendarNote[day]?.let { note -> item { Text(note, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp)) } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
+        item { HabitsCard(vm, day, d.habits, isToday, habitsOpen, onToggle = { habitsOpen = !habitsOpen }) }
+        // テンプレートの説明のコメントだけの欄は、まだ書かれていないのと同じ
+        val diary = noteBody(d.diary)
+        if (diary.isNotEmpty()) item { AiDiaryCard(d.summary, diary) }
+        vm.calendarNote[day]?.let { note -> item { Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp)) } }
+        item { Spacer(Modifier.height(12.dp)) }
         if (items.isEmpty()) item {
-            Text(if (d.exists) "まだ何もない" else "この日の日次ノートはない", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            Text(if (d.exists) "まだ何もない" else "この日の日次ノートはない", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        items(items) { item ->
+        itemsIndexed(items) { i, item ->
+            val first = i == 0
+            val last = i == items.lastIndex
             when (item) {
-                is DiaryItem.Note -> NoteRow(item.note, onLongClick = { editing = item.note })
-                is DiaryItem.Auto -> Row(
-                    Modifier.fillMaxWidth().alpha(0.6f)
-                        .then(if (item.taskId != null) Modifier.clickable { onOpenTask(item.taskId) } else Modifier)
-                        .padding(vertical = 6.dp),
-                ) {
-                    Text(item.time ?: "--:--", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(48.dp))
-                    Text("${item.mark} ${item.text}", style = MaterialTheme.typography.bodyMedium)
-                }
+                is DiaryItem.Note -> NoteRow(item.note, first, last, onLongClick = { editing = item.note })
+                is DiaryItem.Auto -> AutoRow(item, first, last, onOpenTask)
             }
-        }
-        if (d.notes.isNotEmpty()) item {
-            Text("一言は長押しで直す・消す", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 8.dp))
         }
     }
     editing?.let { n -> NoteEditDialog(vm, day, n, onDismiss = { editing = null }) }
 }
 
+/** AI の日記（diary スキルが書いた「## 日記」欄）。読むだけ。長ければ途中まで見せて、押すと全部開く */
+@Composable
+private fun AiDiaryCard(summary: String, diary: String) {
+    var open by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val long = open || scroll.maxValue in 1 until Int.MAX_VALUE
+    GroupCard(Modifier.padding(top = 12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(AppIcons.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(end = 8.dp).size(18.dp))
+            Text("AI の日記", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            if (summary.isNotBlank()) {
+                Text(summary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+            }
+            // 高さを切るためだけの scroll（指では動かさない。はみ出しているかは maxValue で分かる）
+            Box(if (open) Modifier else Modifier.heightIn(max = 220.dp).verticalScroll(scroll, enabled = false)) { MarkdownText(diary) }
+        }
+        if (long) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 44.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(if (open) "畳む" else "全文を読む", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Icon(if (open) AppIcons.ExpandLess else AppIcons.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+/** 列の1行の形: 左に時刻、縦の線と点、右に中身。[center] は、行の上端から時刻と点の中心まで */
+@Composable
+private fun TimelineRow(
+    time: String,
+    center: Dp,
+    dot: Color,
+    dotRadius: Dp,
+    first: Boolean,
+    last: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    val timeStyle = MaterialTheme.typography.labelMedium
+    // 端末の字の大きさで幅が変わるので測る
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val timeWidth = remember(measurer, density, timeStyle) { with(density) { measurer.measure("00:00", timeStyle).size.width.toDp() } + 2.dp }
+    val halfTime = with(LocalDensity.current) { timeStyle.lineHeight.toDp() } / 2
+    Row(
+        modifier.fillMaxWidth().drawBehind {
+            val x = (timeWidth + 10.dp).toPx()
+            val y = center.toPx()
+            drawLine(line, Offset(x, if (first) y else 0f), Offset(x, if (last) y else size.height), 1.5.dp.toPx())
+            drawCircle(dot, dotRadius.toPx(), Offset(x, y))
+        },
+    ) {
+        Text(time, style = timeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, modifier = Modifier.width(timeWidth).padding(top = center - halfTime))
+        Box(Modifier.weight(1f).padding(start = 24.dp)) { content() }
+    }
+}
+
+/** 自動の記録: 小さな灰色の点と、控えめな1行。済ませたタスクは押すと詳細 */
+@Composable
+private fun AutoRow(item: DiaryItem.Auto, first: Boolean, last: Boolean, onOpenTask: (String) -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val style = MaterialTheme.typography.bodyMedium
+    val half = with(LocalDensity.current) { style.lineHeight.toDp() } / 2
+    TimelineRow(
+        item.time ?: "--:--", 8.dp + half, MaterialTheme.colorScheme.outline, 3.dp, first, last,
+        if (item.taskId != null) Modifier.clickable(onClickLabel = "タスクの詳細を開く") { onOpenTask(item.taskId) } else Modifier,
+    ) {
+        Row(Modifier.padding(vertical = 8.dp)) {
+            val (icon, label) = when (item.kind) {
+                AutoKind.Wake -> AppIcons.Sunny to null
+                AutoKind.Bedtime -> AppIcons.DarkMode to null
+                AutoKind.Done -> AppIcons.Check to "済ませたタスク"
+                AutoKind.Event -> AppIcons.CalendarToday to "予定"
+            }
+            Icon(icon, contentDescription = label, tint = muted, modifier = Modifier.padding(top = half - 9.dp, end = 8.dp).size(18.dp))
+            Text(item.text, style = style, color = muted)
+        }
+    }
+}
+
+/** 一言: 藍色の点とカード。習慣の値の訂正の行（API が足した「訂正: 気分 4」など）は、枠なしで小さく薄く出す。どちらも長押しで直す・消す */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NoteRow(n: DiaryNote, onLongClick: () -> Unit) {
-    // 習慣の値の訂正の行（API が足した「訂正: 気分 4」など）は薄く小さく出す。長押しで消せる（試験の片付けもここで）
-    val fix = isHabitFix(n)
-    Row(
-        Modifier.fillMaxWidth()
-            .alpha(if (fix) 0.5f else 1f)
-            .combinedClickable(onClick = {}, onLongClick = onLongClick, onLongClickLabel = "直す・消す")
-            .padding(vertical = if (fix) 4.dp else 8.dp),
-    ) {
-        Text(n.time ?: "", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(48.dp))
-        Column(Modifier.weight(1f)) {
-            if (fix) Text(n.text, style = MaterialTheme.typography.bodySmall)
-            else Text(n.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            if (n.processed) Text("日記に反映済み", style = MaterialTheme.typography.labelSmall, modifier = Modifier.alpha(0.6f))
+private fun NoteRow(n: DiaryNote, first: Boolean, last: Boolean, onLongClick: () -> Unit) {
+    val density = LocalDensity.current
+    val press = Modifier.combinedClickable(onClick = {}, onLongClick = onLongClick, onLongClickLabel = "直す・消す")
+    if (isHabitFix(n)) {
+        val style = MaterialTheme.typography.bodySmall
+        TimelineRow(n.time.orEmpty(), 6.dp + with(density) { style.lineHeight.toDp() } / 2, MaterialTheme.colorScheme.outlineVariant, 3.dp, first, last, press) {
+            Text(n.text, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
+        }
+        return
+    }
+    val style = MaterialTheme.typography.bodyLarge
+    TimelineRow(n.time.orEmpty(), 14.dp + with(density) { style.lineHeight.toDp() } / 2, MaterialTheme.colorScheme.primary, 5.dp, first, last) {
+        GroupCard(Modifier.padding(vertical = 4.dp)) {
+            Column(press.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Text(n.text, style = style, fontWeight = FontWeight.Medium)
+                if (n.processed) {
+                    StatusPill(
+                        "反映済",
+                        Modifier.padding(top = 6.dp),
+                        container = MaterialTheme.colorScheme.tertiaryContainer,
+                        content = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                }
+            }
         }
     }
 }
@@ -360,62 +492,101 @@ private fun NoteEditDialog(vm: DiaryViewModel, day: LocalDate, n: DiaryNote, onD
     )
 }
 
+/** 自分で入れる値（気分・運動・勉強）がそろったか。起床・就寝・睡眠は時計から入り、就寝はその日のうちには入らない */
+internal fun habitsEntered(h: Habits): Boolean = h.mood != null && h.exercise != null && h.studyH != null
+
+/** 畳んだときの1行 */
+internal fun habitsLine(h: Habits): String = listOf(
+    "気分 ${h.mood ?: "--"}",
+    "運動 ${h.exercise?.let { if (it) "あり" else "なし" } ?: "--"}",
+    "勉強 ${h.studyH?.let(::hours) ?: "--"}",
+    "睡眠 ${h.sleep?.let(::hours) ?: "--"}",
+).joinToString(" ・ ")
+
 /**
- * 習慣の値（要件 2 の日記タブ）: 気分 1〜5・運動 ○×・勉強時間（0.5 時間刻み）。起床・就寝はタップで直す。
+ * 習慣の値（要件 2 の日記タブ）: 気分 1〜5・運動 ○×・勉強時間（0.5 時間刻み）。起床・就寝はタップで直す。畳むと1行。
  * どれも直す・消すと、API が手動欄に「訂正: 〜」を足す（diary スキルが計算した値より優先する。構築方針 決定事項42）。
  * 睡眠時間は表示だけ（diary スキルが就寝と起床から計算し直すので、直すときは起床・就寝を直す）。
  */
 @Composable
-private fun HabitsBlock(vm: DiaryViewModel, day: LocalDate, h: Habits) {
+private fun HabitsCard(vm: DiaryViewModel, day: LocalDate, h: Habits, isToday: Boolean, open: Boolean, onToggle: () -> Unit) {
     var editingTime by remember(day) { mutableStateOf<String?>(null) }   // "wake" か "bedtime"
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("気分", modifier = Modifier.width(48.dp))
-            (1..5).forEach { v ->
-                FilterChip(
-                    selected = h.mood == v,
-                    onClick = {
-                        val nv = if (h.mood == v) null else v   // 同じ値をもう一度押したら空に戻す
-                        vm.setHabit(day, "mood", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(mood = nv) }
-                    },
-                    label = { Text("$v") },
-                    modifier = Modifier.padding(end = 4.dp),
-                )
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val label = MaterialTheme.typography.labelLarge
+    GroupCard {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "畳む" else "開いて直す", onClick = onToggle).heightIn(min = 44.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (open) {
+                Text(if (isToday) "今日の記録" else "この日の記録", style = label, color = muted, modifier = Modifier.weight(1f))
+                Icon(AppIcons.ExpandLess, contentDescription = null, tint = muted)
+            } else {
+                Text(habitsLine(h), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+                Text("編集", style = label, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp))
+                Icon(AppIcons.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("運動", modifier = Modifier.width(48.dp))
-            listOf(true to "○", false to "×").forEach { (v, label) ->
-                FilterChip(
-                    selected = h.exercise == v,
-                    onClick = {
-                        val nv = if (h.exercise == v) null else v
-                        vm.setHabit(day, "exercise", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(exercise = nv) }
-                    },
-                    label = { Text(label) },
-                    modifier = Modifier.padding(end = 4.dp),
-                )
+        if (open) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            Row {
+                Text("気分", style = label, color = muted, modifier = Modifier.padding(top = 10.dp, end = 12.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (1..5).forEach { v ->
+                            Choice("$v", h.mood == v, Modifier.weight(1f)) {
+                                val nv = if (h.mood == v) null else v   // 同じ値をもう一度押したら空に戻す
+                                vm.setHabit(day, "mood", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(mood = nv) }
+                            }
+                        }
+                    }
+                    Row {
+                        Text("低い", style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.weight(1f))
+                        Text("良い", style = MaterialTheme.typography.labelSmall, color = muted)
+                    }
+                }
             }
-            Spacer(Modifier.width(16.dp))
-            Text("勉強")
-            val study = h.studyH
-            TextButton(onClick = {
-                // 0 からさらに押すと空に戻す（消せる訂正の行がなければ「訂正: 勉強 空」）
-                val nv = study?.let { if (it <= 0.0) null else (it - 0.5).coerceAtLeast(0.0) }
-                vm.setHabit(day, "study_h", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(studyH = nv) }
-            }, enabled = study != null) { Text("−") }
-            Text(study?.let { hours(it) } ?: "--")
-            TextButton(onClick = {
-                val nv = (study ?: 0.0) + 0.5
-                vm.setHabit(day, "study_h", JsonPrimitive(nv)) { it.copy(studyH = nv) }
-            }) { Text("＋") }
+            // 字が大きくて入りきらなければ、勉強が次の行に折れる
+            FlowRow(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("運動", style = label, color = muted, modifier = Modifier.padding(end = 4.dp))
+                    listOf(true to "運動した", false to "運動しなかった").forEach { (v, text) ->
+                        Choice(text, h.exercise == v, Modifier.width(48.dp), icon = if (v) AppIcons.Circle else AppIcons.Close) {
+                            val nv = if (h.exercise == v) null else v
+                            vm.setHabit(day, "exercise", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(exercise = nv) }
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val study = h.studyH
+                    Text("勉強", style = label, color = muted, modifier = Modifier.padding(end = 8.dp))
+                    FilledTonalIconButton(onClick = {
+                        // 0 からさらに押すと空に戻す（消せる訂正の行がなければ「訂正: 勉強 空」）
+                        val nv = study?.let { if (it <= 0.0) null else (it - 0.5).coerceAtLeast(0.0) }
+                        vm.setHabit(day, "study_h", nv?.let { JsonPrimitive(it) } ?: JsonNull) { it.copy(studyH = nv) }
+                    }, enabled = study != null, modifier = Modifier.size(40.dp)) { Icon(AppIcons.Remove, contentDescription = "勉強を 0.5 時間減らす") }
+                    Text(
+                        study?.let(::hours) ?: "--",
+                        style = MaterialTheme.typography.titleSmall,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(min = 52.dp),
+                    )
+                    FilledTonalIconButton(onClick = {
+                        val nv = (study ?: 0.0) + 0.5
+                        vm.setHabit(day, "study_h", JsonPrimitive(nv)) { it.copy(studyH = nv) }
+                    }, modifier = Modifier.size(40.dp)) { Icon(AppIcons.Add, contentDescription = "勉強を 0.5 時間増やす") }
+                }
+            }
+            HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Row {
+                TimeCell("起床", h.wake ?: "--:--", Modifier.weight(1f)) { editingTime = "wake" }
+                TimeCell("就寝", h.bedtime ?: "--:--", Modifier.weight(1f)) { editingTime = "bedtime" }
+                TimeCell("睡眠", h.sleep?.let(::hours) ?: "--", Modifier.weight(1f), onEdit = null)
+            }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { editingTime = "wake" }) { Text("起床 ${h.wake ?: "--:--"}") }
-            TextButton(onClick = { editingTime = "bedtime" }) { Text("就寝 ${h.bedtime ?: "--:--"}") }
-            Text("睡眠 ${h.sleep?.let { hours(it) } ?: "--"}", style = MaterialTheme.typography.bodyMedium)
-        }
-        HorizontalDivider()
     }
     editingTime?.let { key ->
         TimeEditDialog(
@@ -427,6 +598,43 @@ private fun HabitsBlock(vm: DiaryViewModel, day: LocalDate, h: Habits) {
             },
             onDismiss = { editingTime = null },
         )
+    }
+}
+
+/** 選ぶ値の1つ（気分の数字・運動の ○×）。[icon] があれば、文字の代わりに出す */
+@Composable
+private fun Choice(text: String, selected: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) c.primaryContainer else c.card,
+        contentColor = if (selected) c.onPrimaryContainer else c.onSurface,
+        border = BorderStroke(1.dp, if (selected) c.primary else c.outlineVariant),
+        modifier = modifier.height(40.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (icon != null) Icon(icon, contentDescription = text, modifier = Modifier.size(20.dp))
+            else Text(text, style = MaterialTheme.typography.titleSmall)
+        }
+    }
+}
+
+/** 起床・就寝・睡眠の1つ。直せるもの（[onEdit] あり）だけ藍色で、鉛筆を付ける */
+@Composable
+private fun TimeCell(label: String, value: String, modifier: Modifier, onEdit: (() -> Unit)?) {
+    Column(
+        modifier.clip(RoundedCornerShape(10.dp))
+            .then(if (onEdit != null) Modifier.clickable(onClickLabel = "${label}の時刻を直す", onClick = onEdit) else Modifier)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (onEdit != null) Icon(AppIcons.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+        }
+        Text(value, style = MaterialTheme.typography.titleMedium, color = if (onEdit != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -466,18 +674,4 @@ private fun TimeEditDialog(title: String, initial: String?, onSave: (String?) ->
         confirmButton = { TextButton(onClick = { parsed?.let(onSave) }, enabled = parsed != null) { Text("直す") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
     )
-}
-
-/** 一言の入力欄（今日の日付のときだけ）。今日タブのものと同じく「## 手動」欄に HH:MM 本文 で足す */
-@Composable
-private fun NoteInput(vm: DiaryViewModel) {
-    Row(Modifier.fillMaxWidth().imePadding().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            state = vm.note,
-            placeholder = { Text("一言") },
-            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = vm::sendNote, enabled = vm.note.text.isNotBlank()) { Text("送る") }
-    }
 }

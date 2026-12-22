@@ -7,12 +7,15 @@ import ch.dri56.vault.data.api.Habits
 import ch.dri56.vault.ui.diary.DiaryItem
 import ch.dri56.vault.ui.diary.buildTimeline
 import ch.dri56.vault.ui.diary.dayStartMinutes
+import ch.dri56.vault.ui.diary.habitsEntered
+import ch.dri56.vault.ui.diary.habitsLine
 import ch.dri56.vault.ui.diary.isHabitFix
 import ch.dri56.vault.ui.diary.minutesInDay
 import ch.dri56.vault.ui.diary.normalizeTime
 import ch.dri56.vault.ui.triage.missingHabits
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
@@ -47,14 +50,24 @@ class DiaryTest {
         val labels = buildTimeline(d).map {
             when (it) {
                 is DiaryItem.Note -> "一言:" + it.note.text.lineSequence().first()
-                is DiaryItem.Auto -> it.mark + it.text
+                is DiaryItem.Auto -> "${it.kind}:" + it.text
             }
         }
         // 起床 09:05 → 09:10 の一言 → 時刻のない一言（書かれた位置のまま）→ 12:00 → 13:30 の済み → 就寝 01:15（日付をまたぐので後ろ）→ 時刻のない済み
         assertEquals(
-            listOf("☀起床", "一言:朝ごはん", "一言:時刻のない一言", "一言:昼", "✓近い期限", "☾就寝", "✓ボタンで済ませた"),
+            listOf("Wake:起床", "一言:朝ごはん", "一言:時刻のない一言", "一言:昼", "Done:近い期限", "Bedtime:就寝", "Done:ボタンで済ませた"),
             labels,
         )
+    }
+
+    @Test
+    fun habitsFoldOnlyWhenNothingIsLeftToEnter() {
+        val h = Habits(wake = "07:05", sleep = 7.3, exercise = false, studyH = 0.0, mood = 4)
+        // 就寝はその日のうちに入らないので、畳むかどうかには使わない
+        assertTrue(habitsEntered(h))
+        assertFalse(habitsEntered(h.copy(studyH = null)))
+        assertEquals("気分 4 ・ 運動 なし ・ 勉強 0h ・ 睡眠 7.3h", habitsLine(h))
+        assertEquals("気分 -- ・ 運動 -- ・ 勉強 -- ・ 睡眠 --", habitsLine(Habits()))
     }
 
     /** 習慣の値の訂正の行（API が足す）も列に並べ（画面で薄く出して長押しで消せる）、isHabitFix で見分ける */

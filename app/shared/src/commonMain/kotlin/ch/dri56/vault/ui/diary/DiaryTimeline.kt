@@ -10,6 +10,9 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.number
 import kotlinx.datetime.plus
 
+/** 自動の記録の種類（画面でアイコンを選ぶ） */
+enum class AutoKind { Wake, Bedtime, Done, Event }
+
 /** 日記タブの列の1行（要件 2 の日記タブ: 一言と自動の記録を時刻順の1本の列に混ぜる） */
 sealed interface DiaryItem {
     /** 並べる時刻（"HH:MM"）。ないものは null */
@@ -21,7 +24,7 @@ sealed interface DiaryItem {
     }
 
     /** 自動の記録（アイコンつきで薄く出す）。taskId があればタップでタスクの詳細 */
-    data class Auto(override val time: String?, val mark: String, val text: String, val taskId: String? = null) : DiaryItem
+    data class Auto(override val time: String?, val kind: AutoKind, val text: String, val taskId: String? = null) : DiaryItem
 }
 
 /** "HH:MM" を0時からの分にする。読めなければ null */
@@ -83,27 +86,27 @@ fun buildTimeline(d: DiaryResponse, events: List<CalEvent> = emptyList()): List<
     }
     val untimed = mutableListOf<DiaryItem>()
     d.habits.wake?.let { t ->
-        key(t)?.let { out += Keyed(it, 10_000 + order++, DiaryItem.Auto(t, "☀", "起床")) }
+        key(t)?.let { out += Keyed(it, 10_000 + order++, DiaryItem.Auto(t, AutoKind.Wake, "起床")) }
     }
     for (task in d.doneTasks) {
-        val item = DiaryItem.Auto(task.time, "✓", task.title, task.id)
+        val item = DiaryItem.Auto(task.time, AutoKind.Done, task.title, task.id)
         val k = key(task.time)
         if (k == null) untimed += item else out += Keyed(k, 10_000 + order++, item)
     }
     d.habits.bedtime?.let { t ->
-        key(t)?.let { out += Keyed(it, 10_000 + order++, DiaryItem.Auto(t, "☾", "就寝")) }
+        key(t)?.let { out += Keyed(it, 10_000 + order++, DiaryItem.Auto(t, AutoKind.Bedtime, "就寝")) }
     }
     val head = mutableListOf<DiaryItem>()
     val day = runCatching { LocalDate.parse(d.date) }.getOrNull()
     for (e in events) {
         val start = e.start
         if (e.allDay || e.fromBefore || start == null || day == null) {
-            head += DiaryItem.Auto(null, "📅", e.title + if (e.fromBefore) "（前から続く${endText(e, day)}）" else "")
+            head += DiaryItem.Auto(null, AutoKind.Event, e.title + if (e.fromBefore) "（前から続く${endText(e, day)}）" else "")
             continue
         }
         // 予定は日付が分かるので、活動日の0時からの分で置く（次の日の0〜4時は後ろ）
         val k = start.hour * 60 + start.minute + if (start.date > day) 24 * 60 else 0
-        out += Keyed(k, 10_000 + order++, DiaryItem.Auto(hhmm(start), "📅", e.title + endText(e, day)))
+        out += Keyed(k, 10_000 + order++, DiaryItem.Auto(hhmm(start), AutoKind.Event, e.title + endText(e, day)))
     }
     return head + out.sortedWith(compareBy({ it.key }, { it.order })).map { it.item } + untimed
 }
