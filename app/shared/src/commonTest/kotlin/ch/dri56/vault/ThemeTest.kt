@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.luminance
 import ch.dri56.vault.ui.theme.DarkColors
 import ch.dri56.vault.ui.theme.LightColors
 import ch.dri56.vault.ui.theme.added
+import ch.dri56.vault.ui.theme.card
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -33,6 +34,9 @@ class ThemeTest {
             "onPrimaryContainer" to (c.onPrimaryContainer to c.primaryContainer),
             "onSecondaryContainer" to (c.onSecondaryContainer to c.secondaryContainer),
             "onTertiaryContainer" to (c.onTertiaryContainer to c.tertiaryContainer),
+            "primary/primaryContainer" to (c.primary to c.primaryContainer),
+            "onSurfaceVariant/card" to (c.onSurfaceVariant to c.card),
+            "error/card" to (c.error to c.card),
             "primary/tertiaryContainer" to (c.primary to c.tertiaryContainer),
         )
         pairs.forEach { (k, p) -> contrast(p.first, p.second).let { assertTrue(it >= 4.5f, "$name $k: $it") } }

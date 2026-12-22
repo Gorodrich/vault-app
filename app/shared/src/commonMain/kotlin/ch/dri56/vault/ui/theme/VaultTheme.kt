@@ -82,6 +82,9 @@ internal val DarkColors = darkColorScheme(
 /** 差分で足した行の数の色（Material の配色に「足した」がないので足す。消したほうは error を使う） */
 internal val ColorScheme.added: Color get() = if (surface.luminance() < 0.5f) Color(0xFF7FD69A) else Color(0xFF1B6E3C)
 
+/** カードの地。明るいほうは白、暗いほうは地より少し明るい色（surfaceContainerLowest は、暗い配色では地より暗い） */
+internal val ColorScheme.card: Color get() = if (surface.luminance() < 0.5f) surfaceContainerLow else surfaceContainerLowest
+
 /** アプリ全体の見た目。明るい・暗いは端末の設定に合わせる。起動の瞬間の地の色は androidApp の res/values(-night)/colors.xml（そろえて変える） */
 @Composable
 fun VaultTheme(content: @Composable () -> Unit) {

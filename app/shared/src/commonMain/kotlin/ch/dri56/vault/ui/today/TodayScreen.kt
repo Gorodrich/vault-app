@@ -1,16 +1,43 @@
 package ch.dri56.vault.ui.today
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.NoteInputBar
+import ch.dri56.vault.ui.parts.isOverdue
+import ch.dri56.vault.ui.parts.shortDate
+import ch.dri56.vault.ui.theme.AppIcons
+import ch.dri56.vault.ui.theme.card
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.draw.alpha
 import ch.dri56.vault.data.api.TaskView
@@ -25,7 +52,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -179,7 +205,7 @@ class TodayViewModel(
         }
     }
 
-    /** ブロックを、長さはそのままで [startMinute] から始まるように動かす（左の ⠿ を引っ張った） */
+    /** ブロックを、長さはそのままで [startMinute] から始まるように動かす（左のつかむ印 を引っ張った） */
     fun move(b: Block, startMinute: Int) {
         if (b.eventId.startsWith("tmp-")) return
         val length = minuteOf(day, b.end) - minuteOf(day, b.start)
@@ -285,7 +311,7 @@ fun TodayScreen(
 ) {
     val vm = viewModel { TodayViewModel(container.api, container.sender, container.days, container.calendar, container.reminder) }
     var doneAsk by remember { mutableStateOf<TaskView?>(null) }
-    // 帯の ⠿ から引っ張っているタスクと、指の位置（画面の左上から）
+    // 帯のつかむ印から引っ張っているタスクと、指の位置（画面の左上から）
     var dragTask by remember { mutableStateOf<TaskView?>(null) }
     var dragPos by remember { mutableStateOf(Offset.Zero) }
     var timelineCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -316,19 +342,19 @@ fun TodayScreen(
     Box(Modifier.fillMaxSize().onGloballyPositioned { rootCoords = it }) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(dayTitle(vm.day), style = MaterialTheme.typography.titleLarge)
+            Text(dayTitle(vm.day), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onOpenSettings) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
+            IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "設定", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         OutboxLine(container)
         SummaryLine(vm.summary, calendarText(vm.events), onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting, onOpenNight = onOpenNight)
         val canPlace = vm.blocks is CalResult.Ok
         val showTimeline = canPlace || vm.events is CalResult.Ok
-        // 「今日やる」の帯（まだ時間に置いていないもの）。タイムラインがあれば高さを抑える
+        // 「今日やる」の帯（まだ時間に置いていないもの）。タイムラインがあれば2件分の高さに抑える
         (vm.summary as? SummaryState.Loaded)?.let {
-            Box(if (showTimeline) Modifier.fillMaxWidth().heightIn(max = 200.dp) else Modifier.weight(1f).fillMaxWidth()) {
+            Box(if (showTimeline) Modifier.fillMaxWidth() else Modifier.weight(1f).fillMaxWidth()) {
                 PlanBand(
-                    it.summary, vm.band(it.summary), vm.doneTasks.keys, onOpenTask, { t -> doneAsk = t },
+                    it.summary, vm.band(it.summary), vm.doneTasks.keys, vm.day, compact = showTimeline, onOpenTask, { t -> doneAsk = t },
                     drag = if (!canPlace) null else BandDrag(
                         start = { t, pos -> dragTask = t; dragPos = pos },
                         move = { d -> dragPos += d },
@@ -350,14 +376,20 @@ fun TodayScreen(
             val evs = (vm.events as? CalResult.Ok)?.value.orEmpty()
             val allDay = evs.filter { it.allDay || it.fromBefore }
             if (allDay.isNotEmpty()) {
-                Text(
-                    allDay.joinToString("・") { "📅 " + it.title },
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AppIcons.CalendarToday, contentDescription = "終日の予定", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Text(
+                        allDay.joinToString("・") { it.title },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
             }
             (vm.blocks as? CalResult.Failed)?.let { Text("ブロックを読めない: ${it.message}", style = MaterialTheme.typography.bodySmall) }
+            HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Timeline(
                 day = vm.day,
                 events = evs.filter { !it.allDay && !it.fromBefore },
@@ -370,23 +402,28 @@ fun TodayScreen(
                 onLongBlock = { b -> vm.taskOf(b)?.let { doneAsk = it } ?: b.taskId?.let(onOpenTask) },
                 onResize = vm::resize,
                 onMove = vm::move,
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp).onGloballyPositioned { timelineCoords = it },
+                modifier = Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { timelineCoords = it },
             )
         } else if (vm.summary !is SummaryState.Loaded) {
             Spacer(Modifier.weight(1f))
         }
-        NoteInput(vm)
+        Column(Modifier.fillMaxWidth().imePadding().padding(top = 8.dp)) {
+            vm.noteMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)) }
+            NoteInputBar(vm.note, vm::sendNote)
+        }
     }
     // 引っ張っている間、指の下にタスク名を出す
     dragTask?.let { t ->
         val origin = rootCoords?.positionInRoot() ?: Offset.Zero
-        Text(
-            "⠿ " + t.title,
-            style = MaterialTheme.typography.bodyMedium,
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(8.dp),
             modifier = Modifier
                 .offset { IntOffset((dragPos.x - origin.x).roundToInt() + 24, (dragPos.y - origin.y).roundToInt() - 60) }
-                .alpha(0.85f),
-        )
+                .alpha(0.9f),
+        ) {
+            Text(t.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
     }
     }
     // 長押しの済みも、理由を聞いてから送る（Discord のボタンと同じ。要件 1節の課題）
@@ -402,12 +439,7 @@ fun TodayScreen(
     }
 }
 
-/**
- * 「今日やる」の帯（要件 2 の今日タブ）。plan のうち未完了のもの。
- * タップでタスクの詳細、長押しで済み（タイムラインのブロックと同じ操作）。済みにしたものは薄くして残す。
- * タイムラインを作ったら、ここは「まだ時間に置いていないもの」だけになる。
- */
-/** 帯の ⠿ を引っ張ったときに呼ぶもの（位置は画面の左上から） */
+/** 帯のつかむ印を引っ張ったときに呼ぶもの（位置は画面の左上から） */
 internal class BandDrag(
     val start: (TaskView, Offset) -> Unit,
     val move: (Offset) -> Unit,
@@ -415,84 +447,142 @@ internal class BandDrag(
     val cancel: () -> Unit,
 )
 
-@OptIn(ExperimentalFoundationApi::class)
+/** 帯を畳まずに見せる件数（タイムラインがあるとき。続きは帯の中を動かす） */
+private const val BAND_ROWS = 2
+
+/**
+ * 「今日やる」の帯（要件 2 の今日タブ）: plan のうち、まだ時間に置いていないもの。見出しを押すと畳める。
+ * タップでタスクの詳細、長押しで済み（タイムラインのブロックと同じ操作）。済みにしたものは薄くして残す。
+ * [compact] なら、行の高さをそろえてちょうど [BAND_ROWS] 件で切る（途中で切れた行を見せない）
+ */
 @Composable
 private fun PlanBand(
     s: DaySummary,
     tasks: List<TaskView>,
     doneIds: Set<String>,
+    day: LocalDate,
+    compact: Boolean,
     onOpenTask: (String) -> Unit,
     onDone: (TaskView) -> Unit,
     drag: BandDrag? = null,
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Text("今日やる ${tasks.size - tasks.count { it.id in doneIds }}", style = MaterialTheme.typography.titleMedium)
-        if (tasks.isEmpty()) {
+    var open by rememberSaveable { mutableStateOf(true) }
+    val listState = rememberLazyListState()
+    // 題1行（bodyLarge）＋補足1行（bodySmall）。端末の字の大きさに合わせて伸びる
+    val type = MaterialTheme.typography
+    val rowHeight = with(LocalDensity.current) { type.bodyLarge.lineHeight.toDp() + type.bodySmall.lineHeight.toDp() } + 16.dp
+    GroupCard(Modifier.padding(top = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable(enabled = tasks.isNotEmpty(), onClickLabel = if (open) "畳む" else "開く") { open = !open }
+                .heightIn(min = 44.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("今日やる ${tasks.count { it.id !in doneIds }}", style = type.titleSmall, fontWeight = FontWeight.Bold)
+            val note = when {
+                tasks.isEmpty() -> if (s.morningDone) "今日やるものは決めていない" else "朝の振り分けで選んだものが並ぶ"
+                open && compact && listState.canScrollForward -> "下に続きあり"
+                else -> ""
+            }
             Text(
-                if (s.morningDone) "今日やるものは決めていない" else "朝の振り分けで、右にスワイプしたものがここに出る",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 8.dp),
+                note,
+                style = type.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             )
-            return@Column
+            if (tasks.isNotEmpty()) {
+                Icon(if (open) AppIcons.ExpandLess else AppIcons.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        Text(if (drag != null) "タップで詳細・長押しで済み・⠿ を下の時間へ引っ張って置く" else "タップで詳細・長押しで済み", style = MaterialTheme.typography.labelSmall)
-        LazyColumn(Modifier.fillMaxWidth()) {
-            items(tasks, key = { it.id }) { t ->
-                val done = t.id in doneIds
-                Row(Modifier.fillMaxWidth().alpha(if (done) 0.4f else 1f), verticalAlignment = Alignment.CenterVertically) {
-                if (drag != null && !done) {
-                    var handle by remember { mutableStateOf<LayoutCoordinates?>(null) }
-                    Text(
-                        "⠿",
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier
-                            .onGloballyPositioned { handle = it }
-                            .pointerInput(t.id) {
-                                detectDragGestures(
-                                    onDragStart = { o -> drag.start(t, (handle?.positionInRoot() ?: Offset.Zero) + o) },
-                                    onDragEnd = { drag.end() },
-                                    onDragCancel = { drag.cancel() },
-                                ) { change, amount ->
-                                    change.consume()
-                                    drag.move(amount)
-                                }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
+        if (open && tasks.isNotEmpty()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            LazyColumn(if (compact) Modifier.heightIn(max = rowHeight * BAND_ROWS) else Modifier, state = listState) {
+                itemsIndexed(tasks, key = { _, t -> t.id }) { i, t ->
+                    Box {
+                        PlanRow(t, t.id in doneIds, day, if (compact) Modifier.height(rowHeight) else Modifier.heightIn(min = rowHeight), compact, onOpenTask, onDone, drag)
+                        if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                 }
-                Column(
-                    Modifier.weight(1f)
-                        .combinedClickable(
-                            onClick = { onOpenTask(t.id) },
-                            onLongClick = { if (!done) onDone(t) },
-                            onLongClickLabel = "済みにする",
-                        )
-                        .padding(vertical = 10.dp),
-                ) {
-                    Text((if (done) "✓ " else "") + t.title, style = MaterialTheme.typography.bodyLarge)
-                    val sub = listOfNotNull(t.due?.let { "期限 $it" }, t.project?.let { "📁 $it" })
-                    if (sub.isNotEmpty()) Text(sub.joinToString("・"), style = MaterialTheme.typography.bodySmall)
-                }
-                }
-                HorizontalDivider()
             }
         }
     }
 }
 
-/** 一言の入力欄（画面の下に固定）。日次ノートの「## 手動」欄に HH:MM 本文 で足す（要件 2 の日記タブ） */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun NoteInput(vm: TodayViewModel) {
-    Column(Modifier.fillMaxWidth().imePadding().padding(top = 4.dp)) {
-        vm.noteMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                state = vm.note,
-                placeholder = { Text("一言") },
-                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
-                modifier = Modifier.weight(1f),
+private fun PlanRow(
+    t: TaskView,
+    done: Boolean,
+    day: LocalDate,
+    modifier: Modifier,
+    oneLine: Boolean,
+    onOpenTask: (String) -> Unit,
+    onDone: (TaskView) -> Unit,
+    drag: BandDrag?,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(modifier.fillMaxWidth().alpha(if (done) 0.4f else 1f), verticalAlignment = Alignment.CenterVertically) {
+        if (drag != null && !done) {
+            var handle by remember { mutableStateOf<LayoutCoordinates?>(null) }
+            Box(
+                Modifier
+                    .onGloballyPositioned { handle = it }
+                    .pointerInput(t.id) {
+                        detectDragGestures(
+                            onDragStart = { o -> drag.start(t, (handle?.positionInRoot() ?: Offset.Zero) + o) },
+                            onDragEnd = { drag.end() },
+                            onDragCancel = { drag.cancel() },
+                        ) { change, amount ->
+                            change.consume()
+                            drag.move(amount)
+                        }
+                    }
+                    .width(44.dp).fillMaxHeight().heightIn(min = 44.dp),
+                contentAlignment = Alignment.Center,
+            ) { Icon(AppIcons.DragIndicator, contentDescription = "引っ張って時間に置く", tint = muted) }
+        } else if (done) {
+            Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
+                Icon(AppIcons.Check, contentDescription = "済み", tint = muted, modifier = Modifier.size(20.dp))
+            }
+        } else {
+            Spacer(Modifier.width(16.dp))
+        }
+        Column(
+            Modifier.weight(1f)
+                .then(if (oneLine) Modifier.fillMaxHeight() else Modifier)
+                .combinedClickable(
+                    onClick = { onOpenTask(t.id) },
+                    onLongClick = { if (!done) onDone(t) },
+                    onLongClickLabel = "済みにする",
+                )
+                .padding(top = 6.dp, bottom = 6.dp, end = 16.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                t.title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = if (oneLine) 1 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
             )
-            TextButton(onClick = vm::sendNote, enabled = vm.note.text.isNotBlank()) { Text("送る") }
+            if (t.due != null || t.project != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    t.due?.let {
+                        val late = !done && isOverdue(it, day)
+                        Text(
+                            "期限 ${shortDate(it, day)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (late) MaterialTheme.colorScheme.error else muted,
+                            modifier = Modifier.padding(end = 12.dp),
+                        )
+                    }
+                    t.project?.let {
+                        Icon(AppIcons.Folder, contentDescription = "プロジェクト", tint = muted, modifier = Modifier.padding(end = 4.dp).size(14.dp))
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
         }
     }
 }
@@ -519,7 +609,10 @@ private fun OutboxLine(container: AppContainer) {
     if (rejected.isNotEmpty()) {
         Column {
             rejected.takeLast(3).forEach {
-                Text("⚠ ${it.label}: ${it.message ?: ""}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Row {
+                    Icon(AppIcons.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.padding(end = 4.dp).size(16.dp))
+                    Text("${it.label}: ${it.message ?: ""}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
             }
             TextButton(onClick = { scope.launch { container.sender.clearRejected() } }) {
                 Text(if (rejected.size > 3) "断られた ${rejected.size} 件を見たので消す" else "見たので消す")
@@ -549,25 +642,74 @@ private fun SummaryLine(
             Text(state.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             TextButton(onClick = onRetry) { Text("再読み込み") }
         }
-        is SummaryState.Loaded -> Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    (calendar?.let { "$it ・ " } ?: "") + "期限切れ ${state.summary.overdue} ・ 7日以内 ${state.summary.dueSoon} ・ ",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                // 「待ち N」をタップすると待ちの一覧（要件 2「待ちの一覧」）
-                TextButton(onClick = onOpenWaiting) { Text("待ち ${state.summary.waiting}", style = MaterialTheme.typography.bodyLarge) }
-            }
-            // 朝の振り分けの入口。しなかった日は「（未）」を出し続ける。済んだ後も、残りのカードを見に入れる。
-            // 夜の締めの入口（要件 2: 今日タブのボタン。夜の声かけの通知は後の版）。昼でも開ける
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (state.summary.morningDone) {
-                    TextButton(onClick = onOpenTriage) { Text("朝の振り分け（済）") }
-                } else {
-                    Button(onClick = onOpenTriage) { Text("朝の振り分け（未）") }
+        // 押せる範囲を少し詰めて（48dp → 40dp）、タイムラインに高さを譲る
+        is SummaryState.Loaded -> CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val s = state.summary
+                    Text(
+                        buildAnnotatedString {
+                            calendar?.let { append("$it ・ ") }
+                            if (s.overdue > 0) {
+                                withStyle(SpanStyle(color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)) { append("期限切れ ${s.overdue}") }
+                            } else {
+                                append("期限切れ 0")
+                            }
+                            append(" ・ 7日以内 ${s.dueSoon}")
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    // 押すと待ちの一覧（要件 2「待ちの一覧」）
+                    Surface(onClick = onOpenWaiting, shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("待ち ${s.waiting}", style = MaterialTheme.typography.labelLarge)
+                            Icon(AppIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onOpenNight) { Text(if (state.summary.nightDone) "夜の締め（済）" else "夜の締め") }
+                // 朝の振り分けの入口。しなかった日は、済むまで色つきの帯で出し続ける。済んだ後も、残りのカードを見に入れる。
+                // 夜の締めの入口は、朝が済んでいなくても・昼でも開ける
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (state.summary.morningDone) {
+                        EntryChip("朝 済", AppIcons.Check, onOpenTriage)
+                        Spacer(Modifier.weight(1f))
+                    } else {
+                        MorningBanner(onOpenTriage, Modifier.weight(1f))
+                    }
+                    if (state.summary.nightDone) EntryChip("夜 済", AppIcons.Check, onOpenNight) else EntryChip("夜の締め", AppIcons.DarkMode, onOpenNight)
+                }
+            }
+        }
+    }
+}
+
+/** 朝・夜の入口の小さなボタン */
+@Composable
+private fun EntryChip(text: String, icon: ImageVector, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.card,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 6.dp).size(18.dp))
+            Text(text, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** 朝の振り分けがまだの日の帯。どこを押しても始まる */
+@Composable
+private fun MorningBanner(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = modifier) {
+        Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(AppIcons.Sunny, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(20.dp))
+            Text("朝の振り分けがまだ", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
+                Text("始める", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
             }
         }
     }

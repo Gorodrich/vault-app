@@ -75,6 +75,7 @@ import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.platform.textClip
 import ch.dri56.vault.ui.MarkdownText
 import ch.dri56.vault.ui.share.sizeLabel
+import ch.dri56.vault.ui.parts.BackTopBar
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.added
 import kotlin.time.Clock
@@ -283,15 +284,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
 @Composable
 private fun ChatTopBar(title: String, onBack: () -> Unit, menu: Boolean, canContinueInClaude: Boolean, onContinueInClaude: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Row(Modifier.padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "戻る") }
-        Text(
-            title,
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-        )
+    BackTopBar(title, onBack) {
         if (menu) Box {
             IconButton(onClick = { open = true }) { Icon(AppIcons.MoreVert, contentDescription = "その他の操作") }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {

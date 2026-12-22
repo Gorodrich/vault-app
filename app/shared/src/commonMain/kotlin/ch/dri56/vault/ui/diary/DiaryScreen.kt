@@ -255,7 +255,7 @@ fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
 private fun DiaryPage(vm: DiaryViewModel, day: LocalDate, state: DiaryState, onOpenTask: (String) -> Unit) {
     when (state) {
         DiaryState.Loading -> Text("読み込み中…", modifier = Modifier.padding(top = 8.dp))
-        DiaryState.NotConfigured -> Text("API につながっていない。今日タブの ⚙ で接続を入れる", modifier = Modifier.padding(top = 8.dp))
+        DiaryState.NotConfigured -> Text("API につながっていない。今日タブの右上の設定で接続を入れる", modifier = Modifier.padding(top = 8.dp))
         is DiaryState.Failed -> Column(Modifier.padding(top = 8.dp)) {
             Text(state.message)
             TextButton(onClick = { vm.load(day) }) { Text("再読み込み") }

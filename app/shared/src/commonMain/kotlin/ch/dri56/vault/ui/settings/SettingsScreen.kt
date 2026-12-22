@@ -223,7 +223,7 @@ class CalendarSettingsViewModel(
                 }
                 ownMessage = "作っています…"
                 when (val c = calendar.createOwnCalendar()) {
-                    is CalResult.Ok -> { ownReady = true; ownMessage = "作った。今日タブの帯の ⠿ からタイムラインに置ける"; loadList() }
+                    is CalResult.Ok -> { ownReady = true; ownMessage = "作った。今日タブの「今日やる」の行の左の印を引っ張ると、タイムラインに置ける"; loadList() }
                     CalResult.NeedsConsent -> ownMessage = "許可が足りない"
                     is CalResult.Failed -> ownMessage = "作れなかった: ${c.message}"
                     CalResult.NotConnected -> ownMessage = null

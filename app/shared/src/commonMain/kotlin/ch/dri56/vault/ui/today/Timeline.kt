@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +42,7 @@ import ch.dri56.vault.data.DAY_START_HOUR
 import ch.dri56.vault.data.JST
 import ch.dri56.vault.data.calendar.Block
 import ch.dri56.vault.data.calendar.CalEvent
+import ch.dri56.vault.ui.theme.AppIcons
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -50,6 +53,8 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.minutes
 
+/** 予定・ブロックの角 */
+private val BLOCK_SHAPE = RoundedCornerShape(8.dp)
 /** タイムラインの1時間の高さ */
 internal val HOUR_HEIGHT: Dp = 56.dp
 /** 活動日の長さ（分）。朝4時から次の朝4時まで */
@@ -151,7 +156,7 @@ internal fun Timeline(
                     Text(
                         "${hour.toString().padStart(2, '0')}:00",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -166,23 +171,25 @@ internal fun Timeline(
                     if (e != null) {
                         Box(
                             Modifier.offset(x = x, y = y(s.start)).width(w - 2.dp).height(y(maxOf(s.end - s.start, SNAP)) - 1.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(BLOCK_SHAPE)
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .padding(horizontal = 4.dp),
+                                .padding(horizontal = 8.dp),
                         ) {
-                            Text(e.title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(e.title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     } else if (b != null) {
                         BlockView(b, b.taskId != null && b.taskId in doneIds, s.start, s.end, x, w, pxPerMinute, onTapBlock, onLongBlock, onResize, onMove)
                     }
                 }
                 nowMinute?.let { m ->
-                    Box(Modifier.offset(y = y(m)).fillMaxWidth().height(2.dp).background(Color(0xFFD32F2F)))
+                    val red = MaterialTheme.colorScheme.error
+                    Box(Modifier.offset(y = y(m)).fillMaxWidth().height(2.dp).background(red))
+                    Box(Modifier.offset(x = (-4).dp, y = y(m) - 3.dp).size(8.dp).background(red, CircleShape))
                 }
                 dropAt?.let { m ->
                     Box(
                         Modifier.offset(y = y(m)).fillMaxWidth().height(y(DEFAULT_BLOCK_MINUTES))
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(BLOCK_SHAPE)
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.TopStart,
                     ) {
@@ -216,7 +223,7 @@ private fun BlockView(
 ) {
     // 下の端を引っ張っている間のずれ（px）。離したら刻みにそろえて送る
     var drag by remember(b.eventId, end) { mutableFloatStateOf(0f) }
-    // 左の ⠿ を引っ張っている間のずれ（px）。長さはそのままで、始まりごと動かす
+    // 左のつかむ印を引っ張っている間のずれ（px）。長さはそのままで、始まりごと動かす
     var moveDrag by remember(b.eventId, start) { mutableFloatStateOf(0f) }
     val length = end - start
     val shownStart = snap(start + (moveDrag / pxPerMinute).roundToInt()).coerceIn(0, DAY_MINUTES - maxOf(length, SNAP))
@@ -225,11 +232,11 @@ private fun BlockView(
     Box(
         Modifier.offset(x = x, y = HOUR_HEIGHT * (shownStart / 60f)).width(w - 2.dp).height(height - 1.dp)
             .alpha(if (done) 0.4f else 1f)
-            .clip(RoundedCornerShape(4.dp))
+            .clip(BLOCK_SHAPE)
             .background(MaterialTheme.colorScheme.primaryContainer),
     ) {
         Row(Modifier.fillMaxSize()) {
-        // 左の ⠿: 上下に引っ張って始まりを動かす（帯の ⠿ と同じ印。長押しの「済み」と重ならないよう、つかむところを分ける）
+        // 左のつかむ印: 上下に引っ張って始まりを動かす（帯と同じ印。長押しの「済み」と重ならないよう、つかむところを分ける）
         if (!done) {
             Box(
                 Modifier.width(22.dp).fillMaxHeight()
@@ -247,7 +254,7 @@ private fun BlockView(
                     },
                 contentAlignment = Alignment.TopCenter,
             ) {
-                Text("⠿", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Icon(AppIcons.DragIndicator, contentDescription = "始まりの時刻を動かす", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 1.dp).size(18.dp))
             }
         }
         Column(
@@ -259,13 +266,16 @@ private fun BlockView(
                 )
                 .padding(horizontal = 4.dp),
         ) {
-            Text(
-                (if (done) "✓ " else "") + b.title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row {
+                if (done) Icon(AppIcons.Check, contentDescription = "済み", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(end = 4.dp).size(16.dp))
+                Text(
+                    b.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (shownEnd - shownStart >= 45 || moveDrag != 0f) {
                 Text("${hhmm(shownStart)}〜${hhmm(shownEnd)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
             }
