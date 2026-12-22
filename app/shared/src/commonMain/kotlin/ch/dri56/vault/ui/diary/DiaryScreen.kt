@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -53,7 +55,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,6 +95,7 @@ import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.today.dayTitle
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
@@ -109,6 +114,9 @@ sealed interface DiaryState {
     data class Loaded(val diary: DiaryResponse) : DiaryState
     data class Failed(val message: String) : DiaryState
 }
+
+/** 最後の行が画面より高くても下の端まで動かすための、行の中のずらし（px。行き過ぎた分は下の端で止まる） */
+private const val END_OFFSET = 100_000
 
 /** さかのぼれる日数（スワイプの範囲。月のカレンダーからもこの範囲で選ぶ） */
 private const val DAYS_BACK = 365 * 5
@@ -312,22 +320,42 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d
     var habitsOpen by remember(day) { mutableStateOf(isToday && !habitsEntered(d.habits)) }
     val dayEvents = vm.events[day].orEmpty()
     val items = remember(d, dayEvents) { buildTimeline(d, dayEvents) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)) {
-        item { HabitsCard(vm, day, d.habits, isToday, habitsOpen, onToggle = { habitsOpen = !habitsOpen }) }
-        // テンプレートの説明のコメントだけの欄は、まだ書かれていないのと同じ
-        val diary = noteBody(d.diary)
-        if (diary.isNotEmpty()) item { AiDiaryCard(d.summary, diary) }
-        vm.calendarNote[day]?.let { note -> item { Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp)) } }
-        item { Spacer(Modifier.height(12.dp)) }
-        if (items.isEmpty()) item {
-            Text(if (d.exists) "まだ何もない" else "この日の日次ノートはない", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    // 新しいものから見るので、一番下から開く（大きすぎる番号は最後の行に収まる）
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = Int.MAX_VALUE)
+    // 一番下を見ている間は、予定が後から届く・一言を足す・キーボードが出る、のあとも一番下のままにする。上へ動かしたら止める
+    var atEnd by rememberSaveable(day.toString()) { mutableStateOf(true) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.drop(1).collect { moving -> if (!moving) atEnd = !list.canScrollForward }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { list.layoutInfo.totalItemsCount to list.layoutInfo.viewportSize }.collect { (count, _) ->
+            if (atEnd && count > 0) list.scrollToItem(count - 1, END_OFFSET)
         }
-        itemsIndexed(items) { i, item ->
-            val first = i == 0
-            val last = i == items.lastIndex
-            when (item) {
-                is DiaryItem.Note -> NoteRow(item.note, first, last, onLongClick = { editing = item.note })
-                is DiaryItem.Auto -> AutoRow(item, first, last, onOpenTask)
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 習慣の値は上に固定する。開いたまま画面が狭くなっても（キーボード・大きな字）、下の列が隠れきらないようにする
+        val habitsMax = maxHeight * 0.7f
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.padding(top = 8.dp).heightIn(max = habitsMax).verticalScroll(rememberScrollState())) {
+                HabitsCard(vm, day, d.habits, isToday, habitsOpen, onToggle = { habitsOpen = !habitsOpen })
+            }
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
+                // テンプレートの説明のコメントだけの欄は、まだ書かれていないのと同じ
+                val diary = noteBody(d.diary)
+                if (diary.isNotEmpty()) item { AiDiaryCard(d.summary, diary) }
+                vm.calendarNote[day]?.let { note -> item { Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp)) } }
+                item { Spacer(Modifier.height(12.dp)) }
+                if (items.isEmpty()) item {
+                    Text(if (d.exists) "まだ何もない" else "この日の日次ノートはない", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                itemsIndexed(items) { i, item ->
+                    val first = i == 0
+                    val last = i == items.lastIndex
+                    when (item) {
+                        is DiaryItem.Note -> NoteRow(item.note, first, last, onLongClick = { editing = item.note })
+                        is DiaryItem.Auto -> AutoRow(item, first, last, onOpenTask)
+                    }
+                }
             }
         }
     }
