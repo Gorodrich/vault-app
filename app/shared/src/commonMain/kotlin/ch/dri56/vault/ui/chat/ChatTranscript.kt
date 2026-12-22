@@ -14,12 +14,24 @@ enum class ToolKind { Read, Edit, Search, Command, Skill, Agent, Web, Todo, Othe
 /** 区切りの知らせの種類（左のアイコンを決める） */
 enum class NoteKind { Retry, Stopped, Warning, ToClaude, FromClaude }
 
+/** 送った添付。[thumbRef] は、画像なら小さな絵をもらうときの「日付/置き場」 */
+data class SentFile(val name: String, val thumbRef: String? = null)
+
+private val UPLOAD_REF = Regex("""[/\\]uploads[/\\](\d{4}-\d{2}-\d{2})[/\\]([0-9a-f]{8})[/\\]""")
+
+/** 常時稼働機のパス（…/uploads/2026-12-22/ab12cd34/写真.png）から、名前と小さな絵の場所を取り出す */
+internal fun sentFile(path: String): SentFile {
+    val name = fileName(path)
+    val ref = if (isImageName(name)) UPLOAD_REF.find(path)?.let { "${it.groupValues[1]}/${it.groupValues[2]}" } else null
+    return SentFile(name, ref)
+}
+
 /** チャットの画面に並べる1つ分 */
 sealed interface ChatItem {
     val key: String
 
-    /** 本人の発言。files は添付の名前（文だけなら空。添付だけなら text が空） */
-    data class Mine(override val key: String, val text: String, val files: List<String> = emptyList(), val at: String? = null) : ChatItem
+    /** 本人の発言。files は添付（文だけなら空。添付だけなら text が空） */
+    data class Mine(override val key: String, val text: String, val files: List<SentFile> = emptyList(), val at: String? = null) : ChatItem
 
     /** Claude の本文。at は返事の最後の本文にだけ入る（下に時刻とコピーを出す。途中の本文は null） */
     data class Reply(override val key: String, val text: String, val at: String? = null) : ChatItem
@@ -98,7 +110,7 @@ private fun MutableList<ChatItem>.closeReply(at: String) {
 /** 本人の発言（送ったままの文。添付のパスは名前にする） */
 internal fun mineItem(key: String, sent: String, at: String? = null): ChatItem.Mine {
     val (text, paths) = splitAttachments(sent)
-    return ChatItem.Mine(key, text, paths.map(::fileName), at)
+    return ChatItem.Mine(key, text, paths.map(::sentFile), at)
 }
 
 /**

@@ -66,6 +66,11 @@ class ChatSendTest {
         override fun chatEvents(id: String, after: Int): Flow<ChatEvent> = stream.consumeAsFlow()
         override suspend fun stopChat(id: String, key: String) = ApiResult.Ok(StopResponse(stopped = stopped, chat = now))
         override suspend fun upload(file: PickedFile) = ApiResult.Ok(UploadResult("/x/uploads/2026-12-22/ab/${file.name}", file.name, file.size))
+        override suspend fun uploadThumb(ref: String): ByteArray? {
+            asked += ref
+            return null
+        }
+        val asked = mutableListOf<String>()
         override suspend fun startRemote(id: String): ApiResult<RemoteResponse> = error("使わない")
         override suspend fun endRemote(id: String, key: String): ApiResult<EndRemoteResponse> = error("使わない")
     }
@@ -131,6 +136,21 @@ class ChatSendTest {
         api.reply.complete(ApiResult.Failure("つながらない"))
         testScheduler.advanceUntilIdle()
         assertEquals("1つ目\n2つ目", vm.input)
+    }
+
+    @Test
+    fun thumbIsAskedOnceAndGoneOnesStayAsNames() = runTest(dispatcher) {
+        val api = FakeApi()
+        val vm = ChatViewModel(api, null, null)
+        vm.loadThumb("2026-12-22/ab12cd34")
+        vm.loadThumb("2026-12-22/ab12cd34")
+        assertFalse("2026-12-22/ab12cd34" in vm.thumbs)   // 読んでいる間
+        testScheduler.advanceUntilIdle()
+        vm.loadThumb("2026-12-22/ab12cd34")
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, api.asked.size)
+        assertTrue("2026-12-22/ab12cd34" in vm.thumbs)
+        assertNull(vm.thumbs["2026-12-22/ab12cd34"])
     }
 
     @Test

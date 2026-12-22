@@ -25,6 +25,13 @@ internal data class ChatLine(val chat: ChatView, val time: String)
 
 internal data class ChatSection(val title: String, val lines: List<ChatLine>)
 
+/** 最後の発言の抜粋。始めたばかりの会話は、題（最初の発言の1行目）と同じ文になるので出さない */
+internal fun previewLine(c: ChatView): String? {
+    val text = c.lastPreview ?: return null
+    if (c.lastRole != "user") return text
+    return if (text.startsWith(c.title.removeSuffix("…"))) null else "自分: $text"
+}
+
 /** 会話のあるプロジェクトの名前（新しく話した順） */
 internal fun chatProjects(chats: List<ChatView>): List<String> = chats.mapNotNull { it.project }.distinct()
 

@@ -266,6 +266,9 @@ data class ChatView(
     val running: Boolean = false,
     /** Claude アプリで続けている間の claude.ai/code の URL（続けていなければ null） */
     @SerialName("remote_url") val remoteUrl: String? = null,
+    /** 最後の発言が誰のものか（user・assistant）と、その抜粋。一覧にだけ入る（古い API なら null） */
+    @SerialName("last_role") val lastRole: String? = null,
+    @SerialName("last_preview") val lastPreview: String? = null,
 )
 
 @Serializable

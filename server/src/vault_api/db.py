@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 
 from .config import JST
+from .preview import event_preview
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS idempotency (
@@ -73,6 +74,8 @@ class Db:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
         self.lock = threading.Lock()
+        # 会話 → (見たところまでの連番, 最後の発言)。一覧のたびに出力を読み直さないため
+        self._last: dict[str, tuple[int, dict]] = {}
 
     def _exec(self, sql: str, args=()):
         with self.lock:
@@ -158,6 +161,27 @@ class Db:
             self.conn.execute("INSERT INTO chat_events VALUES (?, ?, ?, ?, ?)",
                               (chat_id, last + 1, kind, json.dumps(data, ensure_ascii=False), now_iso()))
             return last + 1
+
+    def last_previews(self) -> dict[str, dict]:
+        """会話 → 最後の発言 {"last_role", "last_preview"}（文がまだなければ両方 null）。
+        前に見たところから後ろだけを、新しいほうから文のある1件が見つかるまで読む。"""
+        out = {}
+        for chat_id, last in self._exec("SELECT chat_id, MAX(seq) FROM chat_events GROUP BY chat_id"):
+            seen, value = self._last.get(chat_id, (0, {"last_role": None, "last_preview": None}))
+            before = last + 1
+            while before > seen + 1:
+                rows = self._exec("SELECT seq, kind, data FROM chat_events WHERE chat_id = ? AND seq > ? AND seq < ? "
+                                  "ORDER BY seq DESC LIMIT 20", (chat_id, seen, before))
+                if not rows:
+                    break
+                hit = next((p for _, k, d in rows if (p := event_preview(k, json.loads(d)))), None)
+                if hit:
+                    value = {"last_role": hit[0], "last_preview": hit[1]}
+                    break
+                before = rows[-1][0]
+            self._last[chat_id] = (last, value)
+            out[chat_id] = value
+        return out
 
     def chat_events(self, chat_id: str, after: int = 0) -> list[dict]:
         rows = self._exec("SELECT seq, kind, data, at FROM chat_events WHERE chat_id = ? AND seq > ? ORDER BY seq",

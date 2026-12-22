@@ -60,8 +60,11 @@ def task_prompt(ctx: Ctx, text: str, t) -> str:
 
 @router.get("")
 def list_chats(ctx: Ctx = Depends(get_ctx)):
-    """会話の一覧（新しく話した順）。古い会話も消さない。"""
-    return {"chats": [_json(ctx, c) for c in ctx.db.chats()]}
+    """会話の一覧（新しく話した順）。古い会話も消さない。
+    last_role（user・assistant）と last_preview（最後の発言の抜粋。Markdown の記号なし）は一覧にだけ付ける。"""
+    last = ctx.db.last_previews()
+    none = {"last_role": None, "last_preview": None}
+    return {"chats": [{**_json(ctx, c), **last.get(c["id"], none)} for c in ctx.db.chats()]}
 
 
 @router.post("")

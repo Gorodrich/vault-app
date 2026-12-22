@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -132,6 +133,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
     }
     val uri = LocalUriHandler.current
     val focus = remember { FocusRequester() }
+    val thumbs = remember(vm) { Thumbs(vm.thumbs, vm::loadThumb) }
     Column(Modifier.fillMaxSize().imePadding()) {
         ChatTopBar(
             title = vm.chat?.title ?: if (vm.taskMode) "タスクの相談" else "新しい相談",
@@ -153,11 +155,11 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
             if (vm.fresh) NewChatGuide(container, vm, taskId, onPrompt = { focus.requestFocus() })
             else LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(items, key = { _, item -> item.key }) { i, item ->
-                    Box(Modifier.padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item, divided = i > 0) }
+                    Box(Modifier.padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item, thumbs, divided = i > 0) }
                 }
                 outgoing?.let { sent ->
                     item(key = "outgoing") {
-                        Box(Modifier.padding(top = gapBefore(items.lastOrNull(), sent)).alpha(if (vm.sending) 0.6f else 1f)) { ChatItemView(sent, divided = items.isNotEmpty()) }
+                        Box(Modifier.padding(top = gapBefore(items.lastOrNull(), sent)).alpha(if (vm.sending) 0.6f else 1f)) { ChatItemView(sent, thumbs, divided = items.isNotEmpty()) }
                     }
                 }
                 if (busy != null) item(key = "busy") {
@@ -386,14 +388,31 @@ private fun FileIcon(name: String) {
     )
 }
 
-/** 送った後の添付（吹き出しの中）。常時稼働機のパスは出さず、名前だけにする */
+/** 送った後の添付（吹き出しの中）。画像は小さな絵と名前、ほかは（消えた画像も）名前の札。常時稼働機のパスは出さない */
 @Composable
-private fun SentFile(name: String) {
+private fun SentFileView(f: SentFile, thumbs: Thumbs) {
+    val ref = f.thumbRef
+    if (ref != null) LaunchedEffect(ref) { thumbs.load(ref) }
+    val thumb = ref?.let { thumbs.loaded[it] }
+    // 読んでいる間も同じ大きさを空けておく（読めたときに会話が動かないように）
+    val picture = ref != null && (thumb != null || ref !in thumbs.loaded)
     Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp)) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FileIcon(name)
+        if (picture) Column(Modifier.width(180.dp)) {
+            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                if (thumb != null) Image(thumb, contentDescription = "送った画像", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                else FileIcon(f.name)
+            }
             Text(
-                name,
+                f.name,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        } else Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FileIcon(f.name)
+            Text(
+                f.name,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
@@ -403,9 +422,12 @@ private fun SentFile(name: String) {
     }
 }
 
+/** 送った画像の小さな絵: 読めたもの（null は出せない）と、読み始める関数 */
+private class Thumbs(val loaded: Map<String, ImageBitmap?>, val load: (String) -> Unit)
+
 /** [divided] なら、本人の発言の上に線を引く（どこから次のやりとりかが分かるように） */
 @Composable
-private fun ChatItemView(item: ChatItem, divided: Boolean = false) {
+private fun ChatItemView(item: ChatItem, thumbs: Thumbs, divided: Boolean = false) {
     when (item) {
         is ChatItem.Mine -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             if (divided) HorizontalDivider(Modifier.padding(bottom = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
@@ -416,7 +438,7 @@ private fun ChatItemView(item: ChatItem, divided: Boolean = false) {
             ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (item.text.isNotEmpty()) SelectionContainer { Text(item.text) }
-                    item.files.forEach { SentFile(it) }
+                    item.files.forEach { SentFileView(it, thumbs) }
                 }
             }
             item.at?.let { TimeText(it, Modifier.padding(top = 4.dp)) }

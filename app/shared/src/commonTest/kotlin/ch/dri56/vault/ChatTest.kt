@@ -10,7 +10,9 @@ import ch.dri56.vault.ui.chat.shortTime
 import ch.dri56.vault.ui.chat.DiffKind
 import ch.dri56.vault.ui.chat.DiffLine
 import ch.dri56.vault.ui.chat.lineDiff
+import ch.dri56.vault.ui.chat.SentFile
 import ch.dri56.vault.ui.chat.chatTime
+
 import ch.dri56.vault.ui.chat.diffCounts
 import ch.dri56.vault.ui.chat.diffHead
 import ch.dri56.vault.ui.chat.groupTools
@@ -130,7 +132,7 @@ class ChatTest {
         val typed = "手順\n\n📎 添付（Read で読める）:\n- なし"
         assertEquals(typed to emptyList(), splitAttachments(typed))
         val mine = chatItems(listOf(ChatEvent(1, "user", "2026-12-20T15:04:00+09:00", JsonObject(mapOf("text" to JsonPrimitive(withAttachments("これ見て", listOf(a, b)))))))).single()
-        assertEquals(ChatItem.Mine("1", "これ見て", listOf("写真.png", "資料 1.pdf"), AT), mine)
+        assertEquals(ChatItem.Mine("1", "これ見て", listOf(SentFile("写真.png", "2026-12-20/ab12cd34"), SentFile("資料 1.pdf")), AT), mine)
     }
 
     @Test

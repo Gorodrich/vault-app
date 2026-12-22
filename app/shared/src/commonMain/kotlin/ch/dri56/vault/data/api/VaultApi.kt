@@ -230,6 +230,19 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
     /** POST /v1/uploads（相談の添付を常時稼働機に置く。返ったパスをメッセージに書いて Claude に読ませる） */
     override suspend fun upload(file: ch.dri56.vault.platform.PickedFile): ApiResult<UploadResult> = sendFile("/v1/uploads", file, null)
 
+    /** GET /v1/uploads/{日付}/{置き場}/thumb（送った画像の小さな絵。添付は30日で消える） */
+    override suspend fun uploadThumb(ref: String): ByteArray? {
+        val conn = settings.connection.first() ?: return null
+        return try {
+            val r = client.get(conn.baseUrl + "/v1/uploads/$ref/thumb") { access(conn) }
+            if (r.status.value == 200 && r.contentType()?.match(ContentType.Image.Any) == true) r.body<ByteArray>() else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** POST /v1/inbox（共有の「資料として置く」。Vault の 20_資料/新規/ に置く） */
     suspend fun inbox(file: ch.dri56.vault.platform.PickedFile, key: String): ApiResult<InboxResult> = sendFile("/v1/inbox", file, key)
 

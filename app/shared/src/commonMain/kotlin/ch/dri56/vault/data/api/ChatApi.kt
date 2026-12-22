@@ -13,4 +13,7 @@ interface ChatApi {
     suspend fun endRemote(id: String, key: String): ApiResult<EndRemoteResponse>
     fun chatEvents(id: String, after: Int): Flow<ChatEvent>
     suspend fun upload(file: PickedFile): ApiResult<UploadResult>
+
+    /** 送った画像の小さな絵（JPEG）。[ref] は「日付/置き場」。消えた・画像でない・つながらないときは null */
+    suspend fun uploadThumb(ref: String): ByteArray?
 }

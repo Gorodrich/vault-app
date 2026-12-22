@@ -8,6 +8,7 @@ import ch.dri56.vault.ui.chat.chatProjects
 import ch.dri56.vault.ui.chat.chatSections
 import ch.dri56.vault.ui.chat.displayPath
 import ch.dri56.vault.ui.chat.filterChats
+import ch.dri56.vault.ui.chat.previewLine
 import ch.dri56.vault.ui.chat.tasksWithoutChat
 import ch.dri56.vault.ui.chat.withPrompt
 import kotlin.test.Test
@@ -81,5 +82,16 @@ class ChatListTest {
         assertEquals("運用 / プロジェクト / 試験.md", displayPath("/opt/vault/50_運用/プロジェクト/試験.md"))
         assertEquals("調査 / 2026 / 2026-12-19_弱点.md", displayPath("/opt/vault/30_調査/2026/2026-12-19_弱点.md"))
         assertEquals("/home/a/uploads/b.png", displayPath("/home/a/uploads/b.png"))
+    }
+
+    @Test
+    fun previewIsHiddenWhenItRepeatsTheTitle() {
+        fun line(title: String, role: String?, preview: String?) =
+            previewLine(ChatView(id = "x", title = title, status = "done", createdAt = "2026-12-23T09:00:00+09:00", updatedAt = "2026-12-23T09:00:00+09:00", lastRole = role, lastPreview = preview))
+        assertEquals(null, line("レシートをメモにして", "user", "レシートをメモにして"))
+        assertEquals(null, line("長い題の…", "user", "長い題の続きの文"))   // 題は途中で切れている
+        assertEquals("自分: 金額も足して", line("レシートをメモにして", "user", "金額も足して"))
+        assertEquals("レシートをメモにしてと言われました", line("レシートをメモにして", "assistant", "レシートをメモにしてと言われました"))
+        assertEquals(null, line("古いサーバー", null, null))
     }
 }

@@ -2,6 +2,8 @@
 
 - POST /uploads: 相談の添付。常時稼働機の一時フォルダ（Vault の外）に置き、パスを返す。アプリはメッセージにパスを書いて
   Claude に Read させる（決定済み）。claude には `--add-dir` でこのフォルダを渡す（chat_runner）。30日で消す。
+- GET /uploads/{day}/{box}/thumb: 相談に添付した画像の小さな絵（JPEG）。会話に出す。画像でない・開けない形式（HEIC など）は 415、
+  30日で消えた後は 404（アプリは名前の札に戻す）。
 - ファイル名は、欄 `name` があればそちらを使う（multipart の filename は非 ASCII の書き方がクライアントによって違うため。
   欄の値は UTF-8 で読まれる）。
 - POST /inbox: 共有の「資料として置く」。Vault の `20_資料/新規/` に元の名前で置く。取り込み（Markdown にして配置）は
@@ -10,6 +12,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 import os
 import re
 import shutil
@@ -17,7 +20,8 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from PIL import Image, ImageOps
 
 from ..config import JST
 from ..context import Ctx, get_ctx, write_op
@@ -26,6 +30,7 @@ router = APIRouter(tags=["files"])
 
 MAX_BYTES = 50 * 1024 * 1024    # Cloudflare の無料の版の要求の上限（100MB）より小さくする
 UPLOAD_DAYS = 30
+THUMB_PX = 480                   # 小さな絵の長いほうの辺
 INBOX_DIR = Path("20_資料") / "新規"
 
 
@@ -65,6 +70,36 @@ async def upload(file: UploadFile = File(...), name: str | None = Form(None), ct
     path = folder / safe_name(name or file.filename)
     path.write_bytes(data)
     return {"path": str(path), "name": path.name, "size": len(data)}
+
+
+def thumbnail(path: Path) -> bytes:
+    """画像を THUMB_PX に収まる JPEG にする。向きは写真の記録（EXIF）に合わせ、透けるところは白にする。開けなければ例外"""
+    with Image.open(path) as im:
+        im.draft("RGB", (THUMB_PX, THUMB_PX))   # JPEG は小さく読む（大きな写真でも速く、メモリも使わない）
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((THUMB_PX, THUMB_PX))
+        im = im.convert("RGBA")
+        flat = Image.new("RGB", im.size, "white")
+        flat.paste(im, mask=im.getchannel("A"))
+    out = io.BytesIO()
+    flat.save(out, "JPEG", quality=80)
+    return out.getvalue()
+
+
+@router.get("/uploads/{day}/{box}/thumb")
+def upload_thumb(day: str, box: str, ctx: Ctx = Depends(get_ctx)):
+    # upload が作る形だけを受ける（ほかのフォルダを読ませない）
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day, re.ASCII) or not re.fullmatch(r"[0-9a-f]{8}", box):
+        raise HTTPException(404, "その添付はない")
+    folder = ctx.settings.uploads_dir / day / box
+    path = next((p for p in folder.iterdir() if p.is_file()), None) if folder.is_dir() else None
+    if path is None:
+        raise HTTPException(404, "その添付はない（30日で消える）")
+    try:
+        data = thumbnail(path)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise HTTPException(415, "画像として開けない") from None
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.post("/inbox", status_code=201)

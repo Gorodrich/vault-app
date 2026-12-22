@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from vault_api.main import create_app
+from vault_api.preview import event_preview, plain, user_preview
 from vault_api.routers.status import parse_sign_in
 
 FAKE = Path(__file__).with_name("fake_claude.py")
@@ -160,6 +161,46 @@ def test_idempotency_and_read_only(cc, chat_settings):
     events(cc, a["id"])
     with TestClient(create_app(dataclasses.replace(chat_settings, read_only=True))) as ro:
         assert ro.post("/v1/chats", json={"text": "x"}).status_code == 503
+
+
+def test_preview_is_plain_text():
+    assert plain("## 見出し\n\n- **太字** と `コード`\n1. [[年末の仕事|仕事]] [字](https://x.y)") == "見出し 太字 と コード 仕事 字"
+    assert plain("| 分野 | 数 |\n|---|---|\n| 正規化 | 7 |") == "分野 数 正規化 7"
+    assert plain("あ" * 100) == "あ" * 80 + "…"
+    assert plain("- [ ] やること\n---\n```py\nx_1 = 2\n```") == "やること x_1 = 2"
+    files = "\n\n📎 添付（Read で読める）:\n- /s/uploads/2026-12-22/ab12cd34/写真 1.png\n- /s/uploads/2026-12-22/ab12cd35/b.pdf"
+    assert user_preview("これ見て" + files) == "これ見て"
+    assert user_preview("添付を見てほしい。" + files) == "添付: 写真 1.png、b.pdf"
+    say = {"type": "assistant", "message": {"content": [{"type": "text", "text": "答え"}, {"type": "tool_use", "name": "Read"}]}}
+    assert event_preview("claude", say) == ("assistant", "答え")
+    assert event_preview("claude", {**say, "parent_tool_use_id": "t1"}) is None   # サブエージェント
+    assert event_preview("end", {"status": "done"}) is None
+
+
+def test_list_has_last_preview(cc):
+    db = cc.app.state.ctx.db
+
+    def last(chat_id):
+        c = next(c for c in cc.get("/v1/chats").json()["chats"] if c["id"] == chat_id)
+        return c["last_role"], c["last_preview"]
+
+    def say(text):
+        db.add_chat_event("c1", "claude", {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+
+    db.add_chat("c1", "題", None, None)
+    assert last("c1") == (None, None)
+    db.add_chat_event("c1", "user", {"text": "質問"})
+    assert last("c1") == ("user", "質問")
+    say("**答え**")
+    for _ in range(45):   # 文のない行が続いても、最後の文まで戻る
+        db.add_chat_event("c1", "claude", {"type": "user", "message": {"content": []}})
+    db.add_chat_event("c1", "end", {"status": "done"})
+    assert last("c1") == ("assistant", "答え")
+    db.add_chat_event("c1", "claude", {"type": "system"})   # 増えた分に文がなければ、前のまま
+    assert last("c1") == ("assistant", "答え")
+    say("次の答え")
+    assert last("c1") == ("assistant", "次の答え")
+    assert "last_preview" not in cc.get("/v1/chats/c1").json()["chat"]
 
 
 def test_status_reports_chats_and_sign_in(cc):

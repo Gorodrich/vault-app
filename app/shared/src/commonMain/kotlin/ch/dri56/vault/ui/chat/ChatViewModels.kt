@@ -2,6 +2,7 @@ package ch.dri56.vault.ui.chat
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -15,6 +16,7 @@ import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.data.api.UploadResult
 import ch.dri56.vault.platform.PickedFile
 import ch.dri56.vault.platform.SharedContent
+import ch.dri56.vault.platform.decodeImage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -85,6 +87,16 @@ class ChatViewModel(
 
     /** 送る前の添付（常時稼働機に置いたもの。送ったら発言に path を書く） */
     val attachments = mutableStateListOf<Attachment>()
+
+    /** 送った画像の小さな絵。null は出せない（消えた・開けない）。まだ頼んでいないものは入っていない */
+    val thumbs = mutableStateMapOf<String, ImageBitmap?>()
+    private val askedThumbs = mutableSetOf<String>()
+
+    /** 小さな絵を読む（画面に出たときに呼ぶ。1つにつき1回） */
+    fun loadThumb(ref: String) {
+        if (ref in thumbs || !askedThumbs.add(ref)) return
+        viewModelScope.launch { thumbs[ref] = api.uploadThumb(ref)?.let(::decodeImage) }
+    }
 
     /** いま常時稼働機に置いている途中のファイル */
     var uploadingFile by mutableStateOf<PickedFile?>(null)
@@ -250,6 +262,8 @@ class ChatViewModel(
         outgoing = text
         input = ""
         attachments.clear()
+        // 送ったばかりの画像は、手元の小さな絵をそのまま出す
+        files.forEach { a -> a.thumb?.let { t -> sentFile(a.file.path).thumbRef?.let { ref -> thumbs[ref] = t } } }
         sending = true
         viewModelScope.launch {
             val id = chatId

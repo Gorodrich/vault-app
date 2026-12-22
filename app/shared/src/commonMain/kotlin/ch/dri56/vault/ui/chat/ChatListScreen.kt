@@ -289,6 +289,15 @@ private fun ChatRow(l: ChatLine, onClick: () -> Unit) {
             if (c.taskId != null) Icon(AppIcons.TaskAlt, contentDescription = "タスクの相談", tint = muted, modifier = Modifier.padding(top = 2.dp).size(20.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(c.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                previewLine(c)?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 val pill = hasPill(c)
                 if (pill || c.project != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (pill) ChatPill(c)
