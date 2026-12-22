@@ -1,62 +1,44 @@
 package ch.dri56.vault.ui.diary
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
-import ch.dri56.vault.ui.MarkdownText
-import ch.dri56.vault.ui.noteBody
-import ch.dri56.vault.ui.parts.GroupCard
-import ch.dri56.vault.ui.parts.NoteInputBar
-import ch.dri56.vault.ui.parts.StatusPill
-import ch.dri56.vault.ui.theme.AppIcons
-import ch.dri56.vault.ui.theme.card
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
@@ -74,7 +56,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -85,14 +75,22 @@ import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DiaryNote
 import ch.dri56.vault.data.api.DiaryResponse
+import ch.dri56.vault.data.api.Habits
+import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.calendar.CalEvent
 import ch.dri56.vault.data.calendar.CalResult
 import ch.dri56.vault.data.calendar.GoogleCalendar
-import ch.dri56.vault.data.api.Habits
-import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
+import ch.dri56.vault.ui.MarkdownText
+import ch.dri56.vault.ui.noteBody
+import ch.dri56.vault.ui.parts.Choice
+import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.NoteInputBar
+import ch.dri56.vault.ui.parts.StatusPill
+import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.today.dayTitle
+import kotlin.time.Instant
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
@@ -104,7 +102,6 @@ import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
-import kotlin.time.Instant
 
 sealed interface DiaryState {
     data object Loading : DiaryState
@@ -601,26 +598,6 @@ private fun HabitsCard(vm: DiaryViewModel, day: LocalDate, h: Habits, isToday: B
     }
 }
 
-/** 選ぶ値の1つ（気分の数字・運動の ○×）。[icon] があれば、文字の代わりに出す */
-@Composable
-private fun Choice(text: String, selected: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null, onClick: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) c.primaryContainer else c.card,
-        contentColor = if (selected) c.onPrimaryContainer else c.onSurface,
-        border = BorderStroke(1.dp, if (selected) c.primary else c.outlineVariant),
-        modifier = modifier.height(40.dp),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (icon != null) Icon(icon, contentDescription = text, modifier = Modifier.size(20.dp))
-            else Text(text, style = MaterialTheme.typography.titleSmall)
-        }
-    }
-}
-
 /** 起床・就寝・睡眠の1つ。直せるもの（[onEdit] あり）だけ藍色で、鉛筆を付ける */
 @Composable
 private fun TimeCell(label: String, value: String, modifier: Modifier, onEdit: (() -> Unit)?) {
@@ -638,7 +615,7 @@ private fun TimeCell(label: String, value: String, modifier: Modifier, onEdit: (
     }
 }
 
-private fun hours(v: Double): String = if (v == v.toLong().toDouble()) "${v.toLong()}h" else "${v}h"
+internal fun hours(v: Double): String = if (v == v.toLong().toDouble()) "${v.toLong()}h" else "${v}h"
 
 /** "7:30"・"0730" などを "07:30" にする。読めなければ null */
 internal fun normalizeTime(s: String): String? {

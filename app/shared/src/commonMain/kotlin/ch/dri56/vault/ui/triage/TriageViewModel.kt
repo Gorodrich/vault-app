@@ -83,6 +83,11 @@ class TriageViewModel(
     /** まだ振り分けていないカード（先頭が今のカード） */
     val deck = mutableStateListOf<Card>()
     val waiting = mutableStateListOf<TaskView>()
+    /** 開いたときのカードの数。進み具合を出すのに使う */
+    var cardTotal by mutableStateOf(0)
+        private set
+    /** 今のカードが何枚目か（理由を聞いている間は、そのカードのまま） */
+    val cardNumber: Int get() = (cardTotal - deck.size + if (asking == null) 1 else 0).coerceIn(1, cardTotal.coerceAtLeast(1))
     private val history = mutableStateListOf<Sorted>()
     val canUndo: Boolean get() = history.isNotEmpty()
     val sortedCount: Int get() = history.size
@@ -135,6 +140,7 @@ class TriageViewModel(
             hold.clear(); hold += sr.value.hold
             planCount = plan.size
             deck.clear(); deck += cr.value.cards
+            cardTotal = deck.size
             waiting.clear(); waiting += cr.value.waiting
             history.clear()
             if (night && tr is ApiResult.Ok && dr is ApiResult.Ok) {

@@ -2,11 +2,13 @@ package ch.dri56.vault.ui.parts
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.card
@@ -97,6 +100,36 @@ internal fun IconText(icon: ImageVector?, text: String, modifier: Modifier = Mod
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         icon?.let { Icon(it, contentDescription = null, tint = color, modifier = Modifier.size(16.dp)) }
         Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+    }
+}
+
+/** 選ぶ値の1つ（気分の数字・運動の ○×）。[icon] があれば文字の代わりに、[showText] なら文字と並べて出す */
+@Composable
+internal fun Choice(
+    text: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    showText: Boolean = false,
+    height: Dp = 40.dp,
+    onClick: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) c.primaryContainer else c.card,
+        contentColor = if (selected) c.onPrimaryContainer else c.onSurface,
+        border = BorderStroke(1.dp, if (selected) c.primary else c.outlineVariant),
+        modifier = modifier.height(height),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                icon?.let { Icon(it, contentDescription = if (showText) null else text, modifier = Modifier.size(20.dp)) }
+                if (icon == null || showText) Text(text, style = MaterialTheme.typography.titleSmall)
+            }
+        }
     }
 }
 
