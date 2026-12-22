@@ -24,7 +24,7 @@ private fun hm(t: LocalDateTime) = "${t.hour.toString().padStart(2, '0')}:${t.mi
 
 /**
  * 予約するものを選ぶ（要件 4.28）: まだ始まっていない・済みでないブロック。
- * 済み = [doneIds]（日記の done_tasks と、画面で済みにしたもの）にタスクの 🆔 があるもの
+ * 済み = [doneIds]（台帳で済み・取りやめのものと、画面で済みにしたもの）にタスクの 🆔 があるもの
  */
 internal fun alarmsFor(blocks: List<Block>, doneIds: Set<String>, now: Instant): List<BlockAlarm> =
     blocks.filter { !it.eventId.startsWith("tmp-") && (it.taskId == null || it.taskId !in doneIds) }

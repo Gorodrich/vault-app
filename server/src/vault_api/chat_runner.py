@@ -18,7 +18,7 @@ import os
 import signal
 import uuid
 
-from .config import Settings
+from .config import Settings, day_prompt
 from .db import Db
 
 log = logging.getLogger("vault_api.chat")
@@ -126,7 +126,7 @@ class ChatRunner:
     # ---------- claude -p ----------
     def _cmd(self, prompt: str, session_id: str | None) -> list[str]:
         cmd = [*self.settings.claude_cmd, "-p", "--permission-mode", "auto", "--model", self.settings.chat_model,
-               "--append-system-prompt", SYSTEM_PROMPT, "--output-format", "stream-json", "--verbose",
+               "--append-system-prompt", SYSTEM_PROMPT + day_prompt(self.settings), "--output-format", "stream-json", "--verbose",
                # 添付（POST /uploads）は Vault の外に置くので、読めるように渡す
                "--add-dir", str(self.settings.uploads_dir)]
         if session_id:

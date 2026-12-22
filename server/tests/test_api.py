@@ -351,6 +351,29 @@ def test_diary_done_tasks_with_time(client):
     assert [t["id"] for t in d["done_tasks"]] == ["near01"]
 
 
+def test_diary_done_time_after_4am_before_sleep(client, settings):
+    """寝ずに4時を過ぎて済ませた分も、✅ の日（前日）の日記に時刻つきで出る。"""
+    client.app.state.ctx.settings = dataclasses.replace(settings, routine_state=settings.state_dir / "routine.json")
+    (settings.state_dir / "routine.json").write_text('{"morning_done": "2026-12-20"}', encoding="utf-8")
+    client.post("/v1/tasks/near01/done", json={"at": "2026-12-21T05:38:00+09:00"})
+    d = client.get("/v1/days/2026-12-20/diary").json()
+    assert [(t["id"], t["time"]) for t in d["done_tasks"]] == [("near01", "05:38")]
+
+
+def test_diary_done_time_from_ledger_note(client, vault_dir):
+    """アプリの外で済ませたものは、台帳の注記の時刻を使う。最後の済・承認が ✅ の日のものでなければ使わない。"""
+    p = vault_dir / "50_運用" / "タスク.md"
+    p.write_text(p.read_text(encoding="utf-8") + """- [x] 夜中 🆔 nt0001 ✅ 2026-12-22 （本人・済 2026-12-22 02:52: 理由）
+- [x] 理由なし 🆔 nt0002 ✅ 2026-12-22 （本人・承認 2026-12-22 14:05）
+- [x] 時刻なし 🆔 nt0003 ✅ 2026-12-22 （本人・済 2026-12-22: 02:10 に気づいた）
+- [x] 済ませ直し 🆔 nt0004 ✅ 2026-12-22 （本人・済 2026-12-22 09:00） （本人・戻す 2026-12-22） （本人・済 2026-12-22）
+- [x] 日付違い 🆔 nt0005 ✅ 2026-12-22 （本人・済 2026-12-20 10:00）
+""", encoding="utf-8")
+    d = client.get("/v1/days/2026-12-22/diary").json()
+    assert [(t["id"], t["time"]) for t in d["done_tasks"]] == [
+        ("nt0002", "14:05"), ("nt0001", "02:52"), ("nt0003", None), ("nt0004", None), ("nt0005", None)]
+
+
 def test_edit_and_delete_notes(client, vault_dir):
     p = _write_note(vault_dir, "2026-12-20", NOTE_1220)
     notes = client.get("/v1/days/2026-12-20/diary").json()["notes"]

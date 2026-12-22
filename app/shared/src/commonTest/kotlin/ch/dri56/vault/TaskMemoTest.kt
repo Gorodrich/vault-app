@@ -51,6 +51,18 @@ class TaskMemoTest {
     }
 
     @Test
+    fun ledgerNotesMayHaveTime() {
+        assertEquals(
+            listOf(
+                LedgerNote("済", "2026-12-22", "理由", "02:52"),
+                LedgerNote("やめる", "2026-12-22", "", "14:05"),
+                LedgerNote("済", "2026-12-22", "02:10 に気づいた"),
+            ),
+            taskMemo("本を売る （本人・済 2026-12-22 02:52: 理由） （本人・やめる 2026-12-22 14:05） （本人・済 2026-12-22: 02:10 に気づいた）", "本を売る").notes,
+        )
+    }
+
+    @Test
     fun marksAndNotesWithoutReasonAreNotesToo() {
         val m = taskMemo(
             "日程を決める（前の会 2026-12-01: 欠席） （待ち 2026-12-17: 佐藤さん（会社）・返事） （本人・解除候補却下 2026-12-22〈根拠: 返事が来た〉） （本人・延期→2026-12-30 2026-12-22）",

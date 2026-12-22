@@ -83,6 +83,8 @@ def test_new_chat_runs_claude_and_streams_events(cc, vault_dir):
     assert argv[argv.index("--model") + 1] == "opus"
     assert argv[argv.index("--output-format") + 1] == "stream-json" and "--verbose" in argv
     assert "--resume" not in argv
+    day = cc.app.state.ctx.settings.current_day().isoformat()
+    assert f"いまの活動日は {day}" in argv[argv.index("--append-system-prompt") + 1]
     assert Path(argv[argv.index("--add-dir") + 1]) == cc.app.state.ctx.settings.uploads_dir   # 添付を読めるように
     assert Path(json.loads(evs[4]["data"]["data"]["message"]["content"][0]["text"])["cwd"]) == vault_dir
     tool_result = evs[3]["data"]["data"]

@@ -53,16 +53,33 @@ def habits_json(raw: dict[str, str]) -> dict:
     }
 
 
+# 台帳の行の、済ませたときの注記。時刻は 〜 02:52 の形で付くことがある（2026-12-23 に Vault 側と決めた形）
+CLOSED_NOTE_RE = re.compile(r"（本人・(?:済|承認) (\d{4}-\d{2}-\d{2})(?: ([01]\d|2[0-3]):([0-5]\d))?(?=[:）])")
+
+
 def _activity_range(ctx: Ctx, day: dt.date) -> tuple[dt.datetime, dt.datetime]:
+    """活動日 day に入りうる時刻。寝ずに4時を過ぎても、朝の処理（遅くとも翌日の正午の自動実行）までは day のまま。"""
     start = dt.datetime.combine(day, dt.time(ctx.settings.day_start_hour), JST)
-    return start, start + dt.timedelta(days=1)
+    return start, dt.datetime.combine(day + dt.timedelta(days=1), dt.time(12), JST)
+
+
+def _note_time(raw: str, day: dt.date, start_hour: int) -> dt.datetime | None:
+    """台帳の注記の時刻（チャット・Discord などで済ませた分）。最後の済・承認が ✅ の日のものであるときだけ使う
+    （済ませて戻して済ませ直した行には、前の注記も残る）。日付は活動日、時刻は時計のままなので、4時前は翌日にする。"""
+    m = None
+    for m in CLOSED_NOTE_RE.finditer(raw):
+        pass
+    if m is None or m.group(1) != day.isoformat() or m.group(2) is None:
+        return None
+    t = dt.time(int(m.group(2)), int(m.group(3)))
+    return dt.datetime.combine(day + dt.timedelta(days=t.hour < start_hour), t, JST)
 
 
 @router.get("/diary")
 def get_diary(day: dt.date, ctx: Ctx = Depends(get_ctx)):
     """日記タブの中身。予定はアプリがカレンダーから足す。とどまった場所・歩数はまだない（位置・健康データの版で足す）。"""
     parts = ctx.vault.diary_parts(day)
-    # 済ませたタスク: 台帳の ✅ がこの日のもの。時刻は API の記録（アプリから済ませたものだけ。Discord のボタンなどは日付だけ）
+    # 済ませたタスク: 台帳の ✅ がこの日のもの。時刻は台帳の注記、なければ API の記録（アプリから済ませたもの）
     start, end = _activity_range(ctx, day)
     times: dict[str, dt.datetime] = {}
     for ev in ctx.db.task_events_between(start, end):
@@ -71,7 +88,7 @@ def get_diary(day: dt.date, ctx: Ctx = Depends(get_ctx)):
         elif ev["kind"] == "reopen":
             times.pop(ev["task_id"], None)
     ledger, archived = ctx.vault.tasks()
-    rows = [(times.get(t.id or ""), t) for t in list(ledger) + list(archived)
+    rows = [(_note_time(t.raw, day, ctx.settings.day_start_hour) or times.get(t.id or ""), t) for t in list(ledger) + list(archived)
             if t.status == "done" and t.dates.get("done") == day]
     rows.sort(key=lambda r: (r[0] is None, r[0] or start))   # 時刻のあるものを日時の順に（4時前は後ろ）、ないものは最後
     done = [{"id": t.id, "title": ctx.vault.tc.title_of(t.body), "time": at.strftime("%H:%M") if at else None}

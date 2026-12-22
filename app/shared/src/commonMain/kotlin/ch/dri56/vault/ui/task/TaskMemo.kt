@@ -2,9 +2,10 @@ package ch.dri56.vault.ui.task
 
 /**
  * 台帳の注記。task_cards.py が付ける （本人・済 2026-12-22: 理由）・（本人・候補却下 2026-12-22〈根拠: …〉）と、
- * 印や自動の完了を残した （待ち 2026-12-22: …）・（自動完了 2026-12-22: …）の形
+ * 印や自動の完了を残した （待ち 2026-12-22: …）・（自動完了 2026-12-22: …）の形。
+ * 済・承認・やめる には時刻が付くことがある（（本人・済 2026-12-22 02:52: 理由）。日付は活動日、時刻は時計のまま）
  */
-internal data class LedgerNote(val label: String, val date: String, val reason: String)
+internal data class LedgerNote(val label: String, val date: String, val reason: String, val time: String? = null)
 
 /**
  * 台帳の行の本文を、読む形に分けたもの。題（API の title）にすでに出ている文は繰り返さない。
@@ -13,7 +14,7 @@ internal data class LedgerNote(val label: String, val date: String, val reason: 
 internal data class TaskMemo(val lead: List<String>, val steps: List<String>, val notes: List<LedgerNote>)
 
 private val NOTE = Regex(
-    """\s*（(?:本人・([^（）:\s]+)|(待ち|待ち解除候補|完了候補|自動完了)) (\d{4}-\d{2}-\d{2})(?:: )?((?:[^（）]|（[^（）]*）)*)）""",
+    """\s*（(?:本人・([^（）:\s]+)|(待ち|待ち解除候補|完了候補|自動完了)) (\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2})(?=[:）]))?(?:: )?((?:[^（）]|（[^（）]*）)*)）""",
 )
 private const val CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 /** 丸数字の直後にこれが来たら、手順の頭ではなく「①〜④」「①②が入ったら」のような参照 */
@@ -21,8 +22,8 @@ private const val REFERENCE_NEXT = "$CIRCLED〜～~、・と-"
 
 internal fun taskMemo(body: String, title: String): TaskMemo {
     val notes = NOTE.findAll(body).map { m ->
-        val (byUser, mark, date, reason) = m.destructured
-        LedgerNote(byUser.ifEmpty { mark }, date, reason.trim())
+        val (byUser, mark, date, time, reason) = m.destructured
+        LedgerNote(byUser.ifEmpty { mark }, date, reason.trim(), time.ifEmpty { null })
     }.toList()
     val text = NOTE.replace(body, "").trim()
 

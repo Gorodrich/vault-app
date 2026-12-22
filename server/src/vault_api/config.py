@@ -72,6 +72,15 @@ class Settings:
         return base
 
 
+def day_prompt(settings: Settings) -> str:
+    """相談の claude への指示に足す、今の活動日。0時を過ぎてから済みにしたタスクの ✅ が翌日の日付になるのを防ぐ。"""
+    return (f"いまの活動日は {settings.current_day().isoformat()}（寝るまでは、0時を過ぎても前の日のまま数える）。"
+            "本人が今済ませたと言ったタスクの完了日・取りやめの日には、暦の今日ではなくこの日付を使う。"
+            "本人が別の日を言ったときはその日にする。"
+            "task スキルに task_cards.py --close --by user の手順があれば、今済ませたものは --date と --at を省いて実行する"
+            "（活動日と今の時刻はコマンドが入れる。--date だけを渡すと時刻が残らない）。")
+
+
 def load() -> Settings:
     home = Path.home()
     return Settings(

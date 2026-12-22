@@ -121,6 +121,9 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
     /** GET /v1/tasks?status=open（未完了のタスク全体。group・プロジェクトつき） */
     suspend fun openTasks(): ApiResult<TasksResponse> = get("/v1/tasks?status=open")
 
+    /** GET /v1/tasks?status=all（済み・取りやめも含む台帳全体。アーカイブは含まない） */
+    suspend fun allTasks(): ApiResult<TasksResponse> = get("/v1/tasks?status=all")
+
     /** GET /v1/projects（group ごとの進行中のプロジェクト） */
     suspend fun projects(): ApiResult<ProjectsResponse> = get("/v1/projects")
 

@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .config import Settings
+from .config import Settings, day_prompt
 from .db import Db
 
 log = logging.getLogger("vault_api.remote")
@@ -75,7 +75,7 @@ class RemoteSessions:
         env = ["env", f"PATH={os.environ.get('PATH', '')}", "CLAUDE_CODE_SUBAGENT_MODEL=sonnet"]
         claude = [*self.settings.claude_cmd, "--resume", session_id, "--remote-control", "--name", f"vault-app: {title}",
                   "--permission-mode", "auto", "--model", self.settings.chat_model,
-                  "--append-system-prompt", REMOTE_PROMPT]
+                  "--append-system-prompt", REMOTE_PROMPT + day_prompt(self.settings)]
         return shlex.join(env + claude)
 
     # ---------- 状態 ----------

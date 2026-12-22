@@ -61,6 +61,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
@@ -96,6 +97,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
@@ -106,6 +108,19 @@ sealed interface SummaryState {
     data object NotConfigured : SummaryState
     data class Loaded(val summary: DaySummary) : SummaryState
     data class Failed(val message: String) : SummaryState
+}
+
+/**
+ * もう終わったタスク（🆔 → done・cancelled）: 台帳の状態と、この画面で済みにして台帳にまだ出ていないもの。
+ * 完了日は見ない（0時を過ぎて別の経路で済ませると、✅ が活動日とずれることがあるため）
+ */
+internal fun closedTasks(ledger: Map<String, TaskView>, local: Set<String>): Map<String, String> =
+    ledger.filterValues { it.status != "open" }.mapValues { it.value.status } + local.associateWith { "done" }
+
+/** 帯に出すもの: plan の順に、タイムラインに置いていないもの。終わったものも残す（薄く出す） */
+internal fun bandTasks(s: DaySummary, placed: Set<String>, ledger: Map<String, TaskView>, local: Map<String, TaskView>): List<TaskView> {
+    val open = s.planTasks.associateBy { it.id }
+    return s.plan.filter { it !in placed }.mapNotNull { open[it] ?: local[it] ?: ledger[it] }
 }
 
 class TodayViewModel(
@@ -127,11 +142,11 @@ class TodayViewModel(
     /** 今日のブロック（専用カレンダー。要件 4.26）。専用カレンダーがなければ NotConnected */
     var blocks by mutableStateOf<CalResult<List<Block>>?>(null)
         private set
-    /** その日に済ませたタスク（日記の done_tasks。Discord などで済ませたものも含む）。ブロックを薄くするのに使う */
-    var doneToday by mutableStateOf<Set<String>>(emptySet())
+    /** 台帳のタスク（🆔 → 済み・取りやめも含む）。どの経路で済ませても薄くするのに使う。読めなければ前のまま */
+    var ledger by mutableStateOf<Map<String, TaskView>>(emptyMap())
         private set
 
-    /** 帯で済みにしたタスク（その日の間は薄くして残す。タイムラインのブロックと同じ決まり）。API の plan_tasks は未完了だけなので、ここで持つ */
+    /** この画面で済みにして、台帳にまだ出ていないもの（押したらすぐ薄くする）。台帳を読み直せたら外す */
     val doneTasks = mutableStateMapOf<String, TaskView>()
 
     /** 一言の入力欄 */
@@ -148,22 +163,21 @@ class TodayViewModel(
     }
 
     /**
-     * 帯に出すもの: plan の順に、未完了（API）と、この画面で済みにしたもの。
+     * 帯に出すもの: plan の順に、未完了と、済み・取りやめになったもの（薄くして残す）。
      * タイムラインに置いたもの（今日のブロックの vaultTask）は除く（要件 4.11・4.26: 帯は「まだ時間に置いていないもの」）
      */
     fun band(s: DaySummary): List<TaskView> {
-        val open = s.planTasks.associateBy { it.id }
         val placed = (blocks as? CalResult.Ok)?.value?.mapNotNull { it.taskId }?.toSet().orEmpty()
-        return s.plan.filter { it !in placed }.mapNotNull { open[it] ?: doneTasks[it] }
+        return bandTasks(s, placed, ledger, doneTasks)
     }
 
-    /** ブロックを薄くするタスク: 日記の done_tasks と、この画面で済みにしたもの */
-    fun doneIds(): Set<String> = doneToday + doneTasks.keys
+    /** 薄くするタスク（🆔 → done・cancelled） */
+    fun closed(): Map<String, String> = closedTasks(ledger, doneTasks.keys)
 
-    /** ブロックのタスク（plan の未完了から探す。見つからなければ null） */
+    /** ブロックのタスク（plan の未完了、なければ台帳から探す。見つからなければ null） */
     fun taskOf(b: Block): TaskView? {
         val s = (summary as? SummaryState.Loaded)?.summary ?: return null
-        return s.planTasks.firstOrNull { it.id == b.taskId } ?: doneTasks[b.taskId]
+        return s.planTasks.firstOrNull { it.id == b.taskId } ?: doneTasks[b.taskId] ?: ledger[b.taskId]
     }
 
     private fun setBlocks(f: (List<Block>) -> List<Block>) {
@@ -175,7 +189,7 @@ class TodayViewModel(
     /** 作業ブロックの開始の通知の予約を、今のブロックに合わせる（要件 4.28） */
     private fun resync() {
         val list = (blocks as? CalResult.Ok)?.value ?: return
-        val done = doneIds()
+        val done = closed().keys
         viewModelScope.launch { reminder.sync(list, done) }
     }
 
@@ -248,8 +262,15 @@ class TodayViewModel(
             calendarJob?.cancel()
             calendarJob = launch {
                 val b = launch { blocks = calendar.blocks(d) }
-                val dn = launch { (api.diary(d) as? ApiResult.Ok)?.let { r -> doneToday = r.value.doneTasks.mapNotNull { it.id }.toSet() } }
-                launch { b.join(); dn.join(); resync() }
+                val lg = launch {
+                    // 送り終えたものだけ、台帳の状態に任せる（ほかで戻されたら薄いのも戻る）。送信待ちのものは薄いまま持つ
+                    val sent = if (sender.pendingCount.first() == 0) doneTasks.keys.toSet() else emptySet()
+                    (api.allTasks() as? ApiResult.Ok)?.let { r ->
+                        ledger = r.value.tasks.associateBy { it.id }
+                        sent.forEach { doneTasks -= it }
+                    }
+                }
+                launch { b.join(); lg.join(); resync() }
                 events = calendar.events(d)
             }
             summary = when (val r = api.daySummary(d)) {
@@ -354,7 +375,7 @@ fun TodayScreen(
         (vm.summary as? SummaryState.Loaded)?.let {
             Box(if (showTimeline) Modifier.fillMaxWidth() else Modifier.weight(1f).fillMaxWidth()) {
                 PlanBand(
-                    it.summary, vm.band(it.summary), vm.doneTasks.keys, vm.day, compact = showTimeline, onOpenTask, { t -> doneAsk = t },
+                    it.summary, vm.band(it.summary), vm.closed(), vm.day, compact = showTimeline, onOpenTask, { t -> doneAsk = t },
                     drag = if (!canPlace) null else BandDrag(
                         start = { t, pos -> dragTask = t; dragPos = pos },
                         move = { d -> dragPos += d },
@@ -394,7 +415,7 @@ fun TodayScreen(
                 day = vm.day,
                 events = evs.filter { !it.allDay && !it.fromBefore },
                 blocks = (vm.blocks as? CalResult.Ok)?.value.orEmpty(),
-                doneIds = vm.doneIds(),
+                closed = vm.closed(),
                 nowMinute = nowMinute,
                 dropAt = if (dragTask != null) dropMinute() else null,
                 scroll = scroll,
@@ -452,14 +473,14 @@ private const val BAND_ROWS = 2
 
 /**
  * 「今日やる」の帯（要件 2 の今日タブ）: plan のうち、まだ時間に置いていないもの。見出しを押すと畳める。
- * タップでタスクの詳細、長押しで済み（タイムラインのブロックと同じ操作）。済みにしたものは薄くして残す。
+ * タップでタスクの詳細、長押しで済み（タイムラインのブロックと同じ操作）。済み・取りやめは（どこで決めても）薄くして残す。
  * [compact] なら、行の高さをそろえてちょうど [BAND_ROWS] 件で切る（途中で切れた行を見せない）
  */
 @Composable
 private fun PlanBand(
     s: DaySummary,
     tasks: List<TaskView>,
-    doneIds: Set<String>,
+    closed: Map<String, String>,
     day: LocalDate,
     compact: Boolean,
     onOpenTask: (String) -> Unit,
@@ -479,7 +500,7 @@ private fun PlanBand(
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("今日やる ${tasks.count { it.id !in doneIds }}", style = type.titleSmall, fontWeight = FontWeight.Bold)
+            Text("今日やる ${tasks.count { it.id !in closed }}", style = type.titleSmall, fontWeight = FontWeight.Bold)
             val note = when {
                 tasks.isEmpty() -> if (s.morningDone) "今日やるものは決めていない" else "朝の振り分けで選んだものが並ぶ"
                 open && compact && listState.canScrollForward -> "下に続きあり"
@@ -501,7 +522,7 @@ private fun PlanBand(
             LazyColumn(if (compact) Modifier.heightIn(max = rowHeight * BAND_ROWS) else Modifier, state = listState) {
                 itemsIndexed(tasks, key = { _, t -> t.id }) { i, t ->
                     Box {
-                        PlanRow(t, t.id in doneIds, day, if (compact) Modifier.height(rowHeight) else Modifier.heightIn(min = rowHeight), compact, onOpenTask, onDone, drag)
+                        PlanRow(t, closed[t.id], day, if (compact) Modifier.height(rowHeight) else Modifier.heightIn(min = rowHeight), compact, onOpenTask, onDone, drag)
                         if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
@@ -514,7 +535,7 @@ private fun PlanBand(
 @Composable
 private fun PlanRow(
     t: TaskView,
-    done: Boolean,
+    closed: String?,
     day: LocalDate,
     modifier: Modifier,
     oneLine: Boolean,
@@ -523,6 +544,7 @@ private fun PlanRow(
     drag: BandDrag?,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val done = closed != null
     Row(modifier.fillMaxWidth().alpha(if (done) 0.4f else 1f), verticalAlignment = Alignment.CenterVertically) {
         if (drag != null && !done) {
             var handle by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -544,7 +566,8 @@ private fun PlanRow(
             ) { Icon(AppIcons.DragIndicator, contentDescription = "引っ張って時間に置く", tint = muted) }
         } else if (done) {
             Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
-                Icon(AppIcons.Check, contentDescription = "済み", tint = muted, modifier = Modifier.size(20.dp))
+                // 取りやめはチェックを付けず、題に線を引く
+                if (closed == "done") Icon(AppIcons.Check, contentDescription = "済み", tint = muted, modifier = Modifier.size(20.dp))
             }
         } else {
             Spacer(Modifier.width(16.dp))
@@ -563,6 +586,7 @@ private fun PlanRow(
             Text(
                 t.title,
                 style = MaterialTheme.typography.bodyLarge,
+                textDecoration = if (closed == "cancelled") TextDecoration.LineThrough else null,
                 maxLines = if (oneLine) 1 else Int.MAX_VALUE,
                 overflow = TextOverflow.Ellipsis,
             )

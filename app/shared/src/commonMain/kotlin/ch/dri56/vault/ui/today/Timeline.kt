@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -118,7 +119,7 @@ internal fun layoutSlots(slots: List<Slot>): List<Placed> {
 /**
  * 今日タブの日表示のタイムライン（要件 2・4.26）。朝4時から次の朝4時まで。
  * - 既存のカレンダーの予定: 薄い灰色。触れない
- * - ブロック（専用カレンダー）: 色つき。タップで詳細、長押しで済み、下の端を引っ張って長さを変える。済みは薄く残す
+ * - ブロック（専用カレンダー）: 色つき。タップで詳細、長押しで済み、下の端を引っ張って長さを変える。済み・取りやめは薄く残す
  * - [dropAt]: 帯から引っ張っている間の置き場所（分）。線で出す
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -127,7 +128,7 @@ internal fun Timeline(
     day: LocalDate,
     events: List<CalEvent>,
     blocks: List<Block>,
-    doneIds: Set<String>,
+    closed: Map<String, String>,
     nowMinute: Int?,
     dropAt: Int?,
     scroll: ScrollState,
@@ -178,7 +179,7 @@ internal fun Timeline(
                             Text(e.title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     } else if (b != null) {
-                        BlockView(b, b.taskId != null && b.taskId in doneIds, s.start, s.end, x, w, pxPerMinute, onTapBlock, onLongBlock, onResize, onMove)
+                        BlockView(b, b.taskId?.let { closed[it] }, s.start, s.end, x, w, pxPerMinute, onTapBlock, onLongBlock, onResize, onMove)
                     }
                 }
                 nowMinute?.let { m ->
@@ -210,7 +211,7 @@ internal fun hhmm(minute: Int): String {
 @Composable
 private fun BlockView(
     b: Block,
-    done: Boolean,
+    closed: String?,
     start: Int,
     end: Int,
     x: Dp,
@@ -221,6 +222,7 @@ private fun BlockView(
     onResize: (Block, Int) -> Unit,
     onMove: (Block, Int) -> Unit,
 ) {
+    val done = closed != null
     // 下の端を引っ張っている間のずれ（px）。離したら刻みにそろえて送る
     var drag by remember(b.eventId, end) { mutableFloatStateOf(0f) }
     // 左のつかむ印を引っ張っている間のずれ（px）。長さはそのままで、始まりごと動かす
@@ -267,11 +269,12 @@ private fun BlockView(
                 .padding(horizontal = 4.dp),
         ) {
             Row {
-                if (done) Icon(AppIcons.Check, contentDescription = "済み", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(end = 4.dp).size(16.dp))
+                if (closed == "done") Icon(AppIcons.Check, contentDescription = "済み", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(end = 4.dp).size(16.dp))
                 Text(
                     b.title,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    textDecoration = if (closed == "cancelled") TextDecoration.LineThrough else null,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

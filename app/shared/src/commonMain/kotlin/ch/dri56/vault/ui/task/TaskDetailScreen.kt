@@ -485,7 +485,7 @@ private fun HistoryCard(notes: List<LedgerNote>, events: List<TaskEvent>, today:
             CardTitle("これまでの操作")
             notes.forEach { n ->
                 Text(
-                    "${shortDate(n.date, today)}　${n.label}" + if (n.reason.isEmpty()) "" else "\n${n.reason}",
+                    "${shortDate(n.date, today)}${n.time?.let { " $it" }.orEmpty()}　${n.label}" + if (n.reason.isEmpty()) "" else "\n${n.reason}",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }

@@ -200,7 +200,7 @@ data class DiaryNote(
     val raw: String,
 )
 
-/** その日に済ませたタスク。time はアプリから済ませたものだけ（Discord のボタンなどは null） */
+/** その日に済ませたタスク。time は台帳の注記か API の記録にあるものだけ（なければ null） */
 @Serializable
 data class DoneTask(val id: String? = null, val title: String, val time: String? = null)
 
