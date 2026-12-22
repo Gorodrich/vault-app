@@ -46,7 +46,7 @@ import kotlinx.serialization.Serializable
 /** プロジェクトの詳細 */
 @Serializable data class ProjectRoute(val name: String)
 /** 1つの会話（チャット）。id が null なら新しい会話（taskId があればタスクから始めた相談） */
-@Serializable data class ChatThreadRoute(val id: String? = null, val taskId: String? = null, val fromShare: Boolean = false)
+@Serializable data class ChatThreadRoute(val id: String? = null, val taskId: String? = null, val fromShare: Boolean = false, val draft: String? = null)
 /** 共有の受け口（ほかのアプリの「共有」から） */
 @Serializable object ShareRoute
 
@@ -171,12 +171,12 @@ fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
                     ChatListScreen(
                         container,
                         onOpenChat = { navController.navigate(ChatThreadRoute(id = it)) },
-                        onNewChat = { navController.navigate(ChatThreadRoute()) },
+                        onNewChat = { taskId, draft -> navController.navigate(ChatThreadRoute(taskId = taskId, draft = draft)) },
                     )
                 }
                 composable<ChatThreadRoute> { entry ->
                     val route = entry.toRoute<ChatThreadRoute>()
-                    ChatScreen(container, route.id, route.taskId, route.fromShare, onBack = { navController.popBackStack() })
+                    ChatScreen(container, route.id, route.taskId, route.fromShare, route.draft, onBack = { navController.popBackStack() })
                 }
                 composable<ShareRoute> {
                     ShareScreen(

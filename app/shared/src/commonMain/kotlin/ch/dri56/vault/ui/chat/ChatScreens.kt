@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -28,10 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,14 +55,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -71,7 +74,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.JST
-import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.platform.textClip
 import ch.dri56.vault.ui.MarkdownText
 import ch.dri56.vault.ui.share.sizeLabel
@@ -82,89 +84,13 @@ import kotlin.time.Clock
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toLocalDateTime
 
-/** 相談タブ: 会話の一覧（要件 2節の相談タブ）。右下の＋でタスクなしの会話を始める */
+/** チャット（1つの会話）。chatId が null なら新しい会話（taskId があればタスクから始めた相談、draft は入力欄に入れておく文） */
 @Composable
-fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewChat: () -> Unit) {
-    val vm = viewModel { ChatListViewModel(container.api) }
-    LifecycleResumeEffect(Unit) {
-        vm.refresh()
-        onPauseOrDispose { }
-    }
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("相談", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                IconButton(onClick = vm::refresh) { Icon(AppIcons.Refresh, contentDescription = "再読み込み") }
-            }
-            vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            val chats = vm.chats
-            when {
-                chats == null -> if (vm.error == null) Text("読み込み中…")
-                chats.isEmpty() -> Text("まだ会話がない。右下の＋で始める", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(chats, key = { it.id }) { c ->
-                        ChatRow(c, onClick = { onOpenChat(c.id) })
-                        HorizontalDivider()
-                    }
-                }
-            }
-        }
-        FloatingActionButton(onClick = onNewChat, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-            Icon(AppIcons.Add, contentDescription = "新しい相談")
-        }
-    }
-}
-
-@Composable
-private fun ChatRow(c: ChatView, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp)) {
-        Text(c.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        val marks = buildList {
-            add(shortTime(c.updatedAt))
-            when {
-                c.running -> add("返事を作っています…")
-                c.status == "error" -> add("失敗")
-                c.status == "interrupted" -> add("途中で終わった")
-                c.status == "stopped" -> add("止めた")
-            }
-        }
-        val muted = MaterialTheme.colorScheme.onSurfaceVariant
-        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                marks.joinToString("  "),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (!c.running && c.status in setOf("error", "interrupted")) MaterialTheme.colorScheme.error else muted,
-            )
-            c.taskId?.let { SmallMark(AppIcons.TaskAlt, it) }
-            c.project?.let { SmallMark(AppIcons.Folder, it) }
-        }
-    }
-}
-
-/** 一覧の行に添える小さな印（タスク・プロジェクト） */
-@Composable
-private fun SmallMark(icon: ImageVector, text: String) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = muted, modifier = Modifier.size(14.dp))
-        Text(
-            text,
-            style = MaterialTheme.typography.bodySmall,
-            color = muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 3.dp),
-        )
-    }
-}
-
-/** チャット（1つの会話）。chatId が null なら新しい会話（taskId があればタスクから始めた相談） */
-@Composable
-fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromShare: Boolean, onBack: () -> Unit) {
+fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromShare: Boolean, draft: String?, onBack: () -> Unit) {
     val vm = viewModel {
         // 共有から来たときは、受け取ったものをここで引き取る（共有の受け口には残さない）
         val share = if (fromShare) container.pendingShare.value.also { container.pendingShare.value = null } else null
-        ChatViewModel(container.api, chatId, taskId, share)
+        ChatViewModel(container.api, chatId, taskId, share).also { if (draft != null) it.input = draft }
     }
     val pick = container.filePicker.rememberLauncher { file, err ->
         if (file != null) vm.attach(file) else if (err != null) vm.reportError(err)
@@ -205,6 +131,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         if (animate) listState.animateScrollToItem(last) else listState.scrollToItem(last)
     }
     val uri = LocalUriHandler.current
+    val focus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize().imePadding()) {
         ChatTopBar(
             title = vm.chat?.title ?: if (vm.taskMode) "タスクの相談" else "新しい相談",
@@ -223,13 +150,14 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
             )
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.fillMaxSize()) {
+            if (vm.fresh) NewChatGuide(container, vm, taskId, onPrompt = { focus.requestFocus() })
+            else LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(items, key = { _, item -> item.key }) { i, item ->
-                    Box(Modifier.padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item) }
+                    Box(Modifier.padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item, divided = i > 0) }
                 }
                 outgoing?.let { sent ->
                     item(key = "outgoing") {
-                        Box(Modifier.padding(top = gapBefore(items.lastOrNull(), sent)).alpha(if (vm.sending) 0.6f else 1f)) { ChatItemView(sent) }
+                        Box(Modifier.padding(top = gapBefore(items.lastOrNull(), sent)).alpha(if (vm.sending) 0.6f else 1f)) { ChatItemView(sent, divided = items.isNotEmpty()) }
                     }
                 }
                 if (busy != null) item(key = "busy") {
@@ -273,10 +201,34 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                 vm.uploadingFile?.let { AttachmentCard(it.name, "置いています…", it.thumb, onRemove = null) }
             }
         }
-        InputBar(vm, onPick = pick, onSend = {
+        InputBar(vm, focus, onPick = pick, onSend = {
             follow = true
             vm.send()
         })
+    }
+}
+
+/** まだ何も送っていない相談の案内。タスクを選ぶと、そのタスクの相談として送る */
+@Composable
+private fun NewChatGuide(container: AppContainer, vm: ChatViewModel, routeTask: String?, onPrompt: () -> Unit) {
+    val start = viewModel(key = "start") { ChatStartViewModel(container.api, container.days, routeTask) }
+    val task = start.task
+    val inner = Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+    when {
+        task != null -> TaskGuide(
+            task,
+            start.today,
+            onClear = if (routeTask != null) null else ({ start.task = null; vm.chooseTask(null) }),
+            modifier = inner,
+        )
+        routeTask == null -> StartGuide(
+            title = "何から相談しますか？",
+            tasks = start.plan,
+            today = start.today,
+            onTask = { start.task = it; vm.chooseTask(it.id) },
+            onPrompt = { vm.input = withPrompt(vm.input, it); onPrompt() },
+            modifier = inner,
+        )
     }
 }
 
@@ -305,8 +257,11 @@ private fun ChatTopBar(title: String, onBack: () -> Unit, menu: Boolean, canCont
 
 /** 入力欄: 丸い1つの枠に、添付・文・送る。返事を作っている間は、送るが「止める」に変わる */
 @Composable
-private fun InputBar(vm: ChatViewModel, onPick: () -> Unit, onSend: () -> Unit) {
+private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Unit, onSend: () -> Unit) {
     val clear = Color.Transparent
+    // 例や送れなかった文が外から入ったときは、続きを書けるようにカーソルを文の終わりに置く
+    var field by remember { mutableStateOf(TextFieldValue(vm.input, TextRange(vm.input.length))) }
+    val shown = if (field.text == vm.input) field else TextFieldValue(vm.input, TextRange(vm.input.length))
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(28.dp),
@@ -319,8 +274,8 @@ private fun InputBar(vm: ChatViewModel, onPick: () -> Unit, onSend: () -> Unit) 
                 Icon(AppIcons.AttachFile, contentDescription = "添付")
             }
             TextField(
-                value = vm.input,
-                onValueChange = { vm.input = it },
+                value = shown,
+                onValueChange = { field = it; vm.input = it.text },
                 placeholder = {
                     Text(
                         when {
@@ -339,7 +294,7 @@ private fun InputBar(vm: ChatViewModel, onPick: () -> Unit, onSend: () -> Unit) 
                     focusedIndicatorColor = clear,
                     unfocusedIndicatorColor = clear,
                 ),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(focus),
             )
             if (vm.running) FilledIconButton(
                 onClick = vm::stop,
@@ -389,7 +344,7 @@ private fun RemoteBar(url: String?, busy: Boolean, onOpen: (String) -> Unit, onB
 /** 前の行との間。やりとりの区切り（本人の発言の前）は広く、続いた作業の行は詰める */
 private fun gapBefore(prev: ChatItem?, item: ChatItem): Dp = when {
     prev == null -> 4.dp
-    item is ChatItem.Mine -> 28.dp
+    item is ChatItem.Mine -> 20.dp   // この下に線と、もう20dp
     prev is ChatItem.Mine -> 14.dp
     item.isWork && prev.isWork -> 6.dp
     else -> 10.dp
@@ -448,10 +403,12 @@ private fun SentFile(name: String) {
     }
 }
 
+/** [divided] なら、本人の発言の上に線を引く（どこから次のやりとりかが分かるように） */
 @Composable
-private fun ChatItemView(item: ChatItem) {
+private fun ChatItemView(item: ChatItem, divided: Boolean = false) {
     when (item) {
         is ChatItem.Mine -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            if (divided) HorizontalDivider(Modifier.padding(bottom = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp),

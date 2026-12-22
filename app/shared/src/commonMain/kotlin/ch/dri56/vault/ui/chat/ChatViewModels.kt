@@ -15,7 +15,6 @@ import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.data.api.UploadResult
 import ch.dri56.vault.platform.PickedFile
 import ch.dri56.vault.platform.SharedContent
-import ch.dri56.vault.data.api.VaultApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -59,23 +58,6 @@ internal fun splitAttachments(text: String): Pair<String, List<String>> {
     return text.substring(0, at).let { if (it == ATTACH_ONLY) "" else it } to lines.map { it.removePrefix("- ") }
 }
 
-/** 相談タブの会話の一覧（要件 2節の相談タブ）。新しく話した順 */
-class ChatListViewModel(private val api: VaultApi) : ViewModel() {
-    var chats by mutableStateOf<List<ChatView>?>(null)
-        private set
-    var error by mutableStateOf<String?>(null)
-        private set
-
-    fun refresh() {
-        viewModelScope.launch {
-            when (val r = api.chats()) {
-                is ApiResult.Ok -> { chats = r.value.chats; error = null }
-                else -> error = failureText(r)
-            }
-        }
-    }
-}
-
 /**
  * 1つの会話（チャット）。chatId が null なら、最初の発言で会話を作る（taskId があればタスクから始めた相談）。
  * 出力は SSE で受ける。返事を作っている間は開いたままにし、切れたら受けた最後の seq から開き直す（要件 4.17）。
@@ -84,11 +66,15 @@ class ChatListViewModel(private val api: VaultApi) : ViewModel() {
 class ChatViewModel(
     private val api: ChatApi,
     private var chatId: String?,
-    private val taskId: String?,
+    taskId: String?,
     /** 共有の受け口の「相談する」から来たとき: 文字は入力欄に入れ、ファイルは添付にする */
     share: SharedContent? = null,
 ) : ViewModel() {
     var chat by mutableStateOf<ChatView?>(null)
+        private set
+
+    /** 新しい相談を、どのタスクの相談として始めるか */
+    var taskId by mutableStateOf(taskId)
         private set
     val events = mutableStateListOf<ChatEvent>()
     var error by mutableStateOf<String?>(null)
@@ -106,7 +92,7 @@ class ChatViewModel(
     val uploading: Boolean get() = uploadingFile != null
 
     /** 送り直すときに同じ Idempotency-Key を使う（応答だけが届かなかったとき、同じ発言が2回入らないように） */
-    private var pending: Pair<String, String>? = null
+    private var pending: Pair<Pair<String, String?>, String>? = null
     private var stream: Job? = null
 
     /** 送った発言（添付のパスつき）。API の出力の列に載って届くまで、先に画面に出しておく */
@@ -120,6 +106,13 @@ class ChatViewModel(
 
     val running: Boolean get() = chat?.running == true
     val taskMode: Boolean get() = taskId != null
+
+    /** まだ何も送っていない新しい相談 */
+    val fresh: Boolean get() = chatId == null && outgoing == null
+
+    fun chooseTask(id: String?) {
+        if (fresh) taskId = id
+    }
 
     init {
         share?.let { sh ->
@@ -249,8 +242,9 @@ class ChatViewModel(
         val draft = input
         val files = attachments.toList()
         val text = withAttachments(draft.trim(), files.map { it.file })
-        val key = pending?.takeIf { it.first == text }?.second ?: newKey()
-        pending = text to key
+        val body = text to taskId
+        val key = pending?.takeIf { it.first == body }?.second ?: newKey()
+        pending = body to key
         // 届くのを待たずに画面に出し、入力欄を空ける。送れなかったら restoreDraft で戻す
         outgoingAfter = events.lastOrNull()?.seq ?: 0
         outgoing = text

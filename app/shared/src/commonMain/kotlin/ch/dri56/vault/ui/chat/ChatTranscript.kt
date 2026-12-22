@@ -191,7 +191,7 @@ private fun endNote(e: ChatEvent): ChatItem.Note? {
 
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
-/** 一覧に出す時刻（"2026-12-20T15:03:16+09:00" → "12-20 15:03"） */
+/** 日付つきの時刻（"2026-12-20T15:03:16+09:00" → "12-20 15:03"） */
 fun shortTime(iso: String): String = if (iso.length >= 16) iso.substring(5, 16).replace('T', ' ') else iso
 
 /** 会話の中の時刻: 今日なら「15:03」、ほかの日は「12-20 15:03」。today は日本時間の今日（YYYY-MM-DD） */
@@ -242,7 +242,7 @@ internal fun toolItem(key: String, name: String, input: JsonObject, result: Pair
     }.let { if (result == null) "$it…" else if (result.second) "$it（失敗）" else it }
     val detail = when (name) {
         "Bash" -> input.text("command")
-        "Read", "Write", "Edit", "MultiEdit", "NotebookEdit" -> file.orEmpty()
+        "Read", "Write", "Edit", "MultiEdit", "NotebookEdit" -> displayPath(file.orEmpty())
         else -> input.entries.joinToString("\n") { (k, v) -> "$k: ${(v as? JsonPrimitive)?.contentOrNull ?: v.toString()}" }
     }
     val diff = when (name) {

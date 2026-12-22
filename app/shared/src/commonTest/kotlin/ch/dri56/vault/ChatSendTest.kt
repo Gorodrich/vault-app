@@ -51,12 +51,14 @@ class ChatSendTest {
     private inner class FakeApi : ChatApi {
         var reply = CompletableDeferred<ApiResult<ChatView>>()
         val sent = mutableListOf<Pair<String, String>>()   // 文 と Idempotency-Key
+        val tasks = mutableListOf<String?>()
         val stream = Channel<ChatEvent>(Channel.UNLIMITED)
         var now = view(running = false)
         var stopped = true
 
         override suspend fun newChat(text: String, taskId: String?, key: String): ApiResult<ChatView> {
             sent += text to key
+            tasks += taskId
             return reply.await()
         }
         override suspend fun sendChatMessage(id: String, text: String, key: String) = newChat(text, null, key)
@@ -129,6 +131,25 @@ class ChatSendTest {
         api.reply.complete(ApiResult.Failure("つながらない"))
         testScheduler.advanceUntilIdle()
         assertEquals("1つ目\n2つ目", vm.input)
+    }
+
+    @Test
+    fun chosenTaskIsSentAndChangesTheKey() = runTest(dispatcher) {
+        val api = FakeApi()
+        val vm = ChatViewModel(api, null, null)
+        assertTrue(vm.fresh)
+        vm.input = "進め方"
+        vm.send()
+        assertFalse(vm.fresh)
+        api.reply.complete(ApiResult.Failure("つながらない", retryable = true))
+        testScheduler.advanceUntilIdle()
+        assertTrue(vm.fresh)
+        // 同じ文でも、タスクを選んだら別の頼みとして送る（前の頼みの応答が返らないように）
+        vm.chooseTask("quiz03")
+        vm.send()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(null, "quiz03"), api.tasks)
+        assertNotEquals(api.sent[0].second, api.sent[1].second)
     }
 
     @Test
