@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +54,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.api.Card as TriageCard
 import ch.dri56.vault.data.api.TaskView
+import ch.dri56.vault.ui.MarkdownText
+import ch.dri56.vault.ui.noteBody
 import ch.dri56.vault.ui.task.DuePickerDialog
 import ch.dri56.vault.ui.task.ReasonDialog
 import ch.dri56.vault.ui.today.dayTitle
@@ -122,9 +125,10 @@ private fun SummaryStep(vm: TriageViewModel) {
         if (s.plan.isNotEmpty() || s.hold.isNotEmpty()) {
             Text("今日すでに振り分けたもの: 今日やる ${s.plan.size}・保留 ${s.hold.size}", style = MaterialTheme.typography.bodyMedium)
         }
-        if (s.auto.isNotBlank()) {
+        val auto = noteBody(s.auto)
+        if (auto.isNotEmpty()) {
             HorizontalDivider()
-            Text(s.auto.trim(), style = MaterialTheme.typography.bodySmall)
+            MarkdownText(auto)
         }
         Button(onClick = vm::start) { Text("始める") }
     }
@@ -151,10 +155,10 @@ private fun CardsStep(vm: TriageViewModel, onOpenTask: (String) -> Unit) {
         }
         // スワイプと同じ操作のボタン（片手で届かないときや、誤スワイプを避けたいとき）
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            OutlinedButton(onClick = { vm.swipe(Swipe.Left) }) { Text("← 保留") }
-            OutlinedButton(onClick = { vm.swipe(Swipe.Up) }) { Text("↑ 済み") }
-            OutlinedButton(onClick = { vm.swipe(Swipe.Down) }) { Text("↓ 取りやめ") }
-            Button(onClick = { vm.swipe(Swipe.Right) }) { Text(if (vm.night) "明日 →" else "今日 →") }
+            OutlinedButton(onClick = { vm.swipe(Swipe.Left) }, contentPadding = swipeButtonPadding) { SwipeButtonText("← 保留") }
+            OutlinedButton(onClick = { vm.swipe(Swipe.Up) }, contentPadding = swipeButtonPadding) { SwipeButtonText("↑ 済み") }
+            OutlinedButton(onClick = { vm.swipe(Swipe.Down) }, contentPadding = swipeButtonPadding) { SwipeButtonText("↓ 取りやめ") }
+            Button(onClick = { vm.swipe(Swipe.Right) }, contentPadding = swipeButtonPadding) { SwipeButtonText(if (vm.night) "明日 →" else "今日 →") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = vm::undo, enabled = vm.canUndo) { Text("↶ 1枚戻す") }
@@ -201,6 +205,12 @@ private fun CardsStep(vm: TriageViewModel, onOpenTask: (String) -> Unit) {
         )
     }
 }
+
+/** 4つのボタンがスマホの幅に1行で並ぶよう、左右の余白を既定の 24dp から詰める */
+private val swipeButtonPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+
+@Composable
+private fun SwipeButtonText(text: String) = Text(text, maxLines = 1, softWrap = false)
 
 /** 期限の変更で理由を聞いている間の中身（due が null なら期限を外す） */
 private data class DueAsk(val card: TriageCard, val due: LocalDate?)
