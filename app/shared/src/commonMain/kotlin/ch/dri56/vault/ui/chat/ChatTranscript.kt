@@ -8,6 +8,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
+/** ツールの種類（行の左のアイコンを決める） */
+enum class ToolKind { Read, Edit, Search, Command, Skill, Agent, Web, Todo, Other }
+
+/** 区切りの知らせの種類（左のアイコンを決める） */
+enum class NoteKind { Retry, Stopped, Warning, ToClaude, FromClaude }
+
 /** チャットの画面に並べる1つ分 */
 sealed interface ChatItem {
     val key: String
@@ -19,12 +25,13 @@ sealed interface ChatItem {
     data class Reply(override val key: String, val text: String) : ChatItem
 
     /**
-     * ツールの呼び出し。label は畳んだときの1行（例「📖 タスク.md を読んだ」）、detail は開いたときの入力、
+     * ツールの呼び出し。label は畳んだときの1行（例「タスク.md を読んだ」）、detail は開いたときの入力、
      * result はツールの結果（まだ無ければ null）。diff は Edit・Write の差分（あれば最初から開いて見せる。2節）
      */
     data class Tool(
         override val key: String,
         val name: String,
+        val kind: ToolKind,
         val label: String,
         val detail: String = "",
         val result: String? = null,
@@ -37,7 +44,7 @@ sealed interface ChatItem {
         /** 動いている間は今の作業、終わったら件数（失敗があればその数も） */
         val label: String get() {
             val failed = tools.count { it.failed }
-            return "🔧 ${tools.size}件の作業" + when {
+            return "${tools.size}件の作業" + when {
                 tools.last().result == null -> "  ${tools.last().label}"
                 failed > 0 -> "（${failed}件失敗）"
                 else -> ""
@@ -46,7 +53,7 @@ sealed interface ChatItem {
     }
 
     /** 区切りの知らせ（フックに止められた・止めた・失敗した） */
-    data class Note(override val key: String, val text: String, val warn: Boolean = false) : ChatItem
+    data class Note(override val key: String, val text: String, val kind: NoteKind) : ChatItem
 }
 
 /** Stop フックに止められたときの本体の user 行の書き出し（routine_bot が 2.1.347 で見たもの。Docs には書かれていない） */
@@ -98,8 +105,8 @@ fun groupTools(items: List<ChatItem>): List<ChatItem> = buildList {
 
 /** Claude アプリで続けた印。Claude アプリで話した分はここには出ない（API は -p の出力だけを持っている） */
 private fun remoteNote(e: ChatEvent): ChatItem.Note =
-    if (e.data.str("state") == "start") ChatItem.Note("${e.seq}", "↗ ここから Claude アプリで続けた")
-    else ChatItem.Note("${e.seq}", "↩ アプリに戻った（${e.data.str("reason") ?: "終えた"}）。Claude アプリで話した分も Claude は覚えている")
+    if (e.data.str("state") == "start") ChatItem.Note("${e.seq}", "ここから Claude アプリで続けた", NoteKind.ToClaude)
+    else ChatItem.Note("${e.seq}", "アプリに戻った（${e.data.str("reason") ?: "終えた"}）。Claude アプリで話した分も Claude は覚えている", NoteKind.FromClaude)
 
 private fun isMain(line: JsonObject): Boolean = line["parent_tool_use_id"].let { it == null || it is JsonNull }
 
@@ -144,7 +151,7 @@ private fun claudeLine(seq: Int, line: JsonObject, results: Map<String, Pair<Str
             }
             texts.firstOrNull { it.startsWith(STOP_FEEDBACK) }?.let { fb ->
                 val labels = STOP_LABEL.findAll(fb).map { it.groupValues[1] }.distinct().joinToString("・").ifEmpty { "理由不明" }
-                out += ChatItem.Note("$seq", "↻ フック（$labels）に止められたので、ここから書き直し")
+                out += ChatItem.Note("$seq", "フック（$labels）に止められたので、ここから書き直し", NoteKind.Retry)
             }
         }
     }
@@ -161,9 +168,9 @@ private fun endNote(e: ChatEvent): ChatItem.Note? {
     val detail = e.data.str("detail")?.let { "（$it）" }.orEmpty()
     return when (e.data.str("status")) {
         "done" -> null
-        "stopped" -> ChatItem.Note("${e.seq}", "■ 止めた")
-        "interrupted" -> ChatItem.Note("${e.seq}", "⚠ 返事が途中で終わった$detail", warn = true)
-        else -> ChatItem.Note("${e.seq}", "⚠ 返事を作れなかった$detail", warn = true)
+        "stopped" -> ChatItem.Note("${e.seq}", "止めた", NoteKind.Stopped)
+        "interrupted" -> ChatItem.Note("${e.seq}", "返事が途中で終わった$detail", NoteKind.Warning)
+        else -> ChatItem.Note("${e.seq}", "返事を作れなかった$detail", NoteKind.Warning)
     }
 }
 
@@ -178,9 +185,10 @@ private fun JsonObject.text(key: String): String = str(key).orEmpty()
 
 private fun fileName(path: String): String = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { path }
 
-/** 添付の札に出す種類（拡張子。長い・ないときは「ファイル」） */
-internal fun fileKind(name: String): String =
-    name.substringAfterLast('.', "").takeIf { it.length in 1..4 }?.uppercase() ?: "ファイル"
+private val IMAGE_EXT = setOf("png", "jpg", "jpeg", "webp", "gif", "heic", "bmp")
+
+/** 名前から画像か（添付の札のアイコンを決める） */
+internal fun isImageName(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in IMAGE_EXT
 
 private fun oneLine(s: String, max: Int = 60): String {
     val line = s.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
@@ -189,19 +197,30 @@ private fun oneLine(s: String, max: Int = 60): String {
 
 internal fun toolItem(key: String, name: String, input: JsonObject, result: Pair<String, Boolean>?): ChatItem.Tool {
     val file = input.str("file_path") ?: input.str("notebook_path") ?: input.str("path")
+    val kind = when (name) {
+        "Read" -> ToolKind.Read
+        "Write", "Edit", "MultiEdit", "NotebookEdit" -> ToolKind.Edit
+        "Grep", "Glob" -> ToolKind.Search
+        "Bash" -> ToolKind.Command
+        "Skill" -> ToolKind.Skill
+        "Task", "Agent" -> ToolKind.Agent
+        "WebFetch", "WebSearch" -> ToolKind.Web
+        "TodoWrite" -> ToolKind.Todo
+        else -> ToolKind.Other
+    }
     val label = when (name) {
-        "Read" -> "📖 ${fileName(file.orEmpty())} を読んだ"
-        "Write" -> "📝 ${fileName(file.orEmpty())} を書いた"
-        "Edit", "MultiEdit", "NotebookEdit" -> "✏️ ${fileName(file.orEmpty())} を書き換えた"
-        "Grep" -> "🔍 「${oneLine(input.text("pattern"), 40)}」を探した"
-        "Glob" -> "🔍 ${oneLine(input.text("pattern"), 40)} のファイルを探した"
-        "Bash" -> "💻 ${oneLine(input.str("description") ?: input.text("command"))}"
-        "Skill" -> "🧩 スキル ${input.text("skill")} を使った"
-        "Task", "Agent" -> "🤖 サブエージェント: ${oneLine(input.str("description") ?: input.text("prompt"))}"
-        "WebFetch" -> "🌐 ${oneLine(input.text("url"))} を読んだ"
-        "WebSearch" -> "🌐 「${oneLine(input.text("query"), 40)}」を調べた"
-        "TodoWrite" -> "☑ やることの一覧を書き直した"
-        else -> "🔧 $name" + toolSummary(input).let { if (it.isEmpty()) "" else "  $it" }
+        "Read" -> "${fileName(file.orEmpty())} を読んだ"
+        "Write" -> "${fileName(file.orEmpty())} を書いた"
+        "Edit", "MultiEdit", "NotebookEdit" -> "${fileName(file.orEmpty())} を書き換えた"
+        "Grep" -> "「${oneLine(input.text("pattern"), 40)}」を探した"
+        "Glob" -> "${oneLine(input.text("pattern"), 40)} のファイルを探した"
+        "Bash" -> "${oneLine(input.str("description") ?: input.text("command"))}"
+        "Skill" -> "スキル ${input.text("skill")} を使った"
+        "Task", "Agent" -> "サブエージェント: ${oneLine(input.str("description") ?: input.text("prompt"))}"
+        "WebFetch" -> "${oneLine(input.text("url"))} を読んだ"
+        "WebSearch" -> "「${oneLine(input.text("query"), 40)}」を調べた"
+        "TodoWrite" -> "やることの一覧を書き直した"
+        else -> name + toolSummary(input).let { if (it.isEmpty()) "" else "  $it" }
     }.let { if (result == null) "$it…" else if (result.second) "$it（失敗）" else it }
     val detail = when (name) {
         "Bash" -> input.text("command")
@@ -217,7 +236,7 @@ internal fun toolItem(key: String, name: String, input: JsonObject, result: Pair
         "Write" -> lineDiff("", input.text("content"))
         else -> null
     }
-    return ChatItem.Tool(key, name, label, detail, result?.first, result?.second == true, diff)
+    return ChatItem.Tool(key, name, kind, label, detail, result?.first, result?.second == true, diff)
 }
 
 // ---------- 差分（行ごと） ----------

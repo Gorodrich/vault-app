@@ -3,6 +3,8 @@ package ch.dri56.vault
 import ch.dri56.vault.data.api.ChatEvent
 import ch.dri56.vault.data.api.ChatsResponse
 import ch.dri56.vault.ui.chat.ChatItem
+import ch.dri56.vault.ui.chat.NoteKind
+import ch.dri56.vault.ui.chat.ToolKind
 import ch.dri56.vault.ui.chat.chatItems
 import ch.dri56.vault.ui.chat.shortTime
 import ch.dri56.vault.ui.chat.DiffKind
@@ -52,11 +54,11 @@ class ChatTest {
             listOf(
                 ChatItem.Mine("1", "相談したい"),
                 ChatItem.Reply("4-0", "読みます"),
-                ChatItem.Tool("4-1", "Read", "📖 タスク.md を読んだ", detail = "50_運用/タスク.md", result = "中身"),
-                ChatItem.Note("8", "↻ フック（本文チェック・推測チェック）に止められたので、ここから書き直し"),
+                ChatItem.Tool("4-1", "Read", ToolKind.Read, "タスク.md を読んだ", detail = "50_運用/タスク.md", result = "中身"),
+                ChatItem.Note("8", "フック（本文チェック・推測チェック）に止められたので、ここから書き直し", NoteKind.Retry),
                 ChatItem.Reply("9-0", "書き直した答え"),
                 ChatItem.Mine("12", "続き"),
-                ChatItem.Note("13", "⚠ 返事を作れなかった（exit 1）", warn = true),
+                ChatItem.Note("13", "返事を作れなかった（exit 1）", NoteKind.Warning),
             ),
             chatItems(events),
         )
@@ -83,14 +85,14 @@ class ChatTest {
             ev(2, "claude", """{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "e1", "content": [{"type": "text", "text": "updated"}]}]}}"""),
         ))
         val edit = items[0] as ChatItem.Tool
-        assertEquals("✏️ タスク.md を書き換えた", edit.label)
+        assertEquals("タスク.md を書き換えた", edit.label)
         assertEquals("updated", edit.result)
         assertEquals(
             listOf(DiffLine(DiffKind.Same, "a"), DiffLine(DiffKind.Removed, "b"), DiffLine(DiffKind.Added, "B"), DiffLine(DiffKind.Same, "c")),
             edit.diff,
         )
         val bash = items[1] as ChatItem.Tool
-        assertEquals("💻 台帳を読む…", bash.label)   // 結果がまだない
+        assertEquals("台帳を読む…", bash.label)   // 結果がまだない
         assertNull(bash.result)
         assertNull(bash.diff)
         assertEquals("python x.py\n--y", bash.detail)
@@ -130,15 +132,15 @@ class ChatTest {
 
     @Test
     fun groupsConsecutiveToolsButKeepsEdits() {
-        fun tool(k: String, result: String? = "ok", failed: Boolean = false, diff: List<DiffLine>? = null) = ChatItem.Tool(k, "Read", "📖 $k", result = result, failed = failed, diff = diff)
+        fun tool(k: String, result: String? = "ok", failed: Boolean = false, diff: List<DiffLine>? = null) = ChatItem.Tool(k, "Read", ToolKind.Read, "$k を読んだ", result = result, failed = failed, diff = diff)
         val edit = tool("e", diff = listOf(DiffLine(DiffKind.Added, "x")))
         val reply = ChatItem.Reply("r", "答え")
         val items = groupTools(listOf(tool("a"), tool("b", failed = true), edit, tool("c"), reply, tool("d"), tool("f", result = null)))
         assertEquals(listOf("a", "e", "c", "r", "d"), items.map { it.key })
-        assertEquals("🔧 2件の作業（1件失敗）", (items[0] as ChatItem.Tools).label)
+        assertEquals("2件の作業（1件失敗）", (items[0] as ChatItem.Tools).label)
         assertEquals(edit, items[1])
         assertTrue(items[2] is ChatItem.Tool)   // 1件だけならまとめない
-        assertEquals("🔧 2件の作業  📖 f", (items[4] as ChatItem.Tools).label)   // 動いている間は今の作業
+        assertEquals("2件の作業  f を読んだ", (items[4] as ChatItem.Tools).label)   // 動いている間は今の作業
     }
 
     @Test

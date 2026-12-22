@@ -1,7 +1,7 @@
 package ch.dri56.vault
 
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -20,11 +21,13 @@ import androidx.navigation.toRoute
 import ch.dri56.vault.ui.chat.ChatListScreen
 import ch.dri56.vault.ui.chat.ChatScreen
 import ch.dri56.vault.ui.diary.DiaryScreen
-import ch.dri56.vault.ui.share.ShareScreen
 import ch.dri56.vault.ui.projects.ProjectDetailScreen
 import ch.dri56.vault.ui.projects.ProjectsScreen
 import ch.dri56.vault.ui.settings.ConnectionSettingsScreen
+import ch.dri56.vault.ui.share.ShareScreen
 import ch.dri56.vault.ui.task.TaskDetailScreen
+import ch.dri56.vault.ui.theme.AppIcons
+import ch.dri56.vault.ui.theme.VaultTheme
 import ch.dri56.vault.ui.today.TodayScreen
 import ch.dri56.vault.ui.triage.TriageScreen
 import kotlinx.serialization.Serializable
@@ -46,19 +49,19 @@ import kotlinx.serialization.Serializable
 /** 共有の受け口（ほかのアプリの「共有」から） */
 @Serializable object ShareRoute
 
-private data class Tab(val label: String, val mark: String, val route: Any)
+private data class Tab(val label: String, val icon: ImageVector, val route: Any)
 
 private val tabs = listOf(
-    Tab("今日", "☀", TodayRoute),
-    Tab("プロジェクト", "▦", ProjectsRoute),
-    Tab("日記", "✎", DiaryRoute),
-    Tab("相談", "✉", ChatRoute),
+    Tab("今日", AppIcons.Sunny, TodayRoute),
+    Tab("プロジェクト", AppIcons.GridView, ProjectsRoute),
+    Tab("日記", AppIcons.EditNote, DiaryRoute),
+    Tab("相談", AppIcons.Chat, ChatRoute),
 )
 
 /** onShareFinished: 共有の受け口を終えたとき（共有から開いた画面なら閉じて、共有した元のアプリに戻る。MainActivity） */
 @Composable
 fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
-    MaterialTheme {
+    VaultTheme {
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val current = backStackEntry?.destination
@@ -99,7 +102,7 @@ fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
                                     restoreState = true
                                 }
                             },
-                            icon = { Text(tab.mark) },
+                            icon = { Icon(tab.icon, contentDescription = null) },
                             label = { Text(tab.label) },
                         )
                     }
