@@ -74,16 +74,19 @@ fun chatItems(events: List<ChatEvent>): List<ChatItem> {
     return buildList {
         for (e in events) {
             when (e.kind) {
-                "user" -> {
-                    val (text, paths) = splitAttachments(e.data.str("text").orEmpty())
-                    add(ChatItem.Mine("${e.seq}", text, paths.map(::fileName)))
-                }
+                "user" -> add(mineItem("${e.seq}", e.data.str("text").orEmpty()))
                 "claude" -> claudeLine(e.seq, e.data, results, this)
                 "end" -> endNote(e)?.let(::add)
                 "remote" -> add(remoteNote(e))
             }
         }
     }
+}
+
+/** 本人の発言（送ったままの文。添付のパスは名前にする） */
+internal fun mineItem(key: String, sent: String): ChatItem.Mine {
+    val (text, paths) = splitAttachments(sent)
+    return ChatItem.Mine(key, text, paths.map(::fileName))
 }
 
 /**

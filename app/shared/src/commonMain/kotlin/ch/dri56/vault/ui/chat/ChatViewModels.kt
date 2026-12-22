@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ch.dri56.vault.data.api.ApiResult
+import ch.dri56.vault.data.api.ChatApi
 import ch.dri56.vault.data.api.ChatEvent
 import ch.dri56.vault.data.api.ChatStreamException
 import ch.dri56.vault.data.api.ChatView
@@ -81,7 +82,7 @@ class ChatListViewModel(private val api: VaultApi) : ViewModel() {
  * 返事は常時稼働機で最後まで作られるので、画面を閉じても、開き直せば続きから出る。
  */
 class ChatViewModel(
-    private val api: VaultApi,
+    private val api: ChatApi,
     private var chatId: String?,
     private val taskId: String?,
     /** 共有の受け口の「相談する」から来たとき: 文字は入力欄に入れ、ファイルは添付にする */
@@ -107,6 +108,15 @@ class ChatViewModel(
     /** 送り直すときに同じ Idempotency-Key を使う（応答だけが届かなかったとき、同じ発言が2回入らないように） */
     private var pending: Pair<String, String>? = null
     private var stream: Job? = null
+
+    /** 送った発言（添付のパスつき）。API の出力の列に載って届くまで、先に画面に出しておく */
+    var outgoing by mutableStateOf<String?>(null)
+        private set
+    private var outgoingAfter = 0
+
+    /** 「止める」を押してから、返事が終わるまで */
+    var stopping by mutableStateOf(false)
+        private set
 
     val running: Boolean get() = chat?.running == true
     val taskMode: Boolean get() = taskId != null
@@ -142,6 +152,7 @@ class ChatViewModel(
                 try {
                     api.chatEvents(id, events.lastOrNull()?.seq ?: 0).collect { e ->
                         if (e.seq > (events.lastOrNull()?.seq ?: 0)) events.add(e)
+                        if (e.kind == "user" && e.seq > outgoingAfter) outgoing = null   // 本物が届いた
                         if (e.kind == "remote") {
                             val url = (e.data["url"] as? JsonPrimitive)?.contentOrNull
                             chat = chat?.copy(remoteUrl = url)
@@ -149,6 +160,7 @@ class ChatViewModel(
                         if (e.kind == "end") {
                             val status = (e.data["status"] as? JsonPrimitive)?.contentOrNull ?: "done"
                             chat = chat?.copy(running = false, status = status)
+                            stopping = false
                         }
                         error = null
                         wait = 1_000L
@@ -165,6 +177,7 @@ class ChatViewModel(
                 }
             }
             (api.chat(id) as? ApiResult.Ok)?.let { chat = it.value }
+            if (!running) stopping = false
         }
     }
 
@@ -233,9 +246,16 @@ class ChatViewModel(
 
     fun send() {
         if (!canSend) return
-        val text = withAttachments(input.trim(), attachments.map { it.file })
+        val draft = input
+        val files = attachments.toList()
+        val text = withAttachments(draft.trim(), files.map { it.file })
         val key = pending?.takeIf { it.first == text }?.second ?: newKey()
         pending = text to key
+        // 届くのを待たずに画面に出し、入力欄を空ける。送れなかったら restoreDraft で戻す
+        outgoingAfter = events.lastOrNull()?.seq ?: 0
+        outgoing = text
+        input = ""
+        attachments.clear()
         sending = true
         viewModelScope.launch {
             val id = chatId
@@ -245,8 +265,6 @@ class ChatViewModel(
                 is ApiResult.Ok -> {
                     chat = r.value
                     chatId = r.value.id
-                    input = ""
-                    attachments.clear()
                     pending = null
                     error = null
                     stream?.cancel()   // 前の返事の流れが残っていれば閉じて、新しい返事を受け直す
@@ -254,20 +272,34 @@ class ChatViewModel(
                     openStream()
                 }
                 is ApiResult.Conflict -> {
+                    restoreDraft(draft, files)
                     error = r.message
                     (api.chat(chatId ?: return@launch) as? ApiResult.Ok)?.let { chat = it.value }
                 }
-                else -> error = failureText(r)
+                else -> {
+                    restoreDraft(draft, files)
+                    error = "送れなかった: ${failureText(r)}"
+                }
             }
         }
     }
 
+    /** 送れなかった発言を入力欄に戻す（送っている間に書いた文があれば、その前に付ける） */
+    private fun restoreDraft(draft: String, files: List<Attachment>) {
+        outgoing = null
+        input = listOf(draft, input).filter { it.isNotBlank() }.joinToString("\n")
+        attachments.addAll(0, files)
+    }
+
     fun stop() {
         val id = chatId ?: return
+        if (stopping) return
+        stopping = true
         viewModelScope.launch {
             when (val r = api.stopChat(id, newKey())) {
-                is ApiResult.Ok -> if (!r.value.stopped) chat = r.value.chat
-                else -> error = failureText(r)
+                // 止めたら end が届いて stopping が下りる。もう終わっていたら、ここで下ろす
+                is ApiResult.Ok -> if (!r.value.stopped) { chat = r.value.chat; stopping = false }
+                else -> { error = failureText(r); stopping = false }
             }
         }
     }

@@ -1,5 +1,6 @@
 package ch.dri56.vault
 
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -112,7 +113,8 @@ fun App(container: AppContainer, onShareFinished: () -> Unit = {}) {
             NavHost(
                 navController = navController,
                 startDestination = TodayRoute,
-                modifier = Modifier.padding(padding),
+                // 下のタブ・画面の端の分は取ったと伝える（キーボードを出したとき、imePadding が二重に空けないように）
+                modifier = Modifier.padding(padding).consumeWindowInsets(padding),
             ) {
                 composable<TodayRoute> {
                     TodayScreen(

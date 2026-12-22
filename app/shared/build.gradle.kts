@@ -56,6 +56,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
             // Ktor の Android のエンジン。HTTP/2 と SSE（相談タブ）に対応する OkHttp にする（要件 4.4）

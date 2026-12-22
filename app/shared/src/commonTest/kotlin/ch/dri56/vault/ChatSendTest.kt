@@ -1,0 +1,149 @@
+package ch.dri56.vault
+
+import ch.dri56.vault.data.api.ApiResult
+import ch.dri56.vault.data.api.ChatApi
+import ch.dri56.vault.data.api.ChatEvent
+import ch.dri56.vault.data.api.ChatView
+import ch.dri56.vault.data.api.EndRemoteResponse
+import ch.dri56.vault.data.api.RemoteResponse
+import ch.dri56.vault.data.api.StopResponse
+import ch.dri56.vault.data.api.UploadResult
+import ch.dri56.vault.platform.PickedFile
+import ch.dri56.vault.ui.chat.ChatViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** 送る・止めるときの画面の動き（偽の API。応答と出力の列を試験から流す） */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatSendTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @BeforeTest
+    fun setUp() = Dispatchers.setMain(dispatcher)
+
+    @AfterTest
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun view(running: Boolean) =
+        ChatView("c1", "題", status = if (running) "running" else "done", createdAt = "", updatedAt = "", running = running)
+
+    private fun ev(seq: Int, kind: String, vararg data: Pair<String, String>) =
+        ChatEvent(seq, kind, "", JsonObject(data.associate { (k, v) -> k to JsonPrimitive(v) }))
+
+    private inner class FakeApi : ChatApi {
+        var reply = CompletableDeferred<ApiResult<ChatView>>()
+        val sent = mutableListOf<Pair<String, String>>()   // 文 と Idempotency-Key
+        val stream = Channel<ChatEvent>(Channel.UNLIMITED)
+        var now = view(running = false)
+        var stopped = true
+
+        override suspend fun newChat(text: String, taskId: String?, key: String): ApiResult<ChatView> {
+            sent += text to key
+            return reply.await()
+        }
+        override suspend fun sendChatMessage(id: String, text: String, key: String) = newChat(text, null, key)
+        override suspend fun chat(id: String) = ApiResult.Ok(now)
+        override fun chatEvents(id: String, after: Int): Flow<ChatEvent> = stream.consumeAsFlow()
+        override suspend fun stopChat(id: String, key: String) = ApiResult.Ok(StopResponse(stopped = stopped, chat = now))
+        override suspend fun upload(file: PickedFile) = ApiResult.Ok(UploadResult("/x/uploads/2026-12-22/ab/${file.name}", file.name, file.size))
+        override suspend fun startRemote(id: String): ApiResult<RemoteResponse> = error("使わない")
+        override suspend fun endRemote(id: String, key: String): ApiResult<EndRemoteResponse> = error("使わない")
+    }
+
+    @Test
+    fun showsMessageAtOnceAndReplacesItWithTheRealOne() = runTest(dispatcher) {
+        val api = FakeApi()
+        val vm = ChatViewModel(api, null, null)
+        vm.input = "相談"
+        vm.send()
+        // 応答の前から出ていて、入力欄は空いている
+        assertEquals("相談", vm.outgoing)
+        assertEquals("", vm.input)
+        assertTrue(vm.sending)
+        api.reply.complete(ApiResult.Ok(view(running = true)))
+        testScheduler.advanceUntilIdle()
+        assertFalse(vm.sending)
+        assertTrue(vm.running)
+        assertEquals("相談", vm.outgoing)   // 本物が届くまでは残す
+        api.stream.send(ev(1, "user", "text" to "相談"))
+        testScheduler.advanceUntilIdle()
+        assertNull(vm.outgoing)
+        assertEquals(1, vm.events.size)
+        api.stream.send(ev(2, "end", "status" to "done"))
+        api.stream.close()
+        testScheduler.advanceUntilIdle()
+        assertFalse(vm.running)
+    }
+
+    @Test
+    fun failureRestoresDraftAndResendUsesSameKey() = runTest(dispatcher) {
+        val api = FakeApi()
+        val vm = ChatViewModel(api, null, null)
+        vm.attach(PickedFile("a.txt", "text/plain", ByteArray(3)))
+        testScheduler.advanceUntilIdle()
+        vm.input = "これ見て"
+        vm.send()
+        assertTrue(vm.attachments.isEmpty())
+        api.reply.complete(ApiResult.Failure("つながらない", retryable = true))
+        testScheduler.advanceUntilIdle()
+        assertNull(vm.outgoing)
+        assertEquals("これ見て", vm.input)
+        assertEquals(listOf("a.txt"), vm.attachments.map { it.file.name })
+        assertEquals("送れなかった: つながらない", vm.error)
+        // 同じ文のまま送り直すと同じ鍵、書き足すと別の鍵
+        api.reply = CompletableDeferred(ApiResult.Failure("つながらない", retryable = true))
+        vm.send()
+        testScheduler.advanceUntilIdle()
+        assertEquals(api.sent[0], api.sent[1])
+        vm.input += "。急ぎ"
+        vm.send()
+        testScheduler.advanceUntilIdle()
+        assertNotEquals(api.sent[1].second, api.sent[2].second)
+    }
+
+    @Test
+    fun textTypedWhileSendingIsKeptOnFailure() = runTest(dispatcher) {
+        val api = FakeApi()
+        val vm = ChatViewModel(api, null, null)
+        vm.input = "1つ目"
+        vm.send()
+        vm.input = "2つ目"
+        api.reply.complete(ApiResult.Failure("つながらない"))
+        testScheduler.advanceUntilIdle()
+        assertEquals("1つ目\n2つ目", vm.input)
+    }
+
+    @Test
+    fun stoppingEndsWhenReplyEnds() = runTest(dispatcher) {
+        val api = FakeApi().apply { now = view(running = true) }
+        val vm = ChatViewModel(api, "c1", null)
+        testScheduler.advanceUntilIdle()
+        vm.stop()
+        testScheduler.advanceUntilIdle()
+        assertTrue(vm.stopping)
+        api.now = view(running = false)
+        api.stream.send(ev(1, "end", "status" to "stopped"))
+        api.stream.close()
+        testScheduler.advanceUntilIdle()
+        assertFalse(vm.stopping)
+        assertFalse(vm.running)
+    }
+}

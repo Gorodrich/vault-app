@@ -1,5 +1,6 @@
 package ch.dri56.vault.ui.chat
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,6 +9,7 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,16 +28,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -170,6 +177,15 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val running = vm.running
+    val outgoing = vm.outgoing?.let { mineItem("outgoing", it) }
+    val busy = when {
+        vm.sending -> "送っています…"
+        vm.stopping -> "止めています…"
+        running -> "返事を作っています…"
+        else -> null
+    }
+    // 末尾の余白を除いた行の数
+    val count = items.size + (if (outgoing != null) 1 else 0) + (if (busy != null) 1 else 0)
     // 新しい行に合わせて下へ動かすか。本人が引っ張ったらやめ、一番下まで戻ったら（か「最新へ」・送るで）また動かす
     var follow by remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
@@ -179,38 +195,46 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
             .collect { (moving, more) -> if (!moving && !more) follow = true }
     }
-    var wasRunning by remember { mutableStateOf(false) }
-    LaunchedEffect(vm.events.size, running) {
-        val last = items.size + (if (running) 1 else 0) - 1
+    var wasBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.events.size, outgoing != null, busy != null) {
+        val last = count - 1
         // 前の会話を開いたときは、上から流さずに末尾を出す
-        val animate = running || wasRunning
-        wasRunning = running
+        val animate = busy != null || wasBusy
+        wasBusy = busy != null
         if (last < 0 || !follow) return@LaunchedEffect
         if (animate) listState.animateScrollToItem(last) else listState.scrollToItem(last)
     }
     val uri = LocalUriHandler.current
-    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "戻る") }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        ChatTopBar(
+            title = vm.chat?.title ?: if (vm.taskMode) "タスクの相談" else "新しい相談",
+            onBack = onBack,
+            // まだ会話がないうちは、することがないので ⋮ を出さない
+            menu = vm.chat != null,
+            canContinueInClaude = vm.canContinueInClaude,
+            onContinueInClaude = { vm.continueInClaude(uri::openUri) },
+        )
+        vm.error?.let {
             Text(
-                vm.chat?.title ?: if (vm.taskMode) "タスクの相談" else "新しい相談",
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                it,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
-            if (running) TextButton(onClick = vm::stop) { Text("止める", color = MaterialTheme.colorScheme.error) }
-            if (vm.canContinueInClaude) TextButton(onClick = { vm.continueInClaude(uri::openUri) }) { Text("Claude で続ける") }
         }
-        vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(items, key = { _, item -> item.key }) { i, item ->
                     Box(Modifier.padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item) }
                 }
-                if (running) item(key = "running") {
+                outgoing?.let { sent ->
+                    item(key = "outgoing") {
+                        Box(Modifier.padding(top = gapBefore(items.lastOrNull(), sent)).alpha(if (vm.sending) 0.6f else 1f)) { ChatItemView(sent) }
+                    }
+                }
+                if (busy != null) item(key = "busy") {
                     Text(
-                        "返事を作っています…",
+                        busy,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 12.dp),
@@ -222,7 +246,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                 Surface(
                     onClick = {
                         follow = true
-                        scope.launch { listState.animateScrollToItem(items.size + if (running) 1 else 0) }   // 末尾の余白
+                        scope.launch { listState.animateScrollToItem(count) }   // 末尾の余白
                     },
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(20.dp),
@@ -240,7 +264,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         if (vm.attachments.isNotEmpty() || vm.uploading) {
             // 数が増えても入力欄を押し下げないよう、横に流す
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 vm.attachments.forEach { a ->
@@ -249,31 +273,94 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                 vm.uploadingFile?.let { AttachmentCard(it.name, "置いています…", it.thumb, onRemove = null) }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
-            IconButton(onClick = pick, enabled = !vm.uploading) { Icon(AppIcons.AttachFile, contentDescription = "添付") }
-            OutlinedTextField(
+        InputBar(vm, onPick = pick, onSend = {
+            follow = true
+            vm.send()
+        })
+    }
+}
+
+/** 上の段: 戻る・題・⋮（たまに使う操作はここに入れ、題の幅を空ける） */
+@Composable
+private fun ChatTopBar(title: String, onBack: () -> Unit, menu: Boolean, canContinueInClaude: Boolean, onContinueInClaude: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "戻る") }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+        )
+        if (menu) Box {
+            IconButton(onClick = { open = true }) { Icon(AppIcons.MoreVert, contentDescription = "その他の操作") }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                DropdownMenuItem(
+                    text = { Text("Claude アプリで続ける") },
+                    leadingIcon = { Icon(AppIcons.OpenInNew, contentDescription = null) },
+                    enabled = canContinueInClaude,
+                    onClick = {
+                        open = false
+                        onContinueInClaude()
+                    },
+                )
+            }
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+/** 入力欄: 丸い1つの枠に、添付・文・送る。返事を作っている間は、送るが「止める」に変わる */
+@Composable
+private fun InputBar(vm: ChatViewModel, onPick: () -> Unit, onSend: () -> Unit) {
+    val clear = Color.Transparent
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shape = RoundedCornerShape(28.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            IconButton(onClick = onPick, enabled = !vm.uploading, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp)) {
+                Icon(AppIcons.AttachFile, contentDescription = "添付")
+            }
+            TextField(
                 value = vm.input,
                 onValueChange = { vm.input = it },
                 placeholder = {
                     Text(
                         when {
                             vm.remoteUrl != null -> "Claude アプリで続けている間は送れない"
-                            running -> "返事が終わってから送れる"
+                            vm.running -> "返事が終わってから送れる"
                             else -> "相談すること"
                         },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 maxLines = 6,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = clear,
+                    unfocusedContainerColor = clear,
+                    focusedIndicatorColor = clear,
+                    unfocusedIndicatorColor = clear,
+                ),
                 modifier = Modifier.weight(1f),
             )
-            Button(
-                onClick = {
-                    follow = true
-                    vm.send()
-                },
-                enabled = vm.canSend,
-                modifier = Modifier.padding(start = 8.dp),
-            ) { Text(if (vm.sending) "送信中" else "送る") }
+            if (vm.running) FilledIconButton(
+                onClick = vm::stop,
+                enabled = !vm.stopping,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                ),
+                modifier = Modifier.padding(6.dp).size(44.dp),
+            ) { Icon(AppIcons.Stop, contentDescription = "返事を止める") }
+            else FilledIconButton(onClick = onSend, enabled = vm.canSend, modifier = Modifier.padding(6.dp).size(44.dp)) {
+                Icon(AppIcons.Send, contentDescription = "送る", modifier = Modifier.size(22.dp))
+            }
         }
     }
 }
@@ -288,7 +375,7 @@ private fun RemoteBar(url: String?, busy: Boolean, onOpen: (String) -> Unit, onB
     Surface(
         color = MaterialTheme.colorScheme.tertiaryContainer,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
     ) {
         Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(

@@ -65,7 +65,7 @@ sealed interface ApiResult<out T> {
  * どの要求にも Cloudflare Access のサービストークンのヘッダ（CF-Access-Client-Id・CF-Access-Client-Secret）を付ける（3.1）。
  * エンジンは指定せず、androidMain の依存にある OkHttp が使われる（Ktor は依存にあるエンジンを自動で選ぶ）。
  */
-class VaultApi internal constructor(private val settings: SettingsRepository) {
+class VaultApi internal constructor(private val settings: SettingsRepository) : ChatApi {
     // API が項目を足しても、アプリが古いままで読めるようにする
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -152,25 +152,25 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
     suspend fun chats(): ApiResult<ChatsResponse> = get("/v1/chats")
 
     /** GET /v1/chats/{id} */
-    suspend fun chat(id: String): ApiResult<ChatView> = get<ChatResponse>("/v1/chats/$id").map { it.chat }
+    override suspend fun chat(id: String): ApiResult<ChatView> = get<ChatResponse>("/v1/chats/$id").map { it.chat }
 
     /** POST /v1/chats（新しい会話を始める。返事は API が作り始める）。taskId はタスクの詳細の「相談する」から */
-    suspend fun newChat(text: String, taskId: String?, key: String): ApiResult<ChatView> =
+    override suspend fun newChat(text: String, taskId: String?, key: String): ApiResult<ChatView> =
         write<NewChatBody, ChatResponse>(HttpMethod.Post, "/v1/chats", NewChatBody(text, taskId), key).map { it.chat }
 
     /** POST /v1/chats/{id}/messages（続きを送る）。返事を作っている間は Conflict */
-    suspend fun sendChatMessage(id: String, text: String, key: String): ApiResult<ChatView> =
+    override suspend fun sendChatMessage(id: String, text: String, key: String): ApiResult<ChatView> =
         write<MessageBody, ChatResponse>(HttpMethod.Post, "/v1/chats/$id/messages", MessageBody(text), key).map { it.chat }
 
     /** POST /v1/chats/{id}/stop（返事を作るのを止める） */
-    suspend fun stopChat(id: String, key: String): ApiResult<StopResponse> =
+    override suspend fun stopChat(id: String, key: String): ApiResult<StopResponse> =
         write<Unit?, StopResponse>(HttpMethod.Post, "/v1/chats/$id/stop", null, key)
 
     /**
      * POST /v1/chats/{id}/remote（Claude アプリで続ける）。常時稼働機が対話の claude を起動し、
      * claude.ai/code の URL が画面に出るまで待つ（約8秒、長くて40秒）ので、この要求だけ長く待つ
      */
-    suspend fun startRemote(id: String): ApiResult<RemoteResponse> {
+    override suspend fun startRemote(id: String): ApiResult<RemoteResponse> {
         val conn = settings.connection.first() ?: return ApiResult.NotConfigured
         return call {
             client.request(conn.baseUrl + "/v1/chats/$id/remote") {
@@ -182,7 +182,7 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
     }
 
     /** DELETE /v1/chats/{id}/remote（アプリに戻す。常時稼働機の対話の claude を終える） */
-    suspend fun endRemote(id: String, key: String): ApiResult<EndRemoteResponse> =
+    override suspend fun endRemote(id: String, key: String): ApiResult<EndRemoteResponse> =
         write<Unit?, EndRemoteResponse>(HttpMethod.Delete, "/v1/chats/$id/remote", null, key)
 
     /**
@@ -190,7 +190,7 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
      * つながらない・切れた・断られたときは ChatStreamException（retryable なら、受けた最後の seq から開き直せばよい）。
      * 空のコメント（`: ping`）は API が15秒ごとに送るので、60秒なにも来なければ切れたとみなす。
      */
-    fun chatEvents(id: String, after: Int): Flow<ChatEvent> = channelFlow {
+    override fun chatEvents(id: String, after: Int): Flow<ChatEvent> = channelFlow {
         val conn = settings.connection.first() ?: throw ChatStreamException("API につながっていない。設定で接続を入れる", false)
         try {
             client.sse(request = {
@@ -228,7 +228,7 @@ class VaultApi internal constructor(private val settings: SettingsRepository) {
     }
 
     /** POST /v1/uploads（相談の添付を常時稼働機に置く。返ったパスをメッセージに書いて Claude に読ませる） */
-    suspend fun upload(file: ch.dri56.vault.platform.PickedFile): ApiResult<UploadResult> = sendFile("/v1/uploads", file, null)
+    override suspend fun upload(file: ch.dri56.vault.platform.PickedFile): ApiResult<UploadResult> = sendFile("/v1/uploads", file, null)
 
     /** POST /v1/inbox（共有の「資料として置く」。Vault の 20_資料/新規/ に置く） */
     suspend fun inbox(file: ch.dri56.vault.platform.PickedFile, key: String): ApiResult<InboxResult> = sendFile("/v1/inbox", file, key)
