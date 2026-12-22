@@ -1,30 +1,52 @@
 package ch.dri56.vault.ui.task
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -32,19 +54,27 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.api.ApiResult
+import ch.dri56.vault.data.api.ChatView
+import ch.dri56.vault.data.api.TaskEvent
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
-import ch.dri56.vault.data.sync.Op
-import ch.dri56.vault.data.sync.OpSender
-import ch.dri56.vault.ui.triage.statusLabel
-import kotlinx.coroutines.launch
-import ch.dri56.vault.data.api.ChatView
-import ch.dri56.vault.ui.chat.shortTime
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.datetime.LocalDate
 import ch.dri56.vault.data.calendar.Block
 import ch.dri56.vault.data.calendar.CalResult
 import ch.dri56.vault.data.calendar.GoogleCalendar
+import ch.dri56.vault.data.sync.Op
+import ch.dri56.vault.data.sync.OpSender
+import ch.dri56.vault.ui.chat.shortTime
+import ch.dri56.vault.ui.parts.BackTopBar
+import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.StatusPill
+import ch.dri56.vault.ui.parts.isOverdue
+import ch.dri56.vault.ui.parts.shortDate
+import ch.dri56.vault.ui.theme.AppIcons
+import ch.dri56.vault.ui.theme.card
+import ch.dri56.vault.ui.triage.statusLabel
+import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 
 class TaskDetailViewModel(
     private val api: VaultApi,
@@ -125,7 +155,6 @@ class TaskDetailViewModel(
  * タスクの詳細（要件 2）。「相談する」は相談タブに会話を開く（onConsult(会話の id)。null なら新しい会話）。
  * 同じタスクの会話が前にあれば、それを開くか新しく始めるかを選ぶ（2節）。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, onConsult: (String?) -> Unit) {
     val vm = viewModel(key = "task-$id") { TaskDetailViewModel(container.api, container.sender, id, container.days, container.calendar) }
@@ -145,76 +174,82 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
             if (mine.isEmpty()) onConsult(null) else pastChats = mine
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row { TextButton(onClick = onBack) { Text("← 戻る") } }
-        val t = vm.task
+    val t = vm.task
+    val open = t != null && t.status == "open" && !t.archived
+    Column(Modifier.fillMaxSize()) {
+        BackTopBar("", onBack) {
+            if (t != null && open) MoreMenu(
+                canUnsetDue = t.due != null,
+                enabled = !vm.busy,
+                onCancel = { ask = Ask.cancel },
+                onUnsetDue = { ask = Ask.unsetDue },
+            )
+        }
         if (t == null) {
-            Text(vm.loadError ?: "読み込み中…")
-            if (vm.loadError != null) TextButton(onClick = vm::load) { Text("再読み込み") }
+            Column(Modifier.padding(16.dp)) {
+                Text(vm.loadError ?: "読み込み中…")
+                if (vm.loadError != null) TextButton(onClick = vm::load) { Text("再読み込み") }
+            }
             return@Column
         }
-        Text(t.title, style = MaterialTheme.typography.headlineSmall)
-        Text(statusLabel(t) + if (t.archived) "（アーカイブ）" else "", style = MaterialTheme.typography.labelLarge)
-        Facts(t)
-
-        // 印（待ち・待ち解除候補・完了候補）
-        t.wait?.let { w ->
-            Text("待ち（${w.since} から）: ${w.what}", style = MaterialTheme.typography.bodyMedium)
-        }
-        t.unwaitCandidate?.let { c ->
-            Text("待ちを外す候補（${c.date}）: ${c.reason}", style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { vm.run { Op.Unwait(it) } }, enabled = !vm.busy) { Text("待ちを外す") }
-                OutlinedButton(onClick = { vm.run { Op.RejectUnwait(it) } }, enabled = !vm.busy) { Text("まだ待つ") }
-            }
-        }
-        t.candidate?.let { c ->
-            Text("完了候補（${c.date}）: ${c.reason}", style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { ask = Ask.approve }, enabled = !vm.busy) { Text("承認して済みにする") }
-                OutlinedButton(onClick = { ask = Ask.reject }, enabled = !vm.busy) { Text("却下") }
-            }
-        }
-
-        HorizontalDivider()
-        // 操作（要件 2: 相談する・済み・取りやめ・期限の変更・期限を外す・待ちの印）
-        if (t.status == "open" && !t.archived) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { ask = if (t.candidate != null) Ask.approve else Ask.done }, enabled = !vm.busy) { Text("済み") }
-                OutlinedButton(onClick = { ask = Ask.cancel }, enabled = !vm.busy) { Text("取りやめ") }
-                OutlinedButton(onClick = { dialog = Dialog.PickDue }, enabled = !vm.busy) { Text("期限を変える") }
-                if (t.due != null) {
-                    OutlinedButton(onClick = { ask = Ask.unsetDue }, enabled = !vm.busy) { Text("期限を外す") }
-                }
-                if (t.wait == null) {
-                    OutlinedButton(onClick = { dialog = Dialog.Wait }, enabled = !vm.busy) { Text("待ちの印") }
-                } else {
-                    OutlinedButton(onClick = { vm.run { Op.Unwait(it) } }, enabled = !vm.busy) { Text("待ちを外す") }
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Header(t, open, vm.today)
+            // AI の判断と待ち（あるときだけ）
+            t.candidate?.let { c ->
+                InsightCard("AI 完了候補（${shortDate(c.date, vm.today)}）", c.reason) {
+                    if (open) {
+                        Button(onClick = { ask = Ask.approve }, enabled = !vm.busy) { Text("承認して済みにする") }
+                        CardButton("却下", enabled = !vm.busy) { ask = Ask.reject }
+                    }
                 }
             }
-        } else if (!t.archived) {
-            OutlinedButton(onClick = { ask = Ask.reopen }, enabled = !vm.busy) { Text("未完了に戻す") }
+            t.unwaitCandidate?.let { c ->
+                InsightCard("待ちを外す候補（${shortDate(c.date, vm.today)}）", c.reason) {
+                    if (open) {
+                        CardButton("待ちを外す", enabled = !vm.busy) { vm.run { Op.Unwait(it) } }
+                        CardButton("まだ待つ", enabled = !vm.busy) { vm.run { Op.RejectUnwait(it) } }
+                    }
+                }
+            }
+            t.wait?.let { w ->
+                GroupCard { IconLine(AppIcons.Schedule, "${shortDate(w.since, vm.today)} から待ち", w.what) }
+            }
+            val memo = remember(t.body, t.title) { taskMemo(t.body, t.title) }
+            MemoCard(memo)
+            vm.block?.let { b -> BlockCard(b, enabled = !vm.busy, onRemove = vm::removeBlock) }
+            if (t.links.isNotEmpty()) GroupCard {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CardTitle("関連するノート")
+                    t.links.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                }
+            }
+            HistoryCard(memo.notes, t.events, vm.today)
+            LedgerLine(t.body)
         }
-        OutlinedButton(onClick = ::consult, enabled = !consulting) { Text(if (consulting) "相談する…" else "相談する") }
-        vm.block?.let { b ->
-            OutlinedButton(onClick = vm::removeBlock, enabled = !vm.busy) {
-                Text("タイムラインから外す（${b.start.hour.toString().padStart(2, '0')}:${b.start.minute.toString().padStart(2, '0')}〜）")
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        // 下の操作（親指の届くところ）。よく使うものを下に、補助をその上に置く
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            (if (vm.busy) "送っています…" else vm.message)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (open) DockRow {
+                DockButton("期限を変える", AppIcons.CalendarToday, DockStyle.Outlined, !vm.busy) { dialog = Dialog.PickDue }
+                when {
+                    t.wait == null -> DockButton("待ちの印", AppIcons.Schedule, DockStyle.Outlined, !vm.busy) { dialog = Dialog.Wait }
+                    // 待ちを外す候補があるときは、カードの「待ちを外す」だけにする
+                    t.unwaitCandidate == null -> DockButton("待ちを外す", AppIcons.Schedule, DockStyle.Outlined, !vm.busy) { vm.run { Op.Unwait(it) } }
+                }
+            }
+            DockRow {
+                when {
+                    // 完了候補があるときは、カードの「承認して済みにする」だけにする
+                    open && t.candidate == null -> DockButton("済み", AppIcons.Check, DockStyle.Filled, !vm.busy) { ask = Ask.done }
+                    !open && !t.archived -> DockButton("未完了に戻す", AppIcons.Undo, DockStyle.Outlined, !vm.busy) { ask = Ask.reopen }
+                }
+                DockButton(if (consulting) "相談する…" else "相談する", AppIcons.Chat, DockStyle.Tonal, !consulting, ::consult)
             }
         }
-        if (vm.busy) Text("送っています…", style = MaterialTheme.typography.bodySmall)
-        vm.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-
-        HorizontalDivider()
-        if (t.links.isNotEmpty()) {
-            Text("関連", style = MaterialTheme.typography.titleSmall)
-            t.links.forEach { Text("[[${it}]]", style = MaterialTheme.typography.bodyMedium) }
-        }
-        if (t.events.isNotEmpty()) {
-            Text("アプリからの操作", style = MaterialTheme.typography.titleSmall)
-            t.events.forEach { e -> Text("${eventLabel(e.kind)}　${e.at.replace('T', ' ').take(16)}", style = MaterialTheme.typography.bodySmall) }
-        }
-        Text("台帳の行", style = MaterialTheme.typography.titleSmall)
-        SelectionContainer { Text(t.body, style = MaterialTheme.typography.bodySmall) }
     }
 
     when (dialog) {
@@ -283,16 +318,260 @@ private class Ask(
     }
 }
 
+/** 右上の ⋮。めったに使わない操作 */
 @Composable
-private fun Facts(t: TaskView) {
-    val lines = listOfNotNull(
-        t.due?.let { "期限 $it" },
-        t.start?.let { "🛫 $it" },
-        t.project?.let { "📁 $it" },
-        t.group?.let { "group $it" },
-        t.tags.takeIf { it.isNotEmpty() }?.joinToString(" "),
-    )
-    lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+private fun MoreMenu(canUnsetDue: Boolean, enabled: Boolean, onCancel: () -> Unit, onUnsetDue: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) { Icon(AppIcons.MoreVert, contentDescription = "その他の操作") }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (canUnsetDue) DropdownMenuItem(
+                text = { Text("期限を外す") },
+                leadingIcon = { Icon(AppIcons.CalendarToday, contentDescription = null) },
+                enabled = enabled,
+                onClick = { expanded = false; onUnsetDue() },
+            )
+            DropdownMenuItem(
+                text = { Text("取りやめ") },
+                leadingIcon = { Icon(AppIcons.Close, contentDescription = null) },
+                enabled = enabled,
+                onClick = { expanded = false; onCancel() },
+            )
+        }
+    }
+}
+
+/** 状態・題・期限などの札 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Header(t: TaskView, open: Boolean, today: LocalDate) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val state = when (t.status) {
+            "done" -> "済み" + t.done?.let { " ${shortDate(it, today)}" }.orEmpty()
+            "cancelled" -> "取りやめ" + t.cancelled?.let { " ${shortDate(it, today)}" }.orEmpty()
+            else -> statusLabel(t)
+        }
+        StatusPill(state + if (t.archived) "（アーカイブ）" else "")
+        Text(t.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            t.due?.let {
+                val late = open && isOverdue(it, today)
+                FactChip(
+                    (if (late) "期限切れ " else "期限 ") + shortDate(it, today),
+                    AppIcons.CalendarToday,
+                    container = if (late) colors.errorContainer else colors.card,
+                    content = if (late) colors.onErrorContainer else colors.onSurface,
+                    border = !late,
+                )
+            }
+            t.start?.let { FactChip("開始 ${shortDate(it, today)}", AppIcons.PlayArrow) }
+            t.project?.let { FactChip(it, AppIcons.Folder) }
+            (listOfNotNull(t.group) + t.tags).forEach {
+                FactChip(it, container = colors.surfaceContainerHigh, content = colors.onSurfaceVariant, border = false)
+            }
+        }
+    }
+}
+
+/** 期限・プロジェクトなどの札（押せない） */
+@Composable
+private fun FactChip(
+    text: String,
+    icon: ImageVector? = null,
+    container: Color = MaterialTheme.colorScheme.card,
+    content: Color = MaterialTheme.colorScheme.onSurface,
+    border: Boolean = true,
+) {
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = RoundedCornerShape(8.dp),
+        border = if (border) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun CardTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** AI の判断（緑の淡いカード）。根拠と、それに答えるボタン */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InsightCard(title: String, reason: String, buttons: @Composable () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(AppIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(title, style = MaterialTheme.typography.titleSmall)
+            }
+            Text(reason, style = MaterialTheme.typography.bodyLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+        }
+    }
+}
+
+/** 色つきのカードの中の、枠のボタン */
+@Composable
+private fun CardButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.card,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    ) { Text(text) }
+}
+
+/** アイコンと2行の文（待ち・タイムライン） */
+@Composable
+private fun IconLine(icon: ImageVector, label: String, text: String, action: @Composable () -> Unit = {}) {
+    Row(
+        Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null)
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(text, style = MaterialTheme.typography.bodyLarge)
+        }
+        action()
+    }
+}
+
+/** メモ・手順。題のほかに書いてあることがなければ出さない */
+@Composable
+private fun MemoCard(memo: TaskMemo) {
+    if (memo.lead.isEmpty() && memo.steps.isEmpty()) return
+    GroupCard {
+        SelectionContainer {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                CardTitle(if (memo.steps.isEmpty()) "メモ" else if (memo.lead.isEmpty()) "手順" else "メモ・手順")
+                memo.lead.forEach { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                memo.steps.forEachIndexed { i, step ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = CircleShape,
+                        ) {
+                            Box(Modifier.defaultMinSize(24.dp, 24.dp), contentAlignment = Alignment.Center) {
+                                Text("${i + 1}", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        Text(step, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockCard(b: Block, enabled: Boolean, onRemove: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        IconLine(AppIcons.Schedule, "今日のタイムラインに配置中", "${clock(b.start)} 〜 ${clock(b.end)}") {
+            TextButton(
+                onClick = onRemove,
+                enabled = enabled,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimaryContainer),
+            ) { Text("外す") }
+        }
+    }
+}
+
+private fun clock(t: LocalDateTime) = "${t.hour.toString().padStart(2, '0')}:${t.minute.toString().padStart(2, '0')}"
+
+/** 台帳の注記（理由つき）と、アプリからの操作の時刻 */
+@Composable
+private fun HistoryCard(notes: List<LedgerNote>, events: List<TaskEvent>, today: LocalDate) {
+    if (notes.isEmpty() && events.isEmpty()) return
+    GroupCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CardTitle("これまでの操作")
+            notes.forEach { n ->
+                Text(
+                    "${shortDate(n.date, today)}　${n.label}" + if (n.reason.isEmpty()) "" else "\n${n.reason}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            events.forEach { e ->
+                Text(
+                    "${shortDate(e.at.take(10), today)} ${e.at.drop(11).take(5)}　${eventLabel(e.kind)}（アプリから）",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+}
+
+/** 台帳の元の行（題と手順に分ける前の文）。押すと開く */
+@Composable
+private fun LedgerLine(body: String) {
+    var shown by remember { mutableStateOf(false) }
+    Column {
+        TextButton(
+            onClick = { shown = !shown },
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+        ) {
+            Text("台帳の元の行")
+            Icon(if (shown) AppIcons.ExpandLess else AppIcons.ExpandMore, contentDescription = if (shown) "閉じる" else "開く")
+        }
+        if (shown) SelectionContainer {
+            Text(body, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 12.dp))
+        }
+    }
+}
+
+private enum class DockStyle { Filled, Tonal, Outlined }
+
+@Composable
+private fun DockRow(content: @Composable RowScope.() -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
+
+/** 下の操作のボタン。並んだ数で幅を等しく分ける */
+@Composable
+private fun RowScope.DockButton(text: String, icon: ImageVector, style: DockStyle, enabled: Boolean, onClick: () -> Unit) {
+    val modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+    val padding = PaddingValues(horizontal = 12.dp)
+    val label: @Composable RowScope.() -> Unit = {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(text, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+    }
+    when (style) {
+        DockStyle.Filled -> Button(onClick, modifier, enabled, contentPadding = padding, content = label)
+        DockStyle.Tonal -> FilledTonalButton(
+            onClick, modifier, enabled, contentPadding = padding, content = label,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+        )
+        DockStyle.Outlined -> OutlinedButton(onClick, modifier, enabled, contentPadding = padding, content = label)
+    }
 }
 
 private fun eventLabel(kind: String) = when (kind) {
@@ -313,7 +592,8 @@ private fun WaitDialog(onOk: (String) -> Unit, onDismiss: () -> Unit) {
             OutlinedTextField(
                 value = what,
                 onValueChange = { what = it },
-                label = { Text("相手・何を（例: 田中さん・見積もりの返事）") },
+                label = { Text("相手・何を") },
+                supportingText = { Text("例: 田中さん・見積もりの返事") },
                 modifier = Modifier.fillMaxWidth(),
             )
         },
