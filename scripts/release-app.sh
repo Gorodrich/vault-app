@@ -11,6 +11,11 @@ if [ -n "$(git status --porcelain -- app)" ]; then
   echo "app/ にコミットしていない変更がある。先にコミットする" >&2
   exit 1
 fi
+# Firebase の設定（リポジトリに入れない）がないと、プッシュ通知の使えない版ができるので止める
+if [ ! -f app/androidApp/google-services.json ]; then
+  echo "app/androidApp/google-services.json がない（Firebase のコンソールから取る）" >&2
+  exit 1
+fi
 git fetch -q origin
 if [ "$(git rev-parse HEAD)" != "$(git rev-parse @{u})" ]; then
   echo "push していないコミットがある（または origin が先に進んでいる）。先にそろえる" >&2

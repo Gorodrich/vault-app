@@ -34,6 +34,8 @@ class Settings:
     routine_dir: Path | None = None
     # Google カレンダーの認可（scripts/google_authorize.py が作る。4.48）。None・ファイルがない間はつながない
     google_file: Path | None = None
+    # プッシュ通知（FCM）のサービスアカウントの鍵（4.51）。None・ファイルがない間は送らない
+    fcm_file: Path | None = None
     # これより前の時刻は前日の活動日とみなす（routine_bot の DAY_START_HOUR と同じ）
     day_start_hour: int = 4
     # 相談（requirements 2節の相談タブ）で動かす claude のコマンド。試験では偽物（python のスクリプト）にする
@@ -96,6 +98,7 @@ def load() -> Settings:
                                           str(home / ".local" / "state" / "routine-bot" / "state.json"))),
         routine_dir=Path(os.environ.get("VAULT_API_ROUTINE_DIR", str(home / ".local" / "state" / "routine-bot"))),
         google_file=Path(os.environ.get("VAULT_API_GOOGLE", str(home / ".config" / "vault-api" / "google.json"))),
+        fcm_file=Path(os.environ.get("VAULT_API_FCM", str(home / ".config" / "vault-api" / "fcm.json"))),
         # systemd の PATH に頼らず、routine_bot と同じ場所の claude を使う（requirements 5節）
         claude_cmd=(os.environ.get("VAULT_API_CLAUDE", str(home / ".local" / "bin" / "claude")),),
         chat_model=os.environ.get("VAULT_API_CHAT_MODEL", "opus"),

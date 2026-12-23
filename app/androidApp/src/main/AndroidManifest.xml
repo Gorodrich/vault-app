@@ -37,6 +37,17 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- 相談の返事のプッシュ通知（要件 4.51）。宛先は登録トークン（非推奨）でなくインストール ID -->
+        <meta-data
+            android:name="firebase_messaging_installation_id_enabled"
+            android:value="true" />
+        <service
+            android:name=".push.VaultMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
         <receiver
             android:name=".notify.BlockAlarmReceiver"
             android:exported="false">

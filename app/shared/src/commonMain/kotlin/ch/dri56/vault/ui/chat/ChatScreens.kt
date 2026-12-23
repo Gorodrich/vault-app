@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -99,6 +100,16 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
     LifecycleResumeEffect(Unit) {
         vm.resume()
         onPauseOrDispose { }
+    }
+    // 返事の通知のために、いま開いている会話を知らせる（要件 4.51）
+    val openId = vm.chat?.id ?: chatId
+    DisposableEffect(openId) {
+        container.push.setOpen(openId, true)
+        onDispose { container.push.setOpen(openId, false) }
+    }
+    LifecycleResumeEffect(openId) {
+        container.push.setVisible(openId, true)
+        onPauseOrDispose { container.push.setVisible(openId, false) }
     }
     val items = remember(vm.events.size) { groupTools(chatItems(vm.events.toList())) }
     val listState = rememberLazyListState()

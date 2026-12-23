@@ -14,6 +14,7 @@ from .calendar_service import CalendarService
 from .chat_runner import ChatRunner
 from .config import Settings
 from .db import Db
+from .push import Push
 from .remote import RemoteSessions
 from .vault import Vault
 
@@ -27,6 +28,7 @@ class Ctx:
     bot: BotQueue = BotQueue(None)
     remote: RemoteSessions | None = None
     calendar: CalendarService | None = None
+    push: Push | None = None
 
     def task_view(self):
         """タスクを画面の形にする関数。group の材料（プロジェクトの group・タグ辞書）を1回だけ読む。"""

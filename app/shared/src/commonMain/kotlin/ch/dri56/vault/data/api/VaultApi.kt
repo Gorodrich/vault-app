@@ -94,6 +94,13 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
     /** GET /v1/status（設定の「接続を試す」） */
     suspend fun status(): ApiResult<ApiStatus> = get("/v1/status")
 
+    /** PUT /v1/devices/{fid}（プッシュ通知の宛先を登録する。同じものを何度送ってもよい） */
+    suspend fun putDevice(fid: String, name: String, key: String): ApiResult<DeviceResponse> =
+        write(HttpMethod.Put, "/v1/devices/$fid", DeviceBody(name, key), fid)
+
+    /** DELETE /v1/devices/{fid} */
+    suspend fun deleteDevice(fid: String): ApiResult<Unit> = write<Unit?, Unit>(HttpMethod.Delete, "/v1/devices/$fid", null, fid)
+
     /** GET /v1/days/{date}/cards */
     suspend fun cards(date: LocalDate, kind: String): ApiResult<CardsResponse> =
         get("/v1/days/$date/cards?kind=$kind")

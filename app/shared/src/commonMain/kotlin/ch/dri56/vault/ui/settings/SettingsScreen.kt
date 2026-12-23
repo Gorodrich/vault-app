@@ -67,6 +67,7 @@ import ch.dri56.vault.data.api.OwnState
 import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.data.notify.ExpiryReminder
+import ch.dri56.vault.data.notify.PushRegistrar
 import ch.dri56.vault.data.notify.parseHm
 import ch.dri56.vault.data.settings.DEFAULT_NIGHT_TIME
 import ch.dri56.vault.data.settings.SettingsRepository
@@ -101,6 +102,7 @@ class ConnectionViewModel(
     private val settings: SettingsRepository,
     private val api: VaultApi,
     private val expiry: ExpiryReminder,
+    private val push: PushRegistrar,
 ) : ViewModel() {
     var baseUrl by mutableStateOf("")
     var clientId by mutableStateOf("")
@@ -217,6 +219,8 @@ class ConnectionViewModel(
                 ApiResult.NotConfigured -> Notice("保存できていない", ok = false)
             }
             busy = false
+            // つなぐ先が変わったかもしれないので、通知の宛先も登録し直す
+            if (r is ApiResult.Ok) push.sync()
         }
     }
 }
@@ -364,6 +368,7 @@ class NotifySettingsViewModel(
     private val settings: SettingsRepository,
     private val reminder: BlockReminder,
     private val expiry: ExpiryReminder,
+    private val push: PushRegistrar,
 ) : ViewModel() {
     var blockOn by mutableStateOf<Boolean?>(null)
         private set
@@ -371,6 +376,9 @@ class NotifySettingsViewModel(
     var nightOn by mutableStateOf(false)
         private set
     var nightTime by mutableStateOf(DEFAULT_NIGHT_TIME)
+        private set
+    /** 相談の返事（要件 4.51） */
+    var chatOn by mutableStateOf(false)
         private set
     /** 期限が近いこと（要件 4.50） */
     var expiryOn by mutableStateOf(false)
@@ -380,6 +388,7 @@ class NotifySettingsViewModel(
     init {
         viewModelScope.launch {
             expiryOn = settings.expiryNotify.first()
+            chatOn = settings.chatNotify.first()
             val (on, time) = settings.night.first()
             nightOn = on
             nightTime = time
@@ -395,6 +404,14 @@ class NotifySettingsViewModel(
             settings.setNight(on, time)
             reminder.syncNight()
             message = if (on) "毎日 $time に夜の締めの声かけを出す（済んだ日は出さない）" else null
+        }
+    }
+
+    fun setChat(on: Boolean) {
+        chatOn = on
+        viewModelScope.launch {
+            settings.setChatNotify(on)
+            message = push.sync()
         }
     }
 
@@ -420,7 +437,7 @@ class NotifySettingsViewModel(
 
 @Composable
 private fun NotifySettings(container: AppContainer) {
-    val vm = viewModel { NotifySettingsViewModel(container.settings, container.reminder, container.expiry) }
+    val vm = viewModel { NotifySettingsViewModel(container.settings, container.reminder, container.expiry, container.push) }
     val alarms = container.blockAlarms
     // どちらのスイッチから頼んだか（許可が取れたら、そちらをオンにする）
     var asking by remember { mutableStateOf("block") }
@@ -429,6 +446,7 @@ private fun NotifySettings(container: AppContainer) {
         else when (asking) {
             "night" -> vm.setNight(true)
             "expiry" -> vm.setExpiry(true)
+            "chat" -> vm.setChat(true)
             else -> vm.setBlock(true)
         }
     }
@@ -473,6 +491,14 @@ private fun NotifySettings(container: AppContainer) {
                 Text(vm.nightTime, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
             }
         }
+        InsetDivider()
+        // 相談の返事（要件 4.51）。これも既定がオン
+        SwitchRow(
+            "相談の返事",
+            "返事ができたとき・途中で止まったとき",
+            checked = vm.chatOn && allowed,
+            onChange = { want -> if (want) { asking = "chat"; ask() } else vm.setChat(false) },
+        )
         InsetDivider()
         // 期限が近いこと（要件 2・4.50）。既定がオンなので、許可がなくても上の赤い帯は出さない
         SwitchRow(
@@ -689,7 +715,7 @@ private fun ConnectionFields(vm: ConnectionViewModel) {
 /** 設定（要件 2「設定」・4.43）: 接続・期限、Google カレンダー、通知の3枚のカード */
 @Composable
 fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
-    val vm = viewModel { ConnectionViewModel(container.settings, container.api, container.expiry) }
+    val vm = viewModel { ConnectionViewModel(container.settings, container.api, container.expiry, container.push) }
     LifecycleResumeEffect(Unit) {
         vm.check()
         onPauseOrDispose { }

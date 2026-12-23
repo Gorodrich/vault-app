@@ -17,6 +17,7 @@ import logging
 import os
 import signal
 import uuid
+from typing import Callable
 
 from .config import Settings, day_prompt
 from .db import Db
@@ -60,6 +61,8 @@ class ChatRunner:
         self.turns: dict[str, asyncio.Task] = {}
         self.stopping: set[str] = set()
         self.signals: dict[str, asyncio.Event] = {}
+        # 返事が終わったら呼ぶ（会話の id, status, detail）。プッシュ通知を送る（push.py）
+        self.on_end: Callable[[str, str, str | None], None] | None = None
         for c in db.chats():
             if c["status"] == "running":
                 self._append(c["id"], "end", {"status": "interrupted", "detail": "API が止まったので返事が途中で終わった"})
@@ -157,6 +160,8 @@ class ChatRunner:
             self.db.update_chat(chat_id, status=status)
             self._append(chat_id, "end", {"status": status, "detail": detail})
             self.turns.pop(chat_id, None)
+            if self.on_end:
+                self.on_end(chat_id, status, detail)
 
     async def _run(self, chat_id: str, prompt: str, session_id: str | None) -> tuple[str, str | None]:
         env = {**os.environ, "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}   # routine_bot のチャットと同じ

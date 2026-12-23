@@ -10,13 +10,16 @@ import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.platform.BlockAlarms
 import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.data.notify.ExpiryReminder
+import ch.dri56.vault.data.notify.PushRegistrar
 import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.OutboxScheduler
+import ch.dri56.vault.platform.PushPlatform
 import ch.dri56.vault.platform.SharedContent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 
 /**
@@ -33,12 +36,17 @@ class AppContainer internal constructor(
     val filePicker: FilePicker,
     /** 作業ブロックの開始の通知（AlarmManager）。androidApp が渡す */
     val blockAlarms: BlockAlarms,
+    /** プッシュ通知（FCM）。androidApp が渡す */
+    pushPlatform: PushPlatform,
 ) {
     /** 夜の締めの声かけの通知から開いた。MainActivity が true にし、App が夜の締めを開いて false に戻す */
     val pendingOpenNight = MutableStateFlow(false)
 
     /** 期限が近いことの通知から開いた。App が設定を開いて false に戻す */
     val pendingOpenSettings = MutableStateFlow(false)
+
+    /** 相談の返事の通知から開いた会話。App がその会話を開いて null に戻す */
+    val pendingOpenChat = MutableStateFlow<String?>(null)
 
     /** ほかのアプリの「共有」から受け取ったもの。共有の受け口の「相談する」で入れ、新しい相談の画面が取り出す */
     val pendingShare = MutableStateFlow<SharedContent?>(null)
@@ -54,6 +62,9 @@ class AppContainer internal constructor(
     /** 期限が近いことの通知の予約（要件 4.50） */
     internal val expiry = ExpiryReminder(settings, blockAlarms)
 
+    /** 相談の返事のプッシュ通知の宛先の登録（要件 4.51） */
+    val push = PushRegistrar(settings, api, blockAlarms, pushPlatform)
+
     /** 今の活動日（API の /status の today。寝るまでは前日） */
     internal val days = DayClock {
         (api.status() as? ApiResult.Ok)?.value?.let { s ->
@@ -66,6 +77,11 @@ class AppContainer internal constructor(
     /** アプリが生きている間ずっと動く（書き込みを送る） */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal val sender = OpSender(api, database.outboxDao(), outboxScheduler, scope)
+
+    /** FCM からインストール ID が届いた。androidApp の受け口から呼ぶ（待たせない） */
+    fun pushRegistered(fid: String) {
+        scope.launch { push.registered(fid) }
+    }
 
     /** 送信待ちを送る。WorkManager の作業（androidApp/work/）から呼ぶ。全部送れたら true、つながらなければ false */
     suspend fun sendOutbox(): Boolean = sender.drain()

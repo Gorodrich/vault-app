@@ -63,6 +63,13 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+-- プッシュ通知の宛先（4.51）。fid は Firebase のインストール ID、key は中身を包む鍵（端末が作る）
+CREATE TABLE IF NOT EXISTS devices (
+    fid TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    key TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 IDEMPOTENCY_DAYS = 30
@@ -112,6 +119,18 @@ class Db:
             self._exec("DELETE FROM settings WHERE key = ?", (key,))
         else:
             self._exec("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
+
+    # ---------- プッシュ通知の宛先 ----------
+    def put_device(self, fid: str, name: str, key: str) -> None:
+        self._exec("INSERT INTO devices VALUES (?, ?, ?, ?) ON CONFLICT (fid) DO UPDATE SET "
+                   "name = excluded.name, key = excluded.key, updated_at = excluded.updated_at", (fid, name, key, now_iso()))
+
+    def delete_device(self, fid: str) -> None:
+        self._exec("DELETE FROM devices WHERE fid = ?", (fid,))
+
+    def devices(self) -> list[dict]:
+        rows = self._exec("SELECT fid, name, key FROM devices ORDER BY rowid")
+        return [{"fid": f, "name": n, "key": k} for f, n, k in rows]
 
     # ---------- タスクの時刻 ----------
     def add_task_event(self, task_id: str, kind: str, at: str) -> None:

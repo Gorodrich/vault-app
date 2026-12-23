@@ -6,6 +6,9 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+// プッシュ通知（要件 4.51）: Firebase の設定はリポジトリに入れない。なくてもビルドは通り、プッシュ通知だけが使えない
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
 // リリースの署名（要件 4.30）: 鍵とパスワードはリポジトリの外（公開リポジトリなので入れない）。
 // 既定は ~/.vault-app-signing/keystore.properties。VAULT_SIGNING_DIR で変えられる
 val signingDir = File(System.getenv("VAULT_SIGNING_DIR") ?: "${System.getProperty("user.home")}/.vault-app-signing")
@@ -64,6 +67,8 @@ dependencies {
     implementation(projects.shared)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.work.runtimeKtx)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
     implementation(libs.compose.uiToolingPreview)
     debugImplementation(libs.compose.uiTooling)
 }

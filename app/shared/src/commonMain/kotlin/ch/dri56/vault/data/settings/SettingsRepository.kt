@@ -61,6 +61,10 @@ class SettingsRepository internal constructor(
         val blockNotify = booleanPreferencesKey("notify_block_start")
         val nightNotify = booleanPreferencesKey("notify_night")
         val nightTime = stringPreferencesKey("notify_night_time")
+        val chatNotify = booleanPreferencesKey("notify_chat")
+        val pushFid = stringPreferencesKey("push_fid")
+        val pushKeyEnc = stringPreferencesKey("push_key_enc")
+        val pushRegistered = booleanPreferencesKey("push_registered")
         val expiryNotify = booleanPreferencesKey("notify_expiry")
         val signInText = stringPreferencesKey("claude_sign_in_text")
         val signInUntil = stringPreferencesKey("claude_sign_in_until")
@@ -81,6 +85,34 @@ class SettingsRepository internal constructor(
 
     suspend fun setBlockNotify(on: Boolean) {
         store.edit { p -> p[Keys.blockNotify] = on }
+    }
+
+    /** 相談の返事のプッシュ通知（要件 4.51）。既定はオン（通知の許可がなければ登録しない） */
+    val chatNotify: Flow<Boolean> = store.data.map { p -> p[Keys.chatNotify] != false }
+
+    suspend fun setChatNotify(on: Boolean) {
+        store.edit { p -> p[Keys.chatNotify] = on }
+    }
+
+    /** FCM のインストール ID（宛先） */
+    suspend fun pushFid(): String? = store.data.first()[Keys.pushFid]
+
+    suspend fun savePushFid(fid: String) {
+        store.edit { p -> p[Keys.pushFid] = fid }
+    }
+
+    /** 通知の中身を包む鍵（暗号化して置く） */
+    suspend fun pushKey(): String? = store.data.first()[Keys.pushKeyEnc]?.let(secrets::decrypt)
+
+    suspend fun savePushKey(key: String) {
+        store.edit { p -> p[Keys.pushKeyEnc] = secrets.encrypt(key) }
+    }
+
+    /** API に登録してあるか（オフにしたとき、解除を送るかどうか） */
+    suspend fun pushRegistered(): Boolean = store.data.first()[Keys.pushRegistered] == true
+
+    suspend fun setPushRegistered(on: Boolean) {
+        store.edit { p -> p[Keys.pushRegistered] = on }
     }
 
     /** 期限が近いことの通知（要件 4.50）。見落とすと困るので既定はオン（通知の許可がなければ出ない） */

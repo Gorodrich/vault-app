@@ -114,5 +114,14 @@ API の再起動は要らない。つながると、API が1分ごとに台帳�
 
 ⚠ Google アカウントの画面でこのアプリの許可を取り消すと、スマホのアプリと API の両方が外れる。
 
+## プッシュ通知を送れるようにする（1回だけ）
+Firebase のサービスアカウントの鍵を `~/.config/vault-api/fcm.json` に置く（ない間は送らないだけ）。試験で使った鍵があれば、それを写す。再起動は要らない。
+
+```sh
+install -m 600 ~/.config/fcm-probe/service-account.json ~/.config/vault-api/fcm.json
+```
+
+送ったこと・送れなかったことは `journalctl -u vault-api` に出る（題や中身は出さない）。
+
 ## 書き込みを有効にする
 `~/.config/vault-api/env` の `VAULT_API_READ_ONLY=1` を `0` にして `sudo systemctl restart vault-api`。`/v1/status` の `read_only` が `false` になる。止めるときは `1` に戻して再起動する。

@@ -67,6 +67,17 @@ fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit 
         LaunchedEffect(Unit) { container.reminder.syncNight() }
         // 期限が近いことの通知も同じ（つながらなくても、前に読めた期限で入れる）
         LaunchedEffect(Unit) { container.expiry.sync() }
+        // 相談の返事のプッシュ通知の宛先（前に登録できなかった分・許可が変わった分もここで合う）
+        LaunchedEffect(Unit) { container.push.sync() }
+        // 相談の返事の通知から開いたら、その会話を開く（もう開いていれば、そのまま）
+        LaunchedEffect(Unit) {
+            container.pendingOpenChat.collect { id ->
+                if (id != null) {
+                    container.pendingOpenChat.value = null
+                    if (container.push.openChat != id) navController.navigate(ChatThreadRoute(id = id))
+                }
+            }
+        }
         LaunchedEffect(Unit) {
             container.pendingOpenSettings.collect { open ->
                 if (open) {

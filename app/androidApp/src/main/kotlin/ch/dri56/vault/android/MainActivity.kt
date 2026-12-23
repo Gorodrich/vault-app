@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
         when (intent?.getStringExtra(AndroidBlockAlarms.EXTRA_OPEN)) {
             "night" -> container.pendingOpenNight.value = true
             "settings" -> container.pendingOpenSettings.value = true   // 期限が近いことの通知（要件 4.50）
+            "chat" -> container.pendingOpenChat.value = intent.getStringExtra(AndroidBlockAlarms.EXTRA_ID)   // 相談の返事（要件 4.51）
             else -> return
         }
         intent.removeExtra(AndroidBlockAlarms.EXTRA_OPEN)

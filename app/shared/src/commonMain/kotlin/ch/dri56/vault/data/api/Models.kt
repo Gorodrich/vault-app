@@ -40,6 +40,14 @@ data class ApiStatus(
     @SerialName("claude_sign_in") val claudeSignIn: ClaudeSignIn? = null,
 )
 
+/** PUT /v1/devices/{fid}（プッシュ通知の宛先）。key は通知の中身を包む鍵 */
+@Serializable
+data class DeviceBody(val name: String, val key: String)
+
+/** push は、常時稼働機に FCM の鍵があって送れる状態か */
+@Serializable
+data class DeviceResponse(val push: Boolean = false)
+
 /** `claude auth status` の `Sign-in ends:` の後ろ（[text] はそのまま、[until] はかっこの中の時刻） */
 @Serializable
 data class ClaudeSignIn(val text: String = "", val until: String? = null)
