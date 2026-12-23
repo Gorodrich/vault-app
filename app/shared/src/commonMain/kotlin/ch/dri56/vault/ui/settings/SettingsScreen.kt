@@ -543,7 +543,7 @@ private fun NightTimeDialog(hour: Int, minute: Int, onOk: (String) -> Unit, onDi
 
 /** 部分の見出し。[instant] は「保存して試す」が要る接続と区別するための添え書き */
 @Composable
-private fun SectionTitle(text: String, instant: Boolean = false, top: Dp = 20.dp) {
+internal fun SectionTitle(text: String, instant: Boolean = false, top: Dp = 20.dp) {
     Text(
         text + if (instant) "（変更はすぐ反映）" else "",
         style = MaterialTheme.typography.titleSmall,
@@ -554,17 +554,17 @@ private fun SectionTitle(text: String, instant: Boolean = false, top: Dp = 20.dp
 
 /** カードの中の一区切り */
 @Composable
-private fun CardPart(content: @Composable ColumnScope.() -> Unit) {
+internal fun CardPart(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
 }
 
 @Composable
-private fun Muted(text: String) {
+internal fun Muted(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
-private fun NoticeBand(n: Notice, modifier: Modifier = Modifier) {
+internal fun NoticeBand(n: Notice, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     Surface(
         color = if (n.ok) c.tertiaryContainer else c.errorContainer,
@@ -581,7 +581,7 @@ private fun NoticeBand(n: Notice, modifier: Modifier = Modifier) {
 
 /** オン・オフの1行。[extra] はスイッチの左に置くもの（時刻） */
 @Composable
-private fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit, extra: @Composable () -> Unit = {}) {
+internal fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit, extra: @Composable () -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -727,6 +727,7 @@ fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
             ConnectionCard(vm)
             CalendarSettings(container)
             NotifySettings(container)
+            StaySettings(container)
         }
     }
 }

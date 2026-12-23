@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import ch.dri56.vault.data.api.ClaudeSignIn
+import ch.dri56.vault.data.location.StayStore
 import ch.dri56.vault.platform.SecretStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -49,7 +50,7 @@ const val DEFAULT_NIGHT_TIME = "22:30"
 class SettingsRepository internal constructor(
     private val store: DataStore<Preferences>,
     private val secrets: SecretStore,
-) {
+) : StayStore {
     private object Keys {
         val baseUrl = stringPreferencesKey("api_base_url")
         val clientIdEnc = stringPreferencesKey("access_client_id_enc")
@@ -68,6 +69,7 @@ class SettingsRepository internal constructor(
         val expiryNotify = booleanPreferencesKey("notify_expiry")
         val signInText = stringPreferencesKey("claude_sign_in_text")
         val signInUntil = stringPreferencesKey("claude_sign_in_until")
+        val staysEnc = stringPreferencesKey("stays_enc")
     }
 
     /** 夜の締めの声かけ（要件 2・4.29）: オンか、時刻（HH:MM。既定 22:30） */
@@ -113,6 +115,13 @@ class SettingsRepository internal constructor(
 
     suspend fun setPushRegistered(on: Boolean) {
         store.edit { p -> p[Keys.pushRegistered] = on }
+    }
+
+    /** とどまった場所の記録（要件 4.52）。登録した場所の座標が入るので、暗号化して置く */
+    override suspend fun loadStays(): String? = store.data.first()[Keys.staysEnc]?.let(secrets::decrypt)
+
+    override suspend fun saveStays(json: String) {
+        store.edit { p -> p[Keys.staysEnc] = secrets.encrypt(json) }
     }
 
     /** 期限が近いことの通知（要件 4.50）。見落とすと困るので既定はオン（通知の許可がなければ出ない） */

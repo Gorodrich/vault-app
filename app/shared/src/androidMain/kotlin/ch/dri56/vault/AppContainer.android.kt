@@ -6,6 +6,7 @@ import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.data.settings.createSettingsDataStore
 import ch.dri56.vault.platform.BlockAlarms
 import ch.dri56.vault.platform.FilePicker
+import ch.dri56.vault.platform.LocationPlatform
 import ch.dri56.vault.platform.OutboxScheduler
 import ch.dri56.vault.platform.PushPlatform
 import ch.dri56.vault.platform.SecretStore
@@ -18,6 +19,7 @@ fun createAppContainer(
     filePicker: FilePicker,
     blockAlarms: BlockAlarms,
     pushPlatform: PushPlatform,
+    location: LocationPlatform,
 ): AppContainer =
     AppContainer(
         database = createVaultDatabase(context),
@@ -26,4 +28,5 @@ fun createAppContainer(
         filePicker = filePicker,
         blockAlarms = blockAlarms,
         pushPlatform = pushPlatform,
+        location = location,
     )

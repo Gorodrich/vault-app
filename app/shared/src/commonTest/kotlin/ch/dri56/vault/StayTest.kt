@@ -1,0 +1,280 @@
+package ch.dri56.vault
+
+import androidx.compose.runtime.Composable
+import ch.dri56.vault.data.api.ApiResult
+import ch.dri56.vault.data.api.DiaryResponse
+import ch.dri56.vault.data.api.Habits
+import ch.dri56.vault.data.api.StayBody
+import ch.dri56.vault.data.api.StayView
+import ch.dri56.vault.data.location.StayApi
+import ch.dri56.vault.data.location.StayLog
+import ch.dri56.vault.data.location.StayRecorder
+import ch.dri56.vault.data.location.StayStore
+import ch.dri56.vault.platform.Fix
+import ch.dri56.vault.platform.LocationPlatform
+import ch.dri56.vault.platform.OutboxScheduler
+import ch.dri56.vault.ui.diary.DiaryItem
+import ch.dri56.vault.ui.diary.buildTimeline
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+
+private const val MIN = 60_000L
+
+/** 架空の場所。東へ [east]・北へ [north] m */
+private fun at(east: Int, north: Int = 0, acc: Double = 15.0, t: Long = Long.MAX_VALUE) = Fix(35.0 + north / 111_320.0, 135.0 + east / 91_187.0, acc, t)
+
+private class FakeStays : StayStore, StayApi, LocationPlatform, OutboxScheduler {
+    var saved: String? = null
+    var now = 0L
+    var offline = false
+    var started = false
+    var scheduled = 0
+    val sent = mutableListOf<Pair<String, StayBody>>()
+    val server = mutableMapOf<String, StayView>()
+
+    override suspend fun loadStays() = saved
+    override suspend fun saveStays(json: String) { saved = json }
+
+    override suspend fun putStay(id: String, body: StayBody, key: String): ApiResult<StayView> {
+        if (offline) return ApiResult.Failure("つながらない", retryable = true)
+        sent += id to body
+        val old = server[id]
+        val (name, named) = when {
+            old != null && (old.named || body.name == null) -> old.name to old.named
+            body.name != null -> body.name to true
+            else -> "試験駅" to false
+        }
+        return ApiResult.Ok(StayView(id, body.start, body.end, name, named).also { server[id] = it })
+    }
+
+    override suspend fun renameStay(id: String, name: String, key: String): ApiResult<StayView> {
+        if (offline) return ApiResult.Failure("つながらない", retryable = true)
+        return ApiResult.Ok(server.getValue(id).copy(name = name, named = true).also { server[id] = it })
+    }
+
+    override fun allowed() = true
+    @Composable
+    override fun rememberPermission(background: Boolean, onResult: (Boolean) -> Unit): () -> Unit = {}
+    override suspend fun current(precise: Boolean, maxAgeMs: Long): Fix? = null
+    override fun start() { started = true }
+    override fun stop() { started = false }
+    override fun scheduleWhenOnline() { scheduled++ }
+
+    /** 時刻を決めていない位置は、今取ったものにする */
+    fun Fix.now() = if (at == Long.MAX_VALUE) copy(at = now) else this
+
+    fun recorder() = StayRecorder(this, this, this, this) { now }
+
+    /** [t] 分に止まり、10分後に位置を取る */
+    suspend fun stop(r: StayRecorder, t: Int, fix: Fix) {
+        now = t * MIN
+        if (r.still(now)) { now += 10 * MIN; r.arrived(fix.now()) }
+    }
+
+    /** [t] 分に動き始め、20分後に位置を取る */
+    suspend fun leave(r: StayRecorder, t: Int, fix: Fix): Boolean {
+        now = t * MIN
+        if (!r.moved(now)) return false
+        now += 20 * MIN
+        return r.checkedAfterMove(fix.now())
+    }
+
+    fun times() = server.values.map { v -> Triple(minute(v.start), v.end?.let(::minute), v.name) }
+    private fun minute(iso: String) = (kotlin.time.Instant.parse(iso).toEpochMilliseconds() / MIN).toInt()
+}
+
+class StayTest {
+    @Test
+    fun nothingIsRecordedUntilHomeIsKnown() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.turn(true)
+        assertFalse(r.load().on)
+        assertFalse(f.started)
+        f.stop(r, 0, at(5000))
+        assertTrue(f.sent.isEmpty() && r.load().stays.isEmpty())
+    }
+
+    @Test
+    fun homeIsSentByNameOnly() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        assertTrue(f.started)
+        f.stop(r, 0, at(120))   // 自宅の近く
+        assertFalse(f.leave(r, 60, at(3000)))
+        f.stop(r, 90, at(5000))
+        assertEquals(listOf(Triple(0, 60, "自宅"), Triple(90, null, "試験駅")), f.times())
+        val home = f.sent.filter { it.second.name == "自宅" }
+        assertEquals(2, home.size)   // 着いたときと離れたとき
+        assertTrue(home.all { it.second.lat == null && it.second.lon == null && it.second.acc == null })
+        assertEquals(5000 / 91_187.0 + 135.0, f.sent.last().second.lon)
+        // 位置が粗くて自宅かどうか分からないときも、座標を送らない
+        val g = FakeStays()
+        g.recorder().also { it.setHome(at(0)); it.turn(true); g.stop(it, 0, at(900, acc = 1000.0)) }
+        assertEquals("自宅", g.sent.single().second.name)
+    }
+
+    @Test
+    fun movingNearbyContinuesTheStay() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.stop(r, 0, at(5000))
+        // 手に取っただけ: 20分後もそこで止まっている
+        r.moved(30 * MIN)
+        r.still(31 * MIN)
+        f.now = 50 * MIN
+        assertFalse(r.checkedAfterMove(at(5010, t = f.now)))
+        assertNull(r.load().movedAt)
+        // 近くで動き続けている間は、離れた時刻を後ろへ送る
+        assertTrue(f.leave(r, 60, at(5030)))
+        f.now = 100 * MIN
+        assertFalse(r.checkedAfterMove(at(9000, t = f.now)))
+        assertEquals(listOf(Triple(0, 80, "試験駅")), f.times())
+        // 止まっているという知らせが重なっても、確かめ直さない・時刻を変えない
+        f.stop(r, 200, at(5000))
+        assertFalse(r.still(230 * MIN))
+        assertEquals(200 * MIN, r.load().current?.start)
+    }
+
+    @Test
+    fun arrivingElsewhereClosesTheStayBefore() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.stop(r, 0, at(5000))
+        r.moved(30 * MIN)
+        f.stop(r, 38, at(7000))   // 20分たつ前に、次の場所で止まった
+        assertEquals(listOf(Triple(0, 30, "試験駅"), Triple(38, null, "試験駅")), f.times())
+        f.now = 60 * MIN
+        r.turn(false)
+        assertEquals(60, f.times().last().second)
+        assertFalse(f.started)
+        assertFalse(r.still(70 * MIN))
+    }
+
+    @Test
+    fun comingBackAfterALongTimeIsANewStay() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.stop(r, 0, at(0))
+        // 出ている間、位置が一度も取れなかった
+        r.moved(30 * MIN)
+        f.stop(r, 200, at(5))
+        assertEquals(listOf(Triple(0, 30, "自宅"), Triple(200, null, "自宅")), f.times())
+        // 短い外出は続き
+        r.moved(300 * MIN)
+        f.stop(r, 315, at(5))
+        assertEquals(2, f.times().size)
+    }
+
+    @Test
+    fun oldPositionsAreNotTakenAsNow() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.stop(r, 100, at(5000, t = 90 * MIN))   // 着く前の位置
+        assertTrue(r.load().stays.isEmpty())
+        f.stop(r, 101, at(5000, t = 102 * MIN))   // 着いてすぐの位置（もう止まっているので、時刻は最初のまま）
+        assertEquals(100 * MIN, r.load().current?.start)
+        // 動く前の位置・取れなかったときは、離れたかどうかを決めない
+        assertTrue(f.leave(r, 130, at(5000, t = 125 * MIN)))
+        assertTrue(r.checkedAfterMove(null))
+        assertEquals(130 * MIN, r.load().movedAt)
+        // 動き始めた後の位置なら、そのときまでは居たと分かる
+        assertTrue(r.checkedAfterMove(at(5000, t = 140 * MIN)))
+        assertEquals(140 * MIN, r.load().movedAt)
+    }
+
+    @Test
+    fun correctedNamesAreUsedNextTime() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.stop(r, 0, at(5000))
+        f.leave(r, 30, at(7000))
+        f.stop(r, 60, at(5010))
+        f.leave(r, 90, at(7000))
+        assertTrue(r.rename(r.load().stays[0].id, "いつもの店") is ApiResult.Ok)
+        // まだ名前のない前の記録も、次に行ったときも同じ名前になる。少し離れた店には付かない
+        f.stop(r, 120, at(4990))
+        f.leave(r, 150, at(7000))
+        f.stop(r, 180, at(5200))
+        assertEquals(listOf("いつもの店", "いつもの店", "いつもの店", "試験駅"), f.times().map { it.third })
+        // ほかの端末で直した名前も、日記を読んだときに覚える
+        val id = r.load().stays.last().id
+        f.renameStay(id, "本屋", "k")
+        r.absorb(f.server.values.toList())
+        assertEquals(listOf("自宅", "いつもの店", "本屋"), r.load().places.map { it.name })
+        // 自宅の記録を直しても、自宅の登録は変わらない
+        f.leave(r, 210, at(7000))
+        f.stop(r, 240, at(0))
+        r.rename(r.load().stays.last().id, "隣の家")
+        assertEquals("自宅", r.load().home?.name)
+        assertEquals("隣の家", f.times().last().third)
+    }
+
+    @Test
+    fun oldHomeStaysHidden() {
+        val log = StayLog().withHome(at(0)).withHome(at(20))
+        assertEquals(1, log.places.size)   // 同じ場所での登録し直し
+        val moved = log.withHome(at(9000)).turned(true, 0).still(0).arrived(at(10, t = 10 * MIN), 10 * MIN, "a")
+        assertEquals("前の自宅", moved.current?.name)
+    }
+
+    @Test
+    fun unsentStaysAreSentLater() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.offline = true
+        f.stop(r, 0, at(5000))
+        assertEquals(1, f.scheduled)
+        assertFalse(r.send())
+        assertNotNull(r.problem.value)
+        // アプリが止められても、置いてあるものから続ける
+        f.offline = false
+        val again = f.recorder()
+        assertTrue(again.send())
+        assertEquals(listOf(Triple(0, null, "試験駅")), f.times())
+        val n = f.sent.size
+        again.send()
+        assertEquals(n, f.sent.size)   // 送ったものは送り直さない
+    }
+
+    @Test
+    fun staysAreInTheDiary() {
+        val d = DiaryResponse(
+            date = "2026-12-21",
+            habits = Habits(wake = "08:00"),
+            stays = listOf(
+                StayView("a", "2026-12-20T22:00:00+09:00", "2026-12-21T09:00:00+09:00", "自宅", true),
+                StayView("b", "2026-12-21T17:07:00+09:00", "2026-12-21T22:00:00+09:00", "試験駅"),
+                StayView("c", "2026-12-22T00:30:00+09:00", null, "自宅", true),
+            ),
+        )
+        val rows = buildTimeline(d).map { it as DiaryItem.Auto }
+        assertEquals(
+            listOf("null 自宅（前から続く〜09:00）", "08:00 起床", "17:07 試験駅〜22:00", "00:30 自宅"),
+            rows.map { "${it.time} ${it.text}" },
+        )
+        assertEquals("b", rows[2].stay?.id)
+        // ずっと同じ場所にいる日
+        val all = buildTimeline(d.copy(date = "2026-12-23", habits = Habits(), stays = d.stays.takeLast(1)))
+        assertEquals("自宅（前から続く）", (all.single() as DiaryItem.Auto).text)
+    }
+}

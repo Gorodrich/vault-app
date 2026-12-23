@@ -212,6 +212,27 @@ data class DiaryNote(
 @Serializable
 data class DoneTask(val id: String? = null, val title: String, val time: String? = null)
 
+/**
+ * とどまった場所（要件 4.52。server の routers/stays.py）。時刻は時差つきの ISO 形式、end が null ならまだいる。
+ * named は、名前を本人が付けたか（false なら地図の一覧から引いたもの）
+ */
+@Serializable
+data class StayView(val id: String, val start: String, val end: String? = null, val name: String, val named: Boolean = false)
+
+/** PUT /v1/stays/{id}。登録してある場所なら name だけ、それ以外は lat・lon・acc だけを入れる */
+@Serializable
+data class StayBody(
+    val start: String,
+    val end: String? = null,
+    val name: String? = null,
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val acc: Double? = null,
+)
+
+@Serializable
+data class StayRenameBody(val name: String)
+
 /** GET /v1/days/{date}/diary */
 @Serializable
 data class DiaryResponse(
@@ -224,6 +245,8 @@ data class DiaryResponse(
     val diary: String = "",
     val notes: List<DiaryNote> = emptyList(),
     @SerialName("done_tasks") val doneTasks: List<DoneTask> = emptyList(),
+    /** その日の4時から次の日の4時までに、少しでもいた場所 */
+    val stays: List<StayView> = emptyList(),
 )
 
 /**

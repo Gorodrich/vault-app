@@ -5,6 +5,7 @@ import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.db.VaultDatabase
+import ch.dri56.vault.data.location.StayRecorder
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.platform.BlockAlarms
@@ -12,6 +13,7 @@ import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.data.notify.ExpiryReminder
 import ch.dri56.vault.data.notify.PushRegistrar
 import ch.dri56.vault.platform.FilePicker
+import ch.dri56.vault.platform.LocationPlatform
 import ch.dri56.vault.platform.OutboxScheduler
 import ch.dri56.vault.platform.PushPlatform
 import ch.dri56.vault.platform.SharedContent
@@ -38,6 +40,8 @@ class AppContainer internal constructor(
     val blockAlarms: BlockAlarms,
     /** プッシュ通知（FCM）。androidApp が渡す */
     pushPlatform: PushPlatform,
+    /** 位置（とどまった場所の記録）。androidApp が渡す */
+    val location: LocationPlatform,
 ) {
     /** 夜の締めの声かけの通知から開いた。MainActivity が true にし、App が夜の締めを開いて false に戻す */
     val pendingOpenNight = MutableStateFlow(false)
@@ -65,6 +69,9 @@ class AppContainer internal constructor(
     /** 相談の返事のプッシュ通知の宛先の登録（要件 4.51） */
     val push = PushRegistrar(settings, api, blockAlarms, pushPlatform)
 
+    /** とどまった場所の記録（要件 4.52） */
+    val stays = StayRecorder(settings, api, location, outboxScheduler)
+
     /** 今の活動日（API の /status の today。寝るまでは前日） */
     internal val days = DayClock {
         (api.status() as? ApiResult.Ok)?.value?.let { s ->
@@ -84,5 +91,8 @@ class AppContainer internal constructor(
     }
 
     /** 送信待ちを送る。WorkManager の作業（androidApp/work/）から呼ぶ。全部送れたら true、つながらなければ false */
-    suspend fun sendOutbox(): Boolean = sender.drain()
+    suspend fun sendOutbox(): Boolean {
+        val sent = sender.drain()
+        return stays.send() && sent
+    }
 }

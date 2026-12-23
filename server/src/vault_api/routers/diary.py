@@ -75,9 +75,17 @@ def _note_time(raw: str, day: dt.date, start_hour: int) -> dt.datetime | None:
     return dt.datetime.combine(day + dt.timedelta(days=t.hour < start_hour), t, JST)
 
 
+def _stays(ctx: Ctx, day: dt.date) -> list[dict]:
+    """とどまった場所（4.52）。朝4時から翌朝4時までに少しでもいたもの。まだいるもの（end が null）は、今の時刻より先の日には出さない。"""
+    start = dt.datetime.combine(day, dt.time(ctx.settings.day_start_hour), JST)
+    if start > dt.datetime.now(JST):
+        return []
+    return ctx.db.stays_between(start, start + dt.timedelta(days=1))
+
+
 @router.get("/diary")
 def get_diary(day: dt.date, ctx: Ctx = Depends(get_ctx)):
-    """日記タブの中身。予定はアプリがカレンダーから足す。とどまった場所・歩数はまだない（位置・健康データの版で足す）。"""
+    """日記タブの中身。予定はアプリがカレンダーから足す。歩数はまだない（健康データの版で足す）。"""
     parts = ctx.vault.diary_parts(day)
     # 済ませたタスク: 台帳の ✅ がこの日のもの。時刻は台帳の注記、なければ API の記録（アプリから済ませたもの）
     start, end = _activity_range(ctx, day)
@@ -101,6 +109,7 @@ def get_diary(day: dt.date, ctx: Ctx = Depends(get_ctx)):
         "diary": parts["diary"] if parts else "",       # 「## 日記」欄（diary スキルが書く）。空なら未作成
         "notes": parts["notes"] if parts else [],
         "done_tasks": done,
+        "stays": _stays(ctx, day),
     }
 
 

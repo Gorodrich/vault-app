@@ -21,6 +21,8 @@ markdownRenderer = "0.46.0"
 # プッシュ通知（要件 4.51）。試験用アプリと同じ。2026-12-23 時点でも正式版の最新
 googleServices = "4.6.0"
 firebaseBom = "35.3.0"
+# とどまった場所の記録（要件 4.52）。試験用アプリと同じ
+playServicesLocation = "21.4.0"
 android-compileSdk = "37"
 # Compose 1.13.0 が 37.1 以上を求める。37.2 は 2026-12-19 時点の正式版の最新
 android-compileSdkMinor = "2"
@@ -56,6 +58,7 @@ androidx-datastore-preferencesCore = { module = "androidx.datastore:datastore-pr
 markdownRenderer = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdownRenderer" }
 markdownRenderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
+playServices-location = { module = "com.google.android.gms:play-services-location", version.ref = "playServicesLocation" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 
 [plugins]

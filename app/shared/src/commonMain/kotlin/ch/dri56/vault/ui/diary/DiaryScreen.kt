@@ -80,10 +80,13 @@ import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DiaryNote
 import ch.dri56.vault.data.api.DiaryResponse
 import ch.dri56.vault.data.api.Habits
+import ch.dri56.vault.data.api.StayView
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.calendar.CalEvent
 import ch.dri56.vault.data.calendar.CalResult
 import ch.dri56.vault.data.calendar.VaultCalendar
+import ch.dri56.vault.data.location.HOME_NAME
+import ch.dri56.vault.data.location.StayRecorder
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.ui.MarkdownText
@@ -126,6 +129,7 @@ class DiaryViewModel(
     private val sender: OpSender,
     private val days: DayClock,
     private val calendar: VaultCalendar,
+    private val recorder: StayRecorder,
 ) : ViewModel() {
     var today by mutableStateOf(days.today())
         private set
@@ -161,7 +165,11 @@ class DiaryViewModel(
         }
         viewModelScope.launch {
             states[day] = when (val r = api.diary(day)) {
-                is ApiResult.Ok -> DiaryState.Loaded(r.value)
+                is ApiResult.Ok -> {
+                    // ほかの端末で場所の名前を直していたら、この端末でも覚える
+                    launch { recorder.absorb(r.value.stays) }
+                    DiaryState.Loaded(r.value)
+                }
                 ApiResult.NotConfigured -> DiaryState.NotConfigured
                 is ApiResult.Failure -> DiaryState.Failed(r.message)
                 is ApiResult.Conflict -> DiaryState.Failed(r.message)   // GET では起きない
@@ -202,6 +210,23 @@ class DiaryViewModel(
         send(day, Op.Note(day, "訂正: 「$head」を消す"), "「訂正: 〜を消す」を足した")
     }
 
+    /** とどまった場所の名前を直す（つながっているときだけ） */
+    fun renameStay(day: LocalDate, stay: StayView, name: String) {
+        val t = name.trim()
+        if (t.isEmpty() || (t == stay.name && stay.named)) return
+        message = "送っています…"
+        viewModelScope.launch {
+            val known = stay.name != HOME_NAME && recorder.load().stays.any { it.id == stay.id }
+            message = when (val r = recorder.rename(stay.id, t)) {
+                is ApiResult.Ok -> if (known) "直した。次からこの場所は「$t」にする" else "直した"
+                is ApiResult.Failure -> "直せなかった: ${r.message}"
+                is ApiResult.Conflict -> "直せなかった: ${r.message}"
+                ApiResult.NotConfigured -> "直せなかった: 接続が入っていない"
+            }
+            load(day)
+        }
+    }
+
     /** 一言を足す（今日の日付のときだけ。時刻は API が at から HH:MM にする） */
     fun sendNote() {
         val text = note.text.toString().trim()
@@ -224,7 +249,7 @@ class DiaryViewModel(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
-    val vm = viewModel { DiaryViewModel(container.api, container.sender, container.days, container.calendar) }
+    val vm = viewModel { DiaryViewModel(container.api, container.sender, container.days, container.calendar, container.stays) }
     LifecycleResumeEffect(Unit) {
         vm.onResume()
         onPauseOrDispose { }
@@ -316,6 +341,7 @@ private fun DiaryPage(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, stat
 @Composable
 private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d: DiaryResponse, onOpenTask: (String) -> Unit) {
     var editing by remember(day) { mutableStateOf<DiaryNote?>(null) }
+    var naming by remember(day) { mutableStateOf<StayView?>(null) }
     // 今日のまだ入れていない値があるときだけ開いて出す。入れている途中で勝手に畳まないよう、決めるのは開いたときの1回
     var habitsOpen by remember(day) { mutableStateOf(isToday && !habitsEntered(d.habits)) }
     val dayEvents = vm.events[day].orEmpty()
@@ -353,13 +379,14 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d
                     val last = i == items.lastIndex
                     when (item) {
                         is DiaryItem.Note -> NoteRow(item.note, first, last, onLongClick = { editing = item.note })
-                        is DiaryItem.Auto -> AutoRow(item, first, last, onOpenTask)
+                        is DiaryItem.Auto -> AutoRow(item, first, last, onOpenTask, onNameStay = { naming = it })
                     }
                 }
             }
         }
     }
     editing?.let { n -> NoteEditDialog(vm, day, n, onDismiss = { editing = null }) }
+    naming?.let { s -> StayNameDialog(s, onOk = { vm.renameStay(day, s, it); naming = null }, onDismiss = { naming = null }) }
 }
 
 /** AI の日記（diary スキルが書いた「## 日記」欄）。読むだけ。長ければ途中まで見せて、押すと全部開く */
@@ -431,13 +458,17 @@ private fun TimelineRow(
 
 /** 自動の記録: 小さな灰色の点と、控えめな1行。済ませたタスクは押すと詳細 */
 @Composable
-private fun AutoRow(item: DiaryItem.Auto, first: Boolean, last: Boolean, onOpenTask: (String) -> Unit) {
+private fun AutoRow(item: DiaryItem.Auto, first: Boolean, last: Boolean, onOpenTask: (String) -> Unit, onNameStay: (StayView) -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val style = MaterialTheme.typography.bodyMedium
     val half = with(LocalDensity.current) { style.lineHeight.toDp() } / 2
     TimelineRow(
         item.time ?: "--:--", 8.dp + half, MaterialTheme.colorScheme.outline, 3.dp, first, last,
-        if (item.taskId != null) Modifier.clickable(onClickLabel = "タスクの詳細を開く") { onOpenTask(item.taskId) } else Modifier,
+        when {
+            item.taskId != null -> Modifier.clickable(onClickLabel = "タスクの詳細を開く") { onOpenTask(item.taskId) }
+            item.stay != null -> Modifier.clickable(onClickLabel = "場所の名前を直す") { onNameStay(item.stay) }
+            else -> Modifier
+        },
     ) {
         Row(Modifier.padding(vertical = 8.dp)) {
             val (icon, label) = when (item.kind) {
@@ -445,6 +476,7 @@ private fun AutoRow(item: DiaryItem.Auto, first: Boolean, last: Boolean, onOpenT
                 AutoKind.Bedtime -> AppIcons.DarkMode to null
                 AutoKind.Done -> AppIcons.Check to "済ませたタスク"
                 AutoKind.Event -> AppIcons.CalendarToday to "予定"
+                AutoKind.Stay -> AppIcons.LocationOn to "とどまった場所"
             }
             // 端末の字が小さいと行の高さの半分が 9dp を割る。負の余白は例外で落ちるので 0 で止める
             Icon(icon, contentDescription = label, tint = muted, modifier = Modifier.padding(top = (half - 9.dp).coerceAtLeast(0.dp), end = 8.dp).size(18.dp))
@@ -482,6 +514,25 @@ private fun NoteRow(n: DiaryNote, first: Boolean, last: Boolean, onLongClick: ()
             }
         }
     }
+}
+
+/** とどまった場所の名前を直す */
+@Composable
+private fun StayNameDialog(stay: StayView, onOk: (String) -> Unit, onDismiss: () -> Unit) {
+    val field = remember(stay) { TextFieldState().apply { setTextAndPlaceCursorAtEnd(stay.name) } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("場所の名前") },
+        text = {
+            Column {
+                OutlinedTextField(state = field, lineLimits = TextFieldLineLimits.SingleLine, modifier = Modifier.fillMaxWidth())
+                // 自宅の登録は変えない（StayLog.learned）
+                Text(if (stay.name == HOME_NAME) "この1回だけ直す（自宅の登録は変わらない）" else "直すと、次からもこの場所はこの名前になる", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onOk(field.text.toString()) }, enabled = field.text.isNotBlank()) { Text("直す") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+    )
 }
 
 /**

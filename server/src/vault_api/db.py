@@ -70,6 +70,15 @@ CREATE TABLE IF NOT EXISTS devices (
     key TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+-- とどまった場所（4.52）。座標は残さない。end_at が NULL ならまだいる。named は名前を本人が付けたか（1）、一覧から引いたか（0）
+CREATE TABLE IF NOT EXISTS stays (
+    id TEXT PRIMARY KEY,
+    start_at TEXT NOT NULL,
+    end_at TEXT,
+    name TEXT NOT NULL,
+    named INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stays_start ON stays (start_at);
 """
 
 IDEMPOTENCY_DAYS = 30
@@ -131,6 +140,29 @@ class Db:
     def devices(self) -> list[dict]:
         rows = self._exec("SELECT fid, name, key FROM devices ORDER BY rowid")
         return [{"fid": f, "name": n, "key": k} for f, n, k in rows]
+
+    # ---------- とどまった場所 ----------
+    @staticmethod
+    def _stay_row(r) -> dict:
+        return {"id": r[0], "start": r[1], "end": r[2], "name": r[3], "named": bool(r[4])}
+
+    def stay(self, stay_id: str) -> dict | None:
+        rows = self._exec("SELECT id, start_at, end_at, name, named FROM stays WHERE id = ?", (stay_id,))
+        return self._stay_row(rows[0]) if rows else None
+
+    def put_stay(self, stay_id: str, start: str, end: str | None, name: str, named: bool) -> None:
+        self._exec("INSERT INTO stays VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET start_at = excluded.start_at, "
+                   "end_at = excluded.end_at, name = excluded.name, named = excluded.named", (stay_id, start, end, name, int(named)))
+
+    def rename_stay(self, stay_id: str, name: str) -> bool:
+        return bool(self._exec("UPDATE stays SET name = ?, named = 1 WHERE id = ? RETURNING id", (name, stay_id)))
+
+    def stays_between(self, start: dt.datetime, end: dt.datetime) -> list[dict]:
+        """start から end までの間に少しでもいた場所（古い順）。at は日本時間の ISO 形式なので、文字列で比べる。"""
+        rows = self._exec("SELECT id, start_at, end_at, name, named FROM stays WHERE start_at < ? AND (end_at IS NULL OR end_at > ?) "
+                          "ORDER BY start_at", (end.astimezone(JST).isoformat(timespec="seconds"),
+                                                start.astimezone(JST).isoformat(timespec="seconds")))
+        return [self._stay_row(r) for r in rows]
 
     # ---------- タスクの時刻 ----------
     def add_task_event(self, task_id: str, kind: str, at: str) -> None:

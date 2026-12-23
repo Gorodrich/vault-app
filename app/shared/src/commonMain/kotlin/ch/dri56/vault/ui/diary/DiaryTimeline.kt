@@ -3,15 +3,20 @@ package ch.dri56.vault.ui.diary
 import ch.dri56.vault.data.DAY_START_HOUR
 import ch.dri56.vault.data.api.DiaryNote
 import ch.dri56.vault.data.api.DiaryResponse
+import ch.dri56.vault.data.api.StayView
 import ch.dri56.vault.data.calendar.CalEvent
+import kotlin.time.Instant
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
 
 /** 自動の記録の種類（画面でアイコンを選ぶ） */
-enum class AutoKind { Wake, Bedtime, Done, Event }
+enum class AutoKind { Wake, Bedtime, Done, Event, Stay }
 
 /** 日記タブの列の1行（要件 2 の日記タブ: 一言と自動の記録を時刻順の1本の列に混ぜる） */
 sealed interface DiaryItem {
@@ -23,8 +28,14 @@ sealed interface DiaryItem {
         override val time get() = note.time
     }
 
-    /** 自動の記録（アイコンつきで薄く出す）。taskId があればタップでタスクの詳細 */
-    data class Auto(override val time: String?, val kind: AutoKind, val text: String, val taskId: String? = null) : DiaryItem
+    /** 自動の記録（アイコンつきで薄く出す）。taskId があればタップでタスクの詳細、stay があればタップで名前を直す */
+    data class Auto(
+        override val time: String?,
+        val kind: AutoKind,
+        val text: String,
+        val taskId: String? = null,
+        val stay: StayView? = null,
+    ) : DiaryItem
 }
 
 /** "HH:MM" を0時からの分にする。読めなければ null */
@@ -69,6 +80,7 @@ internal fun isHabitFix(n: DiaryNote): Boolean = HABIT_FIX.matches(n.text)
  * - 時刻のない一言は、書かれた位置のまま（直前の一言の時刻に続けて）置く。先頭なら一番上。
  * - 自動の記録: 起床・済ませたタスク・就寝。時刻の分からないタスクは最後にまとめる。
  * - 同じ時刻なら一言を先にする。
+ * - とどまった場所（要件 4.52）: 着いた時刻に置く。朝4時より前からいた場所は一番上。
  * - 予定（Google カレンダー。要件 2 の日記タブ「自動の記録」）: 時刻つきは始まりの時刻に置く。終日と、朝4時より前から続くものは一番上。
  */
 fun buildTimeline(d: DiaryResponse, events: List<CalEvent> = emptyList()): List<DiaryItem> {
@@ -101,15 +113,29 @@ fun buildTimeline(d: DiaryResponse, events: List<CalEvent> = emptyList()): List<
     for (e in events) {
         val start = e.start
         if (e.allDay || e.fromBefore || start == null || day == null) {
-            head += DiaryItem.Auto(null, AutoKind.Event, e.title + if (e.fromBefore) "（前から続く${endText(e, day)}）" else "")
+            head += DiaryItem.Auto(null, AutoKind.Event, e.title + if (e.fromBefore) "（前から続く${endText(e.start, e.end, day)}）" else "")
             continue
         }
         // 予定は日付が分かるので、活動日の0時からの分で置く（次の日の0〜4時は後ろ）
         val k = start.hour * 60 + start.minute + if (start.date > day) 24 * 60 else 0
-        out += Keyed(k, 10_000 + order++, DiaryItem.Auto(hhmm(start), AutoKind.Event, e.title + endText(e, day)))
+        out += Keyed(k, 10_000 + order++, DiaryItem.Auto(hhmm(start), AutoKind.Event, e.title + endText(e.start, e.end, day)))
+    }
+    for (s in d.stays) {
+        val from = localTime(s.start) ?: continue
+        val to = s.end?.let(::localTime)
+        if (day == null || from < LocalDateTime(day, LocalTime(DAY_START_HOUR, 0))) {
+            head += DiaryItem.Auto(null, AutoKind.Stay, "${s.name}（前から続く${endText(from, to, day)}）", stay = s)
+            continue
+        }
+        val k = from.hour * 60 + from.minute + if (from.date > day) 24 * 60 else 0
+        out += Keyed(k, 10_000 + order++, DiaryItem.Auto(hhmm(from), AutoKind.Stay, s.name + endText(from, to, day), stay = s))
     }
     return head + out.sortedWith(compareBy({ it.key }, { it.order })).map { it.item } + untimed
 }
+
+/** API の時刻（時差つき）を日本時間にする */
+internal fun localTime(iso: String): LocalDateTime? =
+    runCatching { Instant.parse(iso).toLocalDateTime(TimeZone.of("Asia/Tokyo")) }.getOrNull()
 
 private fun hhmm(t: LocalDateTime) = "${t.hour.toString().padStart(2, '0')}:${t.minute.toString().padStart(2, '0')}"
 
@@ -117,9 +143,8 @@ private fun hhmm(t: LocalDateTime) = "${t.hour.toString().padStart(2, '0')}:${t.
  * 「〜11:00」（終わりがないか、始まりと同じなら空）。
  * 活動日（朝4時〜次の朝4時）のうちに終わらないものは「〜1/7 15:00」と日付をつける。
  */
-private fun endText(e: CalEvent, day: LocalDate?): String {
-    val end = e.end ?: return ""
-    if (end == e.start) return ""
+private fun endText(start: LocalDateTime?, end: LocalDateTime?, day: LocalDate?): String {
+    if (end == null || end == start) return ""
     if (day != null) {
         val next = day.plus(1, DateTimeUnit.DAY)
         val within = end.date == day || (end.date == next && end.hour * 60 + end.minute <= 4 * 60)

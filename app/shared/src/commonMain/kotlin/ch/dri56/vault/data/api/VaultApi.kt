@@ -1,5 +1,6 @@
 package ch.dri56.vault.data.api
 
+import ch.dri56.vault.data.location.StayApi
 import ch.dri56.vault.data.settings.Connection
 import ch.dri56.vault.data.settings.SettingsRepository
 import io.ktor.client.HttpClient
@@ -65,7 +66,7 @@ sealed interface ApiResult<out T> {
  * どの要求にも Cloudflare Access のサービストークンのヘッダ（CF-Access-Client-Id・CF-Access-Client-Secret）を付ける（3.1）。
  * エンジンは指定せず、androidMain の依存にある OkHttp が使われる（Ktor は依存にあるエンジンを自動で選ぶ）。
  */
-class VaultApi internal constructor(private val settings: SettingsRepository) : ChatApi, CalendarApi {
+class VaultApi internal constructor(private val settings: SettingsRepository) : ChatApi, CalendarApi, StayApi {
     // API が項目を足しても、アプリが古いままで読めるようにする
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -100,6 +101,14 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
 
     /** DELETE /v1/devices/{fid} */
     suspend fun deleteDevice(fid: String): ApiResult<Unit> = write<Unit?, Unit>(HttpMethod.Delete, "/v1/devices/$fid", null, fid)
+
+    /** PUT /v1/stays/{id}（とどまった場所。いつも全部を送るので、同じものを何度送ってもよい） */
+    override suspend fun putStay(id: String, body: StayBody, key: String): ApiResult<StayView> =
+        write(HttpMethod.Put, "/v1/stays/$id", body, key)
+
+    /** PATCH /v1/stays/{id}（名前を直す） */
+    override suspend fun renameStay(id: String, name: String, key: String): ApiResult<StayView> =
+        write(HttpMethod.Patch, "/v1/stays/$id", StayRenameBody(name), key)
 
     /** GET /v1/days/{date}/cards */
     suspend fun cards(date: LocalDate, kind: String): ApiResult<CardsResponse> =

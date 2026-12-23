@@ -21,3 +21,7 @@ sent.csv
 __pycache__/
 .venv/
 .pytest_cache/
+
+# 場所の名前の一覧と、その元データ（server/scripts/build_places.py）
+*.osm.pbf
+places.db*

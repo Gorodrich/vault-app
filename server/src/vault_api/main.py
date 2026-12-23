@@ -13,9 +13,10 @@ from .chat_runner import ChatRunner
 from .context import Ctx
 from .db import Db
 from .google_calendar import GoogleCalendar
+from .places import Places
 from .push import Push
 from .remote import RemoteSessions
-from .routers import calendar, chats, days, devices, diary, files, projects, status, tasks
+from .routers import calendar, chats, days, devices, diary, files, projects, status, stays, tasks
 from .vault import Vault
 
 
@@ -26,6 +27,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
               bot=BotQueue(settings.routine_dir))
     ctx.remote = RemoteSessions(settings, db, ctx.chats._append)
     ctx.calendar = CalendarService(settings, ctx.vault, db, GoogleCalendar(settings.google_file))
+    ctx.places = Places(settings.places_file)
     ctx.push = Push(settings.fcm_file, db)
     ctx.chats.on_end = ctx.push.chat_ended
     ctx.db.purge()
@@ -46,7 +48,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
     app.state.ctx = ctx
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(AccessVerifier(settings))])
     for r in (days.router, diary.router, tasks.router, projects.router, status.router, chats.router, files.router,
-              calendar.router, devices.router):
+              calendar.router, devices.router, stays.router):
         v1.include_router(r)
     app.include_router(v1)
     return app

@@ -69,6 +69,7 @@ dependencies {
     implementation(libs.androidx.work.runtimeKtx)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+    implementation(libs.playServices.location)
     implementation(libs.compose.uiToolingPreview)
     debugImplementation(libs.compose.uiTooling)
 }

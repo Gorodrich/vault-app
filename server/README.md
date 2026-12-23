@@ -123,5 +123,24 @@ install -m 600 ~/.config/fcm-probe/service-account.json ~/.config/vault-api/fcm.
 
 送ったこと・送れなかったことは `journalctl -u vault-api` に出る（題や中身は出さない）。
 
+## とどまった場所の名前
+場所の名前は、OpenStreetMap から作った一覧（SQLite）で引く。外のサービスに位置は送らない。一覧は `~/.local/state/vault-api/places.db` に置く。ない間は、座標つきの記録を受けずに 503 を返す（アプリが持っていて、置いた後に送り直す）。新しい店などを入れるには、年に1〜2回作り直す。
+
+1. メインPCで作る（元データは約2.6GB。[Geofabrik](https://download.geofabrik.de/asia/japan.html) から落とす。できたら消してよい）。
+
+   ```sh
+   cd server
+   curl -L -o japan-latest.osm.pbf https://download.geofabrik.de/asia/japan-latest.osm.pbf
+   uv run --script scripts/build_places.py japan-latest.osm.pbf places.db
+   ```
+
+2. `places.db` を常時稼働機に写し、名前を変えて置く（途中のファイルを読ませないため）。再起動は要らない。
+
+   ```sh
+   mv places.db.new ~/.local/state/vault-api/places.db
+   ```
+
+地図のデータは © OpenStreetMap contributors（[ODbL](https://www.openstreetmap.org/copyright)）。
+
 ## 書き込みを有効にする
 `~/.config/vault-api/env` の `VAULT_API_READ_ONLY=1` を `0` にして `sudo systemctl restart vault-api`。`/v1/status` の `read_only` が `false` になる。止めるときは `1` に戻して再起動する。

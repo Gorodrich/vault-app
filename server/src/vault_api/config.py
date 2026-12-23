@@ -36,6 +36,8 @@ class Settings:
     google_file: Path | None = None
     # プッシュ通知（FCM）のサービスアカウントの鍵（4.51）。None・ファイルがない間は送らない
     fcm_file: Path | None = None
+    # 場所の名前の一覧（4.52。scripts/build_places.py が作る）。None・ファイルがない間は、座標つきの記録を受けない
+    places_file: Path | None = None
     # これより前の時刻は前日の活動日とみなす（routine_bot の DAY_START_HOUR と同じ）
     day_start_hour: int = 4
     # 相談（requirements 2節の相談タブ）で動かす claude のコマンド。試験では偽物（python のスクリプト）にする
@@ -87,9 +89,10 @@ def day_prompt(settings: Settings) -> str:
 
 def load() -> Settings:
     home = Path.home()
+    state_dir = Path(os.environ.get("VAULT_API_STATE_DIR", str(home / ".local" / "state" / "vault-api")))
     return Settings(
         vault_dir=Path(os.environ.get("VAULT_API_VAULT_DIR", "/opt/vault")),
-        state_dir=Path(os.environ.get("VAULT_API_STATE_DIR", str(home / ".local" / "state" / "vault-api"))),
+        state_dir=state_dir,
         team_domain=(os.environ.get("VAULT_API_TEAM_DOMAIN") or "").rstrip("/") or None,
         aud=os.environ.get("VAULT_API_AUD") or None,
         auth_disabled=_flag("VAULT_API_AUTH_DISABLED", False),
@@ -99,6 +102,7 @@ def load() -> Settings:
         routine_dir=Path(os.environ.get("VAULT_API_ROUTINE_DIR", str(home / ".local" / "state" / "routine-bot"))),
         google_file=Path(os.environ.get("VAULT_API_GOOGLE", str(home / ".config" / "vault-api" / "google.json"))),
         fcm_file=Path(os.environ.get("VAULT_API_FCM", str(home / ".config" / "vault-api" / "fcm.json"))),
+        places_file=Path(os.environ.get("VAULT_API_PLACES", str(state_dir / "places.db"))),
         # systemd の PATH に頼らず、routine_bot と同じ場所の claude を使う（requirements 5節）
         claude_cmd=(os.environ.get("VAULT_API_CLAUDE", str(home / ".local" / "bin" / "claude")),),
         chat_model=os.environ.get("VAULT_API_CHAT_MODEL", "opus"),
