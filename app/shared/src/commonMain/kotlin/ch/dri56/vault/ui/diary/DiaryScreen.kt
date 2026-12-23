@@ -446,7 +446,8 @@ private fun AutoRow(item: DiaryItem.Auto, first: Boolean, last: Boolean, onOpenT
                 AutoKind.Done -> AppIcons.Check to "済ませたタスク"
                 AutoKind.Event -> AppIcons.CalendarToday to "予定"
             }
-            Icon(icon, contentDescription = label, tint = muted, modifier = Modifier.padding(top = half - 9.dp, end = 8.dp).size(18.dp))
+            // 端末の字が小さいと行の高さの半分が 9dp を割る。負の余白は例外で落ちるので 0 で止める
+            Icon(icon, contentDescription = label, tint = muted, modifier = Modifier.padding(top = (half - 9.dp).coerceAtLeast(0.dp), end = 8.dp).size(18.dp))
             Text(item.text, style = style, color = muted)
         }
     }
