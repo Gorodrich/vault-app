@@ -9,6 +9,7 @@ import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.platform.BlockAlarms
 import ch.dri56.vault.data.notify.BlockReminder
+import ch.dri56.vault.data.notify.ExpiryReminder
 import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.OutboxScheduler
 import ch.dri56.vault.platform.SharedContent
@@ -36,6 +37,9 @@ class AppContainer internal constructor(
     /** 夜の締めの声かけの通知から開いた。MainActivity が true にし、App が夜の締めを開いて false に戻す */
     val pendingOpenNight = MutableStateFlow(false)
 
+    /** 期限が近いことの通知から開いた。App が設定を開いて false に戻す */
+    val pendingOpenSettings = MutableStateFlow(false)
+
     /** ほかのアプリの「共有」から受け取ったもの。共有の受け口の「相談する」で入れ、新しい相談の画面が取り出す */
     val pendingShare = MutableStateFlow<SharedContent?>(null)
 
@@ -47,9 +51,16 @@ class AppContainer internal constructor(
     /** 作業ブロックの開始の通知の予約（要件 4.28） */
     internal val reminder = BlockReminder(settings, blockAlarms)
 
+    /** 期限が近いことの通知の予約（要件 4.50） */
+    internal val expiry = ExpiryReminder(settings, blockAlarms)
+
     /** 今の活動日（API の /status の today。寝るまでは前日） */
     internal val days = DayClock {
-        (api.status() as? ApiResult.Ok)?.value?.today?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        (api.status() as? ApiResult.Ok)?.value?.let { s ->
+            // ログインの期限も同じ応答で分かるので、ついでに通知の予約を合わせる
+            expiry.sync(s.claudeSignIn)
+            runCatching { LocalDate.parse(s.today) }.getOrNull()
+        }
     }
 
     /** アプリが生きている間ずっと動く（書き込みを送る） */

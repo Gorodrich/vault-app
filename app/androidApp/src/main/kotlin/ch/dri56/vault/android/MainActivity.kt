@@ -27,10 +27,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openFromNotification(intent: Intent?) {
-        if (intent?.getStringExtra(AndroidBlockAlarms.EXTRA_OPEN) == "night") {
-            intent.removeExtra(AndroidBlockAlarms.EXTRA_OPEN)
-            (application as VaultApplication).container.pendingOpenNight.value = true
+        val container = (application as VaultApplication).container
+        when (intent?.getStringExtra(AndroidBlockAlarms.EXTRA_OPEN)) {
+            "night" -> container.pendingOpenNight.value = true
+            "settings" -> container.pendingOpenSettings.value = true   // 期限が近いことの通知（要件 4.50）
+            else -> return
         }
+        intent.removeExtra(AndroidBlockAlarms.EXTRA_OPEN)
     }
 
     companion object {

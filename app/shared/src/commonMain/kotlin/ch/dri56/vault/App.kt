@@ -65,6 +65,16 @@ fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit 
         val current = backStackEntry?.destination
         // 夜の締めの声かけの予約を設定に合わせる（再起動・更新の後も、開けば入る）
         LaunchedEffect(Unit) { container.reminder.syncNight() }
+        // 期限が近いことの通知も同じ（つながらなくても、前に読めた期限で入れる）
+        LaunchedEffect(Unit) { container.expiry.sync() }
+        LaunchedEffect(Unit) {
+            container.pendingOpenSettings.collect { open ->
+                if (open) {
+                    container.pendingOpenSettings.value = false
+                    navController.navigate(SettingsRoute) { launchSingleTop = true }
+                }
+            }
+        }
         // 夜の締めの声かけの通知から開いたら、夜の締めを開く
         LaunchedEffect(Unit) {
             container.pendingOpenNight.collect { open ->

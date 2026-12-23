@@ -12,8 +12,11 @@ data class BlockAlarm(
     val text: String,
 )
 
+/** 期限が近いことの通知の予約1件（要件 4.50）。[end] は期限の日（YYYY-MM-DD）で、出したら [id] と一緒に覚える */
+data class ExpiryAlarm(val id: String, val title: String, val text: String, val atMillis: Long, val end: String)
+
 /**
- * ローカル通知（Android の実装は androidApp/notify/ の AlarmManager）: 作業ブロックの開始と、夜の締めの声かけ（要件 4.28・4.29）。
+ * ローカル通知（Android の実装は androidApp/notify/ の AlarmManager）: 作業ブロックの開始、夜の締めの声かけ、期限が近いこと（要件 4.28・4.29・4.50）。
  * 予約は replaceAll で丸ごと入れ替える。端末を再起動したら、Android 側が覚えておいた予約から入れ直す。
  */
 interface BlockAlarms {
@@ -38,4 +41,10 @@ interface BlockAlarms {
 
     /** 活動日 [day]（YYYY-MM-DD）の夜の締めが済んだ。その日の声かけは出さない */
     fun markNightDone(day: String)
+
+    /** 期限の通知の予約を全部消して、[alarms] を予約し直す */
+    fun replaceExpiry(alarms: List<ExpiryAlarm>)
+
+    /** 出した期限の通知（id → そのときの期限の日） */
+    fun expiryFired(): Map<String, String>
 }

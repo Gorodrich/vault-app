@@ -66,6 +66,7 @@ import ch.dri56.vault.data.api.CalendarEntry
 import ch.dri56.vault.data.api.OwnState
 import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.notify.BlockReminder
+import ch.dri56.vault.data.notify.ExpiryReminder
 import ch.dri56.vault.data.notify.parseHm
 import ch.dri56.vault.data.settings.DEFAULT_NIGHT_TIME
 import ch.dri56.vault.data.settings.SettingsRepository
@@ -99,6 +100,7 @@ internal fun notConnected(message: String): String = if (message.startsWith("つ
 class ConnectionViewModel(
     private val settings: SettingsRepository,
     private val api: VaultApi,
+    private val expiry: ExpiryReminder,
 ) : ViewModel() {
     var baseUrl by mutableStateOf("")
     var clientId by mutableStateOf("")
@@ -163,7 +165,7 @@ class ConnectionViewModel(
         }
     }
 
-    private fun show(r: ApiResult<ApiStatus>) {
+    private suspend fun show(r: ApiResult<ApiStatus>) {
         linkError = null
         when (r) {
             is ApiResult.Ok -> { link = Link.Connected; signIn = r.value.claudeSignIn }
@@ -171,6 +173,8 @@ class ConnectionViewModel(
             is ApiResult.Conflict -> { link = Link.Failed; linkError = r.message }   // GET では起きない
             ApiResult.NotConfigured -> link = Link.NotSet
         }
+        // 発行日を変えたときも、ここで通知の予約が合う
+        expiry.sync(signIn)
     }
 
     /** 保存してから /v1/status で試す */
@@ -359,6 +363,7 @@ private fun CalendarSettings(container: AppContainer) {
 class NotifySettingsViewModel(
     private val settings: SettingsRepository,
     private val reminder: BlockReminder,
+    private val expiry: ExpiryReminder,
 ) : ViewModel() {
     var blockOn by mutableStateOf<Boolean?>(null)
         private set
@@ -367,10 +372,14 @@ class NotifySettingsViewModel(
         private set
     var nightTime by mutableStateOf(DEFAULT_NIGHT_TIME)
         private set
+    /** 期限が近いこと（要件 4.50） */
+    var expiryOn by mutableStateOf(false)
+        private set
     var message by mutableStateOf<String?>(null)
 
     init {
         viewModelScope.launch {
+            expiryOn = settings.expiryNotify.first()
             val (on, time) = settings.night.first()
             nightOn = on
             nightTime = time
@@ -389,6 +398,15 @@ class NotifySettingsViewModel(
         }
     }
 
+    fun setExpiry(on: Boolean) {
+        expiryOn = on
+        viewModelScope.launch {
+            settings.setExpiryNotify(on)
+            expiry.sync()
+            message = null
+        }
+    }
+
     /** 通知の許可が取れた後で呼ぶ。予約は次に今日タブを開いたときに入る */
     fun setBlock(on: Boolean) {
         blockOn = on
@@ -402,13 +420,17 @@ class NotifySettingsViewModel(
 
 @Composable
 private fun NotifySettings(container: AppContainer) {
-    val vm = viewModel { NotifySettingsViewModel(container.settings, container.reminder) }
+    val vm = viewModel { NotifySettingsViewModel(container.settings, container.reminder, container.expiry) }
     val alarms = container.blockAlarms
     // どちらのスイッチから頼んだか（許可が取れたら、そちらをオンにする）
     var asking by remember { mutableStateOf("block") }
     val ask = alarms.rememberNotificationPermission { ok ->
         if (!ok) vm.message = "通知が許可されなかった。端末の設定の「通知」で許可するとオンにできる"
-        else if (asking == "night") vm.setNight(true) else vm.setBlock(true)
+        else when (asking) {
+            "night" -> vm.setNight(true)
+            "expiry" -> vm.setExpiry(true)
+            else -> vm.setBlock(true)
+        }
     }
     var pickTime by remember { mutableStateOf(false) }
     // 画面に戻るたびに、許可の状態を読み直す（端末の設定から戻ったとき）
@@ -451,6 +473,14 @@ private fun NotifySettings(container: AppContainer) {
                 Text(vm.nightTime, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
             }
         }
+        InsetDivider()
+        // 期限が近いこと（要件 2・4.50）。既定がオンなので、許可がなくても上の赤い帯は出さない
+        SwitchRow(
+            "期限が近いとき",
+            "Claude ログインの10日前と3日前、接続トークンの1か月前の朝9時",
+            checked = vm.expiryOn && allowed,
+            onChange = { want -> if (want) { asking = "expiry"; ask() } else vm.setExpiry(false) },
+        )
         if (wanted && allowed && !exact) {
             InsetDivider()
             CardPart {
@@ -659,7 +689,7 @@ private fun ConnectionFields(vm: ConnectionViewModel) {
 /** 設定（要件 2「設定」・4.43）: 接続・期限、Google カレンダー、通知の3枚のカード */
 @Composable
 fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
-    val vm = viewModel { ConnectionViewModel(container.settings, container.api) }
+    val vm = viewModel { ConnectionViewModel(container.settings, container.api, container.expiry) }
     LifecycleResumeEffect(Unit) {
         vm.check()
         onPauseOrDispose { }

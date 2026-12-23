@@ -20,6 +20,7 @@ import androidx.core.net.toUri
 import ch.dri56.vault.android.MainActivity
 import ch.dri56.vault.platform.BlockAlarm
 import ch.dri56.vault.platform.BlockAlarms
+import ch.dri56.vault.platform.ExpiryAlarm
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.json.JSONArray
@@ -50,6 +51,7 @@ class AndroidBlockAlarms(private val context: Context) : BlockAlarms {
         future.forEach { schedule(it) }
         save(future)
         scheduleNextNight()
+        replaceExpiry(storedExpiry())
     }
 
     private fun schedule(a: BlockAlarm) = setAt(a.atMillis, pending(context, a))
@@ -97,6 +99,41 @@ class AndroidBlockAlarms(private val context: Context) : BlockAlarms {
         return prefs.getString(KEY_NIGHT_DONE, null) != day
     }
 
+    // ---- 期限が近いことの通知（要件 4.50） ----
+
+    override fun replaceExpiry(alarms: List<ExpiryAlarm>) {
+        storedExpiry().forEach { am.cancel(expiryPending(context, it)) }
+        val now = System.currentTimeMillis()
+        val future = alarms.filter { it.atMillis > now }
+        future.forEach { setAt(it.atMillis, expiryPending(context, it)) }
+        val arr = JSONArray()
+        future.forEach {
+            arr.put(JSONObject().put("id", it.id).put("title", it.title).put("text", it.text).put("at", it.atMillis).put("end", it.end))
+        }
+        prefs.edit().putString(KEY_EXPIRY, arr.toString()).apply()
+    }
+
+    private fun storedExpiry(): List<ExpiryAlarm> {
+        val raw = prefs.getString(KEY_EXPIRY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                ExpiryAlarm(o.getString("id"), o.getString("title"), o.getString("text"), o.getLong("at"), o.getString("end"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    override fun expiryFired(): Map<String, String> {
+        val o = runCatching { JSONObject(prefs.getString(KEY_EXPIRY_FIRED, null) ?: "{}") }.getOrDefault(JSONObject())
+        return o.keys().asSequence().associateWith { o.getString(it) }
+    }
+
+    /** 出したことを覚える（同じ期限では二度出さない） */
+    fun markExpiryFired(id: String, end: String) {
+        prefs.edit().putString(KEY_EXPIRY_FIRED, JSONObject(expiryFired() + (id to end)).toString()).apply()
+    }
+
     override fun canExact(): Boolean = am.canScheduleExactAlarms()
 
     override fun notificationsAllowed(): Boolean =
@@ -140,6 +177,11 @@ class AndroidBlockAlarms(private val context: Context) : BlockAlarms {
         private const val KEY = "alarms"
         private const val KEY_NIGHT = "night_time"
         private const val KEY_NIGHT_DONE = "night_done_day"
+        private const val KEY_EXPIRY = "expiry_alarms"
+        private const val KEY_EXPIRY_FIRED = "expiry_fired"
+        const val CHANNEL_EXPIRY = "expiry"
+        const val ACTION_EXPIRY = "ch.dri56.vault.EXPIRY"
+        const val EXTRA_END = "end"
         private val TOKYO = ZoneId.of("Asia/Tokyo")
         const val CHANNEL_NIGHT = "night_closing"
         const val ACTION_NIGHT = "ch.dri56.vault.NIGHT_CLOSING"
@@ -169,6 +211,16 @@ class AndroidBlockAlarms(private val context: Context) : BlockAlarms {
             return PendingIntent.getBroadcast(context, a.id.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
 
+        fun expiryPending(context: Context, a: ExpiryAlarm): PendingIntent {
+            val i = Intent(context, BlockAlarmReceiver::class.java)
+                .setAction(ACTION_EXPIRY)
+                .putExtra(EXTRA_ID, a.id)
+                .putExtra(EXTRA_TITLE, a.title)
+                .putExtra(EXTRA_TEXT, a.text)
+                .putExtra(EXTRA_END, a.end)
+            return PendingIntent.getBroadcast(context, a.id.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+
         fun ensureChannel(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(
@@ -179,6 +231,11 @@ class AndroidBlockAlarms(private val context: Context) : BlockAlarms {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_NIGHT, "夜の締めの声かけ", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "決めた時刻に、夜の締めを促す"
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_EXPIRY, "期限が近いとき", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "Claude のログインと接続トークンの期限"
                 }
             )
         }
@@ -199,6 +256,7 @@ class BlockAlarmReceiver : BroadcastReceiver() {
                 if (alarms.nightPending()) night(context)
                 alarms.scheduleNextNight()   // 次の日の分
             }
+            AndroidBlockAlarms.ACTION_EXPIRY -> expiry(context, intent)
             Intent.ACTION_BOOT_COMPLETED,
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> AndroidBlockAlarms(context).restore()
         }
@@ -223,6 +281,33 @@ class BlockAlarmReceiver : BroadcastReceiver() {
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(context).notify(NIGHT_NOTIFICATION, n)
+    }
+
+    private fun expiry(context: Context, intent: Intent) {
+        val alarms = AndroidBlockAlarms(context)
+        // 出せないときは「出した」と覚えない（許可すれば、次の朝に出る）
+        if (!alarms.notificationsAllowed()) return
+        val id = intent.getStringExtra(AndroidBlockAlarms.EXTRA_ID) ?: return
+        val text = intent.getStringExtra(AndroidBlockAlarms.EXTRA_TEXT)
+        AndroidBlockAlarms.ensureChannel(context)
+        val open = PendingIntent.getActivity(
+            context, 2,
+            Intent(context, MainActivity::class.java)
+                .putExtra(AndroidBlockAlarms.EXTRA_OPEN, "settings")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = NotificationCompat.Builder(context, AndroidBlockAlarms.CHANNEL_EXPIRY)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setContentTitle(intent.getStringExtra(AndroidBlockAlarms.EXTRA_TITLE))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(id.hashCode(), n)
+        alarms.markExpiryFired(id, intent.getStringExtra(AndroidBlockAlarms.EXTRA_END).orEmpty())
     }
 
     private fun show(context: Context, intent: Intent) {

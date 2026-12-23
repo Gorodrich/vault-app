@@ -336,7 +336,7 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d
         // 習慣の値は上に固定する。開いたまま画面が狭くなっても（キーボード・大きな字）、下の列が隠れきらないようにする
         val habitsMax = maxHeight * 0.7f
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.padding(top = 8.dp).heightIn(max = habitsMax).verticalScroll(rememberScrollState())) {
+            Box(Modifier.padding(vertical = 8.dp).heightIn(max = habitsMax).verticalScroll(rememberScrollState())) {
                 HabitsCard(vm, day, d.habits, isToday, habitsOpen, onToggle = { habitsOpen = !habitsOpen })
             }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {

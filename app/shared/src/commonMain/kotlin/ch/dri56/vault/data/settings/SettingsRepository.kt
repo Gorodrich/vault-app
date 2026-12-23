@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import ch.dri56.vault.data.api.ClaudeSignIn
 import ch.dri56.vault.platform.SecretStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -60,6 +61,9 @@ class SettingsRepository internal constructor(
         val blockNotify = booleanPreferencesKey("notify_block_start")
         val nightNotify = booleanPreferencesKey("notify_night")
         val nightTime = stringPreferencesKey("notify_night_time")
+        val expiryNotify = booleanPreferencesKey("notify_expiry")
+        val signInText = stringPreferencesKey("claude_sign_in_text")
+        val signInUntil = stringPreferencesKey("claude_sign_in_until")
     }
 
     /** 夜の締めの声かけ（要件 2・4.29）: オンか、時刻（HH:MM。既定 22:30） */
@@ -77,6 +81,27 @@ class SettingsRepository internal constructor(
 
     suspend fun setBlockNotify(on: Boolean) {
         store.edit { p -> p[Keys.blockNotify] = on }
+    }
+
+    /** 期限が近いことの通知（要件 4.50）。見落とすと困るので既定はオン（通知の許可がなければ出ない） */
+    val expiryNotify: Flow<Boolean> = store.data.map { p -> p[Keys.expiryNotify] != false }
+
+    suspend fun setExpiryNotify(on: Boolean) {
+        store.edit { p -> p[Keys.expiryNotify] = on }
+    }
+
+    /** 最後に読めた、常時稼働機の Claude のログインの期限（つながらないときも通知を予約するため） */
+    suspend fun lastSignIn(): ClaudeSignIn? {
+        val p = store.data.first()
+        return p[Keys.signInText]?.let { ClaudeSignIn(it, p[Keys.signInUntil]) }
+    }
+
+    suspend fun saveSignIn(s: ClaudeSignIn) {
+        store.edit { p ->
+            p[Keys.signInText] = s.text
+            val until = s.until
+            if (until == null) p.remove(Keys.signInUntil) else p[Keys.signInUntil] = until
+        }
     }
 
     /**
