@@ -78,4 +78,20 @@ class TaskMemoTest {
             m.notes,
         )
     }
+
+    /** 題の行＋字下げの行（構築方針 決定事項46）。API は改行でつないで返す */
+    @Test
+    fun indentedLines() {
+        val m = taskMemo("本を売る\n箱に入れる\n（急がない）（送料は店が持つ）\n（本人・済 2026-12-22 02:52: 店で）\n（本人・戻す 2026-12-23）", "本を売る")
+        assertEquals(listOf("箱に入れる", "急がない", "送料は店が持つ"), m.lead)
+        assertEquals(listOf("済", "戻す"), m.notes.map { it.label })
+        assertEquals("02:52", m.notes.first().time)
+        val s = taskMemo("下書きを書く\n去年のものを見る\n① 数字を集める\n② グラフを作る\n（完了候補 2026-12-23: メール）", "下書きを書く")
+        assertEquals(listOf("去年のものを見る"), s.lead)
+        assertEquals(listOf("数字を集める", "グラフを作る"), s.steps)
+        val e = taskMemo("提出物を送る\n①学生証の画像 ②資格の証明書\n郵送でもよい\n（本人・延期→2026-12-25 2026-12-24: 待つ）", "提出物を送る")
+        assertEquals(listOf("学生証の画像", "資格の証明書"), e.steps)
+        assertEquals(listOf("郵送でもよい"), e.lead)
+        assertEquals("延期→2026-12-25", e.notes.single().label)
+    }
 }

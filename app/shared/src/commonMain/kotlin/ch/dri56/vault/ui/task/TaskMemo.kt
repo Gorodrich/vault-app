@@ -36,9 +36,13 @@ internal fun taskMemo(body: String, title: String): TaskMemo {
 
     val before = if (heads.isEmpty()) text else text.substring(0, heads.first())
     // 題が文の頭と同じなら除く。違う（途中のかっこを除いた題・長くて切った題）なら、抜けないように全文を出す
-    val rest = before.removePrefix(title).trim { it in "：:、。 " }
-    val steps = heads.mapIndexed { n, at -> text.substring(at + 1, heads.getOrNull(n + 1) ?: text.length).trim() }
-    return TaskMemo(splitParens(rest), steps, notes)
+    val rest = before.removePrefix(title).trim { it in "：:、。 \n" }
+    // 手順は行の終わりまで。その下の行は手順ではない補足なので、補足のほうに出す
+    val parts = heads.mapIndexed { n, at -> text.substring(at + 1, heads.getOrNull(n + 1) ?: text.length).trim().lines() }
+    val steps = parts.map { it.first().trim() }
+    // 台帳の字下げの行（構築方針 決定事項46）は改行でつながって来るので、1行ずつに分ける
+    val lead = (rest.lines() + parts.flatMap { it.drop(1) }).map { it.trim() }.filter { it.isNotEmpty() }.flatMap(::splitParens)
+    return TaskMemo(lead, steps, notes)
 }
 
 /** 「（A）（B）」だけでできた文は、かっこを外して1つずつに。ほかの文が混ざっていればそのまま */

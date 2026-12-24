@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -106,7 +107,8 @@ def test_done_is_idempotent_and_conflicts(client, vault_dir):
     assert r1.status_code == 200
     assert r1.json()["task"]["status"] == "done" and r1.json()["task"]["done"] == "2026-12-18"
     text = ledger(vault_dir)
-    assert "- [x] 近い期限 🆔 near01" in text and "（本人・済 2026-12-18: アプリから）" in text
+    # 📁 と 🆔 の順・注記を同じ行に書くか字下げの行に書くかは、task_cards.py の版で違う（構築方針 決定事項46）
+    assert re.search(r"^- \[x\] 近い期限.* 🆔 near01", text, re.M) and "（本人・済 2026-12-18: アプリから）" in text
 
     r2 = client.post("/v1/tasks/near01/done", json=body, headers=h)   # 送り直し: 同じ結果
     assert r2.status_code == 200 and r2.json() == r1.json()
