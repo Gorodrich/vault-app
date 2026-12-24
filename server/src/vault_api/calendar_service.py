@@ -69,6 +69,7 @@ def day_events(day: dt.date, start_hour: int, calendar_id: str, items: list[dict
         if any(a.get("self") and a.get("responseStatus") == "declined" for a in e.get("attendees", [])):
             continue
         row = {"calendar_id": calendar_id, "title": (e.get("summary") or "").strip() or UNTITLED,
+               "location": (e.get("location") or "").strip() or None,
                "all_day": False, "start": None, "end": None, "from_before": False}
         if first := (e.get("start") or {}).get("date"):
             s = dt.date.fromisoformat(first)

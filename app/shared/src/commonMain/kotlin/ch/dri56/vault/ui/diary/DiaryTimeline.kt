@@ -13,6 +13,7 @@ import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.plus
+import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 
 /** 自動の記録の種類（画面でアイコンを選ぶ） */
@@ -132,6 +133,36 @@ fun buildTimeline(d: DiaryResponse, events: List<CalEvent> = emptyList()): List<
     }
     return head + out.sortedWith(compareBy({ it.key }, { it.order })).map { it.item } + untimed
 }
+
+/** 予定と記録がこれより短くしか重ならなければ、前後の予定とみなす */
+private const val OVERLAP_MIN = 10
+
+/**
+ * 直すときに選べる名前。時刻の重なる予定の場所（なければ題）を先に、地図の一覧の候補（近い順）を後に。
+ * 予定どおりに行かない日もあるので、自動では置き換えず、本人が選ぶ。[now] はまだいる場所の終わりの代わり。
+ */
+internal fun stayNames(stay: StayView, events: List<CalEvent>, now: LocalDateTime): List<String> {
+    val from = localTime(stay.start) ?: return stay.candidates.orEmpty()
+    val to = stay.end?.let(::localTime) ?: now
+    val planned = events.mapNotNull { e ->
+        val s = e.start
+        val t = e.end
+        if (e.allDay || s == null || t == null) return@mapNotNull null
+        val overlap = minutesBetween(maxOf(from, s), minOf(to, t))
+        placeOf(e)?.takeIf { overlap >= OVERLAP_MIN }?.let { overlap to it }
+    }.sortedByDescending { it.first }.map { it.second }
+    return (planned + stay.candidates.orEmpty()).distinct() - stay.name
+}
+
+/** 予定の場所の名前。「店名, 日本、〒…」は店名だけにする。オンラインの予定（URL）は場所にしない */
+private fun placeOf(e: CalEvent): String? {
+    val where = e.location?.trim().orEmpty()
+    if ("://" in where) return null
+    return where.lineSequence().first().substringBefore(",").trim().ifEmpty { e.title.trim() }.take(100).ifEmpty { null }
+}
+
+private fun minutesBetween(a: LocalDateTime, b: LocalDateTime): Long =
+    TimeZone.of("Asia/Tokyo").let { (b.toInstant(it) - a.toInstant(it)).inWholeMinutes }
 
 /** API の時刻（時差つき）を日本時間にする */
 internal fun localTime(iso: String): LocalDateTime? =

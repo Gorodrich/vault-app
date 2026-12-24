@@ -136,7 +136,7 @@ def test_events_of_the_activity_day(api, google, own):
     google.add_event(me, "a", "終日", DAY, "2026-12-24")
     google.add_event(me, "b", "翌2時", "2026-12-24T02:00:00+09:00", "2026-12-24T03:00:00+09:00")
     google.add_event(me, "c", "翌5時", "2026-12-24T05:00:00+09:00", "2026-12-24T06:00:00+09:00")
-    google.add_event(me, "d", "前から", "2026-12-22T18:00:00Z", "2026-12-22T21:00:00Z")   # 日本時間 3:00〜6:00
+    google.add_event(me, "d", "前から", "2026-12-22T18:00:00Z", "2026-12-22T21:00:00Z", location="試験ホール")   # 日本時間 3:00〜6:00
     google.add_event(me, "e", "断った", f"{DAY}T12:00:00+09:00", f"{DAY}T13:00:00+09:00",
                      attendees=[{"self": True, "responseStatus": "declined"}])
     google.add_event(me, "f", "職場", DAY, "2026-12-24", eventType="workingLocation")
@@ -144,7 +144,7 @@ def test_events_of_the_activity_day(api, google, own):
     google.calendars[OWN]["selected"] = True      # 表示中でも、予定のほうには混ぜない
     r = day(api)
     assert [e["title"] for e in r["events"]["items"]] == ["終日", "前から", "翌2時"]
-    assert r["events"]["items"][1] == {"calendar_id": me, "title": "前から", "all_day": False, "from_before": True,
+    assert r["events"]["items"][1] == {"calendar_id": me, "title": "前から", "location": "試験ホール", "all_day": False, "from_before": True,
                                        "start": f"{DAY}T03:00:00+09:00", "end": f"{DAY}T06:00:00+09:00"}
     assert [b["title"] for b in r["blocks"]["items"]] == ["ブロック"]
 

@@ -44,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -68,6 +69,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -97,6 +99,7 @@ import ch.dri56.vault.ui.parts.NoteInputBar
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.today.dayTitle
+import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -386,7 +389,7 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d
         }
     }
     editing?.let { n -> NoteEditDialog(vm, day, n, onDismiss = { editing = null }) }
-    naming?.let { s -> StayNameDialog(s, onOk = { vm.renameStay(day, s, it); naming = null }, onDismiss = { naming = null }) }
+    naming?.let { s -> StayNameDialog(s, stayNames(s, dayEvents, Clock.System.now().toLocalDateTime(TimeZone.of("Asia/Tokyo"))), onOk = { vm.renameStay(day, s, it); naming = null }, onDismiss = { naming = null }) }
 }
 
 /** AI の日記（diary スキルが書いた「## 日記」欄）。読むだけ。長ければ途中まで見せて、押すと全部開く */
@@ -518,16 +521,23 @@ private fun NoteRow(n: DiaryNote, first: Boolean, last: Boolean, onLongClick: ()
 
 /** とどまった場所の名前を直す */
 @Composable
-private fun StayNameDialog(stay: StayView, onOk: (String) -> Unit, onDismiss: () -> Unit) {
+private fun StayNameDialog(stay: StayView, names: List<String>, onOk: (String) -> Unit, onDismiss: () -> Unit) {
     val field = remember(stay) { TextFieldState().apply { setTextAndPlaceCursorAtEnd(stay.name) } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("場所の名前") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(state = field, lineLimits = TextFieldLineLimits.SingleLine, modifier = Modifier.fillMaxWidth())
                 // 自宅の登録は変えない（StayLog.learned）
                 Text(if (stay.name == HOME_NAME) "この1回だけ直す（自宅の登録は変わらない）" else "直すと、次からもこの場所はこの名前になる", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                if (names.isNotEmpty()) {
+                    Text("候補", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 16.dp))
+                    // 押すと上の欄に入る。次からの名前にもなるので、「直す」を押すまで決めない
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        names.forEach { n -> SuggestionChip(onClick = { field.setTextAndPlaceCursorAtEnd(n) }, label = { Text(n, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
+                    }
+                }
             }
         },
         confirmButton = { TextButton(onClick = { onOk(field.text.toString()) }, enabled = field.text.isNotBlank()) { Text("直す") } },

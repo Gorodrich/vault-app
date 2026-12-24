@@ -44,6 +44,9 @@ private const val AWAY_MS = 60L * 60_000
 /** 止まってから、ここまで動かなければ「とどまった」とする */
 const val STAY_MS = 10L * 60_000
 
+/** API の名前の付け方を変えたら増やす。1: 町名と駅を並べる・候補を残す（2026-12-24） */
+internal const val NAMING = 1
+
 internal fun metres(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
     hypot((lat2 - lat1) * 111_320.0, (lon2 - lon1) * 111_320.0 * cos(lat1 * PI / 180))
 
@@ -66,6 +69,8 @@ data class StayLog(
     val movedAt: Long? = null,
     /** 今の場所にいると最後に確かめた時刻 */
     val seenAt: Long? = null,
+    /** 名前の付け方の版（[NAMING]）。古ければ [renaming] で前の記録も引き直してもらう */
+    val naming: Int = 0,
 ) {
     val home: Place? get() = places.firstOrNull { it.home }
     val current: Stay? get() = stays.lastOrNull()?.takeIf { it.end == null }
@@ -136,6 +141,10 @@ data class StayLog(
     private fun renamed(): StayLog = copy(
         stays = stays.map { s -> if (s.name != null) s else nameOf(s.lat, s.lon, s.acc)?.let { s.copy(name = it, sent = false) } ?: s },
     )
+
+    /** 名前の付け方が変わっていれば、一覧から引いた名前の記録を送り直す（端末には30日分の座標がある） */
+    fun renaming(): StayLog = if (naming == NAMING) this else
+        copy(naming = NAMING, stays = stays.map { if (it.name == null) it.copy(sent = false) else it })
 
     private fun placeOf(lat: Double, lon: Double, acc: Double): Place? {
         home?.let { if (metres(it.lat, it.lon, lat, lon) <= HOME_RADIUS + acc) return it }

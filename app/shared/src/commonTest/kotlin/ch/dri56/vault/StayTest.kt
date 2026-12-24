@@ -6,6 +6,7 @@ import ch.dri56.vault.data.api.DiaryResponse
 import ch.dri56.vault.data.api.Habits
 import ch.dri56.vault.data.api.StayBody
 import ch.dri56.vault.data.api.StayView
+import ch.dri56.vault.data.calendar.CalEvent
 import ch.dri56.vault.data.location.StayApi
 import ch.dri56.vault.data.location.StayLog
 import ch.dri56.vault.data.location.StayRecorder
@@ -15,6 +16,7 @@ import ch.dri56.vault.platform.LocationPlatform
 import ch.dri56.vault.platform.OutboxScheduler
 import ch.dri56.vault.ui.diary.DiaryItem
 import ch.dri56.vault.ui.diary.buildTimeline
+import ch.dri56.vault.ui.diary.stayNames
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -22,6 +24,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDateTime
 
 private const val MIN = 60_000L
 
@@ -32,6 +35,8 @@ private class FakeStays : StayStore, StayApi, LocationPlatform, OutboxScheduler 
     var saved: String? = null
     var now = 0L
     var offline = false
+    /** 候補を返さない古い API */
+    var oldApi = false
     var started = false
     var scheduled = 0
     val sent = mutableListOf<Pair<String, StayBody>>()
@@ -49,7 +54,7 @@ private class FakeStays : StayStore, StayApi, LocationPlatform, OutboxScheduler 
             body.name != null -> body.name to true
             else -> "試験駅" to false
         }
-        return ApiResult.Ok(StayView(id, body.start, body.end, name, named).also { server[id] = it })
+        return ApiResult.Ok(StayView(id, body.start, body.end, name, named, if (oldApi) null else emptyList()).also { server[id] = it })
     }
 
     override suspend fun renameStay(id: String, name: String, key: String): ApiResult<StayView> {
@@ -254,6 +259,53 @@ class StayTest {
         val n = f.sent.size
         again.send()
         assertEquals(n, f.sent.size)   // 送ったものは送り直さない
+    }
+
+    @Test
+    fun oldStaysAreNamedAgainOnce() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.stop(r, 0, at(0))
+        f.leave(r, 30, at(5000))
+        f.stop(r, 60, at(5000))
+        // 前の版の記録には naming がない
+        f.saved = assertNotNull(f.saved).replace(Regex(",?\"naming\":\\d+"), "")
+        f.sent.clear()
+        // API がまだ古い間に更新しても、API が新しくなってからもう一度送る
+        f.oldApi = true
+        f.recorder().also { it.resume(); it.send() }
+        assertEquals(1, f.sent.size)
+        f.oldApi = false
+        f.scheduled = 0
+        f.sent.clear()
+        val again = f.recorder()
+        again.resume()
+        assertEquals(1, f.scheduled)
+        again.send()
+        assertEquals(listOf(null), f.sent.map { it.second.name })   // 自宅は送り直さない
+        f.recorder().resume()
+        assertEquals(1, f.scheduled)   // 1回だけ
+    }
+
+    @Test
+    fun namesToChooseFrom() {
+        fun t(h: Int, m: Int = 0) = LocalDateTime(2026, 12, 21, h, m)
+        fun event(title: String, from: LocalDateTime, to: LocalDateTime, where: String? = null) =
+            CalEvent("c", title, false, from, to, location = where)
+        val stay = StayView("a", "2026-12-21T13:54:00+09:00", "2026-12-21T15:30:00+09:00", "北町（北駅 付近）", candidates = listOf("喫茶いち", "食堂"))
+        val events = listOf(
+            CalEvent("c", "終日の予定", true),
+            event("映画", t(11), t(14), "試験シネマ"),                       // 重なりが短い
+            event("打ち合わせ", t(14), t(15), "https://example.com/x"),       // オンライン
+            event("予約", t(14), t(15), "食堂, 日本、〒000-0000 試験市"),
+            event("買い物", t(15), t(16)),
+        )
+        assertEquals(listOf("食堂", "買い物", "喫茶いち"), stayNames(stay, events, t(20)))
+        // まだいる場所は、今までの重なりで見る（この後の予定は出さない）
+        assertEquals(listOf("喫茶いち", "食堂"), stayNames(stay.copy(end = null), events, t(13, 58)))
+        assertEquals(listOf("喫茶いち"), stayNames(stay.copy(name = "食堂"), emptyList(), t(20)))
     }
 
     @Test

@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS stays (
     start_at TEXT NOT NULL,
     end_at TEXT,
     name TEXT NOT NULL,
-    named INTEGER NOT NULL
+    named INTEGER NOT NULL,
+    candidates TEXT NOT NULL DEFAULT '[]'   -- ほかの名前の候補（JSON の配列。近い順）
 );
 CREATE INDEX IF NOT EXISTS stays_start ON stays (start_at);
 """
@@ -94,6 +95,8 @@ class Db:
         self.conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        if "candidates" not in {r[1] for r in self.conn.execute("PRAGMA table_info(stays)")}:   # 2026-12-24 より前の表
+            self.conn.execute("ALTER TABLE stays ADD COLUMN candidates TEXT NOT NULL DEFAULT '[]'")
         self.lock = threading.Lock()
         # 会話 → (見たところまでの連番, 最後の発言)。一覧のたびに出力を読み直さないため
         self._last: dict[str, tuple[int, dict]] = {}
@@ -144,22 +147,23 @@ class Db:
     # ---------- とどまった場所 ----------
     @staticmethod
     def _stay_row(r) -> dict:
-        return {"id": r[0], "start": r[1], "end": r[2], "name": r[3], "named": bool(r[4])}
+        return {"id": r[0], "start": r[1], "end": r[2], "name": r[3], "named": bool(r[4]), "candidates": json.loads(r[5])}
 
     def stay(self, stay_id: str) -> dict | None:
-        rows = self._exec("SELECT id, start_at, end_at, name, named FROM stays WHERE id = ?", (stay_id,))
+        rows = self._exec("SELECT id, start_at, end_at, name, named, candidates FROM stays WHERE id = ?", (stay_id,))
         return self._stay_row(rows[0]) if rows else None
 
-    def put_stay(self, stay_id: str, start: str, end: str | None, name: str, named: bool) -> None:
-        self._exec("INSERT INTO stays VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET start_at = excluded.start_at, "
-                   "end_at = excluded.end_at, name = excluded.name, named = excluded.named", (stay_id, start, end, name, int(named)))
+    def put_stay(self, stay_id: str, start: str, end: str | None, name: str, named: bool, candidates: list[str]) -> None:
+        self._exec("INSERT INTO stays VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET start_at = excluded.start_at, "
+                   "end_at = excluded.end_at, name = excluded.name, named = excluded.named, candidates = excluded.candidates",
+                   (stay_id, start, end, name, int(named), json.dumps(candidates, ensure_ascii=False)))
 
     def rename_stay(self, stay_id: str, name: str) -> bool:
         return bool(self._exec("UPDATE stays SET name = ?, named = 1 WHERE id = ? RETURNING id", (name, stay_id)))
 
     def stays_between(self, start: dt.datetime, end: dt.datetime) -> list[dict]:
         """start から end までの間に少しでもいた場所（古い順）。at は日本時間の ISO 形式なので、文字列で比べる。"""
-        rows = self._exec("SELECT id, start_at, end_at, name, named FROM stays WHERE start_at < ? AND (end_at IS NULL OR end_at > ?) "
+        rows = self._exec("SELECT id, start_at, end_at, name, named, candidates FROM stays WHERE start_at < ? AND (end_at IS NULL OR end_at > ?) "
                           "ORDER BY start_at", (end.astimezone(JST).isoformat(timespec="seconds"),
                                                 start.astimezone(JST).isoformat(timespec="seconds")))
         return [self._stay_row(r) for r in rows]

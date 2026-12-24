@@ -64,7 +64,9 @@ class StayRecorder internal constructor(
 
     /** アプリの起動・端末の再起動・更新の後。記録していれば、知らせの登録をやり直す */
     suspend fun resume() {
-        if (load().on) platform.start()
+        val s = change { it.renaming() }
+        if (s.on) platform.start()
+        if (s.stays.any { !it.sent }) scheduler.scheduleWhenOnline()
     }
 
     /** 止まった。true なら、10分後に位置を取って [arrived] を呼ぶ */
@@ -134,7 +136,11 @@ class StayRecorder internal constructor(
         for (s in load().stays.filterNot { it.sent }) {
             when (val r = api.putStay(s.id, s.body(), key(s))) {
                 is ApiResult.Ok -> {
-                    change { l -> l.copy(stays = l.stays.map { if (it == s) it.copy(sent = true) else it }) }
+                    change { l ->
+                        // API がまだ古ければ、名前の引き直しは済んでいない。次に開いたときにもう一度送る
+                        val naming = if (s.name == null && r.value.candidates == null) 0 else l.naming
+                        l.copy(stays = l.stays.map { if (it == s) it.copy(sent = true) else it }, naming = naming)
+                    }
                     problem.value = null
                     learn(listOf(r.value))   // 送り直しがあれば、次に送るときに任せる
                 }

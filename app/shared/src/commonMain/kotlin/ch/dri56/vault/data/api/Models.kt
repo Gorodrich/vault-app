@@ -217,7 +217,15 @@ data class DoneTask(val id: String? = null, val title: String, val time: String?
  * named は、名前を本人が付けたか（false なら地図の一覧から引いたもの）
  */
 @Serializable
-data class StayView(val id: String, val start: String, val end: String? = null, val name: String, val named: Boolean = false)
+data class StayView(
+    val id: String,
+    val start: String,
+    val end: String? = null,
+    val name: String,
+    val named: Boolean = false,
+    /** ほかの名前の候補（近い順の店・施設・建物）。null なら、候補を返さない古い API */
+    val candidates: List<String>? = null,
+)
 
 /** PUT /v1/stays/{id}。登録してある場所なら name だけ、それ以外は lat・lon・acc だけを入れる */
 @Serializable

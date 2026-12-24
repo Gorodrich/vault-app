@@ -48,9 +48,13 @@ def make_places(path, points=(), squares=()):
 def places_file(tmp_path):
     f = tmp_path / "places.db"
     make_places(f, points=[("station", "station", "試験", 0, 0), ("spot", "cafe", "喫茶いち", 1000, 0), ("spot", "cafe", "喫茶に", 1010, 0),
-                           ("spot", "books", "本屋", 2000, 0), ("place", "neighbourhood", "二丁目", 3000, 100)],
+                           ("spot", "books", "本屋", 2000, 0), ("place", "neighbourhood", "二丁目", 3000, 100),
+                           ("station", "station", "北", 7000, 0), ("spot", "cafe", "喫茶さん", 7300, 0), ("spot", "cafe", "喫茶よん", 7310, 0),
+                           ("spot", "office", "ビルの中の事務所", 8000, 0), ("spot", "office", "小さなビルの店", 8500, 0)],
                 squares=[("big", "university", "試験大学", 5000, 0, 400), ("big", "library", "大学図書館", 5000, 0, 40),
-                         ("admin", "7", "試験市", 3000, 0, 1500)])
+                         ("admin", "7", "試験市", 3000, 0, 1500),
+                         ("admin", "9", "北町", 7300, 0, 300), ("admin", "10", "北町一丁目", 7300, 0, 200),
+                         ("building", "commercial", "大きなビル", 8000, 0, 80), ("building", "commercial", "小さなビル", 8500, 0, 30)])
     return f
 
 
@@ -63,14 +67,29 @@ def sc(settings, places_file):
 
 def test_names(places_file):
     p = Places(places_file)
-    assert p.name(*at(30, 0), 15) == "試験駅"
-    assert p.name(*at(300, 0), 15) == "試験駅 付近"
-    assert p.name(*at(2005, 0), 15) == "本屋"
-    assert p.name(*at(2005, 0), 80) == NO_NAME   # 誤差が大きければ店の名前は付けない
-    assert p.name(*at(1005, 0), 15) not in ("喫茶いち", "喫茶に")   # どちらか分からなければ付けない
-    assert p.name(*at(3000, 0), 15) == "試験市二丁目 付近"
-    assert p.name(*at(5000, 0), 15) == "試験大学"   # 中の図書館ではなく全体の名前
-    assert p.name(*at(9000, 9000), 15) == NO_NAME
+
+    def name(lat, lon, acc):
+        return p.lookup(lat, lon, acc)[0]
+
+    assert name(*at(30, 0), 15) == "試験駅"
+    assert name(*at(300, 0), 15) == "試験駅 付近"
+    assert name(*at(2005, 0), 15) == "本屋"
+    assert name(*at(2005, 0), 80) == NO_NAME   # 誤差が大きければ店の名前は付けない
+    assert name(*at(1005, 0), 15) not in ("喫茶いち", "喫茶に")   # どちらか分からなければ付けない
+    assert name(*at(3000, 0), 15) == "試験市二丁目 付近"
+    assert name(*at(5000, 0), 15) == "試験大学"   # 中の図書館ではなく全体の名前
+    assert name(*at(9000, 9000), 15) == NO_NAME
+    assert name(*at(7305, 0), 15) == "北町一丁目（北駅 付近）"   # 町名と駅を並べる
+    assert name(*at(8003, 0), 15) == "大きなビル"   # 中の店の点が近くても、大きな建物は建物の名前
+    assert name(*at(8503, 0), 15) == "小さなビルの店"
+
+
+def test_candidates(places_file):
+    p = Places(places_file)
+    assert p.lookup(*at(7303, 0), 15)[1] == ["喫茶さん", "喫茶よん"]   # 近い順
+    assert p.lookup(*at(2005, 0), 15) == ("本屋", [])                # 付けた名前は候補に入れない
+    assert p.lookup(*at(5000, 0), 15) == ("試験大学", ["大学図書館"])   # 決まった名前でも、ほかの候補を返す
+    assert p.lookup(*at(9000, 9000), 15) == (NO_NAME, [])
 
 
 def put(c, sid, start, end=None, **kw):
@@ -120,7 +139,7 @@ def test_names_given_by_the_person_win(sc):
     # 引いた名前は、端末が場所を登録して名前を送り直せば変わる
     put(sc, "stay-0005", "2026-12-18T12:00:00+09:00", **pos)
     assert put(sc, "stay-0005", "2026-12-18T12:00:00+09:00", name="自宅").json() | {"end": None} == {
-        "id": "stay-0005", "start": "2026-12-18T12:00:00+09:00", "end": None, "name": "自宅", "named": True}
+        "id": "stay-0005", "start": "2026-12-18T12:00:00+09:00", "end": None, "name": "自宅", "named": True, "candidates": []}
 
 
 def test_errors(sc, settings):
@@ -134,3 +153,41 @@ def test_errors(sc, settings):
     with TestClient(create_app(dataclasses.replace(settings, state_dir=settings.state_dir / "b"))) as c:
         assert put(c, "stay-0007", start, lat=LAT, lon=LON).status_code == 503
         assert put(c, "stay-0007", start, name="自宅").status_code == 200
+
+
+def test_candidates_are_kept_without_coordinates(sc):
+    lat, lon = at(7303, 0)
+    pos = {"lat": lat, "lon": lon, "acc": 15}
+    start = "2026-12-18T10:00:00+09:00"
+    assert put(sc, "stay-0010", start, **pos).json()["candidates"] == ["喫茶さん", "喫茶よん"]
+    # 本人が直した後も残す（選び直せるように）。送り直しでも名前は変わらない
+    assert sc.patch("/v1/stays/stay-0010", json={"name": "喫茶よん"}).json()["candidates"] == ["喫茶さん", "喫茶よん"]
+    r = put(sc, "stay-0010", start, **pos).json()
+    assert (r["name"], r["candidates"]) == ("喫茶よん", ["喫茶さん", "喫茶よん"])
+    dump = "\n".join(sc.app.state.ctx.db.conn.iterdump())
+    assert f"{lat:.4f}" not in dump and f"{lon:.4f}" not in dump
+    # 端末が自宅だと分かった場所は、周りの店の名前も消す
+    put(sc, "stay-0011", start, **pos)
+    assert put(sc, "stay-0011", start, name="自宅").json()["candidates"] == []
+
+
+def test_old_table_is_upgraded_and_names_are_looked_up_again(tmp_path, settings, places_file):
+    """候補の列がない前の表のまま動かし始め、端末が座標を送り直すと、名前と候補が新しくなる。"""
+    s = dataclasses.replace(settings, places_file=places_file)
+    start = "2026-12-18T10:00:00+09:00"
+    with TestClient(create_app(s)) as c:
+        file = c.app.state.ctx.db.conn.execute("PRAGMA database_list").fetchone()[2]
+    con = sqlite3.connect(file)
+    con.executescript("DROP TABLE stays; CREATE TABLE stays (id TEXT PRIMARY KEY, start_at TEXT NOT NULL, end_at TEXT, "
+                      "name TEXT NOT NULL, named INTEGER NOT NULL);")
+    con.execute("INSERT INTO stays VALUES ('stay-0012', ?, NULL, '北駅 付近', 0)", (start,))
+    con.commit()
+    con.close()
+    lat, lon = at(7303, 0)
+    with TestClient(create_app(dataclasses.replace(s, places_file=None))) as c:
+        # 一覧がない間は、前の名前のまま時刻だけ直す
+        r = put(c, "stay-0012", start, "2026-12-18T11:00:00+09:00", lat=lat, lon=lon, acc=15).json()
+        assert (r["name"], r["end"][11:16], r["candidates"]) == ("北駅 付近", "11:00", [])
+    with TestClient(create_app(s)) as c:
+        r = put(c, "stay-0012", start, "2026-12-18T11:00:00+09:00", lat=lat, lon=lon, acc=15).json()
+        assert (r["name"], r["candidates"]) == ("北町一丁目（北駅 付近）", ["喫茶さん", "喫茶よん"])

@@ -54,6 +54,7 @@ data class EventJson(
     val start: String? = null,
     val end: String? = null,
     @SerialName("from_before") val fromBefore: Boolean = false,
+    val location: String? = null,
 )
 
 @Serializable

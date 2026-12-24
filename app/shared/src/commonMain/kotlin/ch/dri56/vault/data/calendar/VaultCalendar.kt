@@ -26,6 +26,8 @@ data class CalEvent(
     val end: LocalDateTime? = null,
     /** 活動日の始まり（朝4時）より前から続いている */
     val fromBefore: Boolean = false,
+    /** 予定の「場所」の欄 */
+    val location: String? = null,
 )
 
 /** タイムラインのブロック（専用カレンダーの予定の1件。要件 4.26）。taskId は 🆔（手で足した予定なら null） */
@@ -53,7 +55,7 @@ private fun time(s: String): LocalDateTime = Instant.parse(s).toLocalDateTime(JS
 
 private fun rfc3339(t: LocalDateTime): String = t.toInstant(JST).toString()
 
-internal fun EventJson.toEvent() = CalEvent(calendarId, title, allDay, start?.let(::time), end?.let(::time), fromBefore)
+internal fun EventJson.toEvent() = CalEvent(calendarId, title, allDay, start?.let(::time), end?.let(::time), fromBefore, location)
 
 internal fun BlockJson.toBlock() = Block(eventId, taskId, title, time(start), time(end))
 

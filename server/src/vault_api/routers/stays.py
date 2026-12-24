@@ -1,6 +1,6 @@
 """とどまった場所（requirements 4.52）。Vault には書かないので、VAULT_API_READ_ONLY でも受ける。
 
-端末は、登録してある場所（自宅など）なら名前だけを、それ以外は座標を送る。座標は名前を引くのに使うだけで、残さない。
+端末は、登録してある場所（自宅など）なら名前だけを、それ以外は座標を送る。座標は名前と候補を引くのに使うだけで、残さない。
 """
 from __future__ import annotations
 
@@ -60,18 +60,21 @@ def _iso(t: dt.datetime | None) -> str | None:
 
 @router.put("/{stay_id}")
 def put_stay(stay_id: StayId, body: Stay, ctx: Ctx = Depends(get_ctx)):
-    """記録する（もうあれば時刻を直す）。本人が付けた名前は変えない。引いた名前は、端末が名前を送ってきたときだけ変わる。"""
+    """記録する（もうあれば時刻を直す）。本人が付けた名前は変えない。引いた名前は、座標が来るたびに引き直す
+    （名前の付け方や一覧を直したら、端末の送り直しで前の記録も直る）。"""
     old = ctx.db.stay(stay_id)
-    if old and (old["named"] or body.name is None):
-        name, named = old["name"], old["named"]
+    if old and old["named"]:
+        name, named, candidates = old["name"], True, old["candidates"]
     elif body.name is not None:
-        name, named = body.name, True
+        name, named, candidates = body.name, True, []   # 登録した場所（自宅など）の周りの店は残さない
+    elif not ctx.places.ready and old:
+        name, named, candidates = old["name"], False, old["candidates"]
     elif not ctx.places.ready:
         # 名前を引けないまま受けると、座標を捨てて名前が分からなくなる。端末に残させて、後で送り直させる
         raise HTTPException(503, "場所の名前の一覧がまだ置かれていない（places.db）")
     else:
-        name, named = ctx.places.name(body.lat, body.lon, body.acc), False
-    ctx.db.put_stay(stay_id, _iso(body.start), _iso(body.end), name, named)
+        (name, candidates), named = ctx.places.lookup(body.lat, body.lon, body.acc), False
+    ctx.db.put_stay(stay_id, _iso(body.start), _iso(body.end), name, named, candidates)
     return ctx.db.stay(stay_id)
 
 

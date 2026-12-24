@@ -13,7 +13,10 @@ from typing import NamedTuple
 
 NO_NAME = "名前のない場所"
 SEARCH_M = 600      # 周りを探す範囲
-STATION_NEAR_M = 400   # 「〇〇駅 付近」と呼ぶ範囲
+STATION_NEAR_M = 400   # 「（〇〇駅 付近）」と添える範囲
+CANDIDATE_M = 100      # 名前の候補に出す範囲（これに位置の誤差を足す）
+MAX_CANDIDATES = 10
+LARGE_BUILDING = 3000   # m²。これより大きい建物の中では、点の店より建物の名前で呼ぶ
 
 # 中に店や別の施設があっても、全体の名前で呼ぶもの
 WHOLE = ("university", "college", "hospital", "theme_park", "zoo", "mall", "department_store", "aerodrome")
@@ -71,11 +74,17 @@ class Places:
     def ready(self) -> bool:
         return self.path is not None and self.path.is_file()
 
-    def name(self, lat: float, lon: float, acc: float) -> str:
-        """名前。店や施設がはっきりしなければ「〇〇駅 付近」、駅もなければ「町名 付近」に倒す。acc は位置の誤差（m）。"""
+    def lookup(self, lat: float, lon: float, acc: float) -> tuple[str, list[str]]:
+        """名前と、ほかの候補（近い順の店・施設・建物）。acc は位置の誤差（m）。
+
+        店や施設がはっきりしなければ「町名（〇〇駅 付近）」、駅もなければ「市区と町名 付近」に倒す。
+        はっきり決まった名前も外れることがあるので、候補はいつも返す。
+        """
         con = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
         try:
-            return _choose(lat, lon, acc, _near(con, lat, lon))
+            hits = _near(con, lat, lon)
+            name = _choose(lat, lon, acc, hits)
+            return name, _candidates(acc, hits, name)
         finally:
             con.close()
 
@@ -87,6 +96,12 @@ def _near(con: sqlite3.Connection, lat: float, lon: float) -> list[Hit]:
                        "WHERE x1 >= ? AND x0 <= ? AND y1 >= ? AND y0 <= ?", (lon - dx, lon + dx, lat - dy, lat + dy))
     hits = [Hit(_distance(lat, lon, la, lo, rings), cls, kind, name, area or 0) for cls, kind, name, la, lo, area, rings in rows]
     return sorted(h for h in hits if h.dist <= SEARCH_M)
+
+
+def _candidates(acc: float, hits: list[Hit], chosen: str) -> list[str]:
+    reach = CANDIDATE_M + min(acc, 100)
+    names = dict.fromkeys(h.name for h in hits if h.cls in ("spot", "big", "building") and h.dist <= reach)
+    return [n for n in names if n != chosen][:MAX_CANDIDATES]
 
 
 def _station(name: str) -> str:
@@ -120,19 +135,25 @@ def _choose(lat: float, lon: float, acc: float, hits: list[Hit]) -> str:
     own = [h for h in spots if h.dist == 0 and h.area]
     if len(own) == 1:
         return own[0].name
+    building = [h for h in within("building", slack) if h.dist == 0]
+    large = [h for h in building if h.area >= LARGE_BUILDING]
+    if large:   # 大きな建物の中では、いちばん近い店の点でも当てにならない（店は候補に出る）
+        return large[0].name
     if spots and (len(spots) == 1 or spots[1].dist >= max(20, spots[0].dist * 3)):
         return spots[0].name
 
-    building = [h for h in within("building", slack) if h.dist == 0]
     for found in (building, inside, big):
         if found:
             return found[0].name
-    if stations:
-        return _station(stations[0].name) + " 付近"
-
     levels: dict[str, str] = {}
     for h in within("admin", 0):
         levels.setdefault(h.kind, h.name)
-    town = levels.get("9") or levels.get("10") or next((h.name for h in hits if h.cls == "place"), "")
+    town, block = levels.get("9", ""), levels.get("10", "")
+    if town in block:   # 丁目（「北町」の中の「北町一丁目」）。小字など、町名を含まないものは使わない
+        town = block
+    town = town or next((h.name for h in hits if h.cls == "place"), "")
+    if stations:
+        near = _station(stations[0].name) + " 付近"
+        return f"{town}（{near}）" if town else near
     name = levels.get("7", "") + levels.get("8", "") + town
     return name + " 付近" if name else NO_NAME
