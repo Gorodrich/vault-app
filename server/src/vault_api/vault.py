@@ -6,6 +6,7 @@ routine_bot と同じ形で読み書きする。
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import importlib.util
 import os
@@ -273,7 +274,20 @@ class Vault:
 
     # ---------- 日次ノート ----------
     def note_path(self, d: dt.date) -> Path:
-        return self.diary_dir / f"{d:%Y}" / f"{d.isoformat()}.md"
+        """置き場所は Vault の status.py が決める（日記/YYYY/MM/。前の 日記/YYYY/ にだけあれば、そちら。構築方針 決定事項46）。"""
+        return self.st.diary_path(d)
+
+    @contextlib.contextmanager
+    def _note_locked(self, d: dt.date):
+        """日次ノートを読んで書き戻す間のロック（routine_bot の append_manual と同じ）。ノートのパスを渡す。
+        ロックを待つ間にノートが移されていたら、新しい場所で取り直す。"""
+        with self.lock:
+            while True:
+                p = self.note_path(d)
+                with self.tc.file_lock(p):
+                    if self.note_path(d) == p:
+                        yield p
+                        return
 
     def read_note(self, d: dt.date) -> str | None:
         p = self.note_path(d)
@@ -295,8 +309,7 @@ class Vault:
         return fm_list(text, "plan"), fm_list(text, "hold")
 
     def write_plan_hold(self, d: dt.date, plan: list[str], hold: list[str]) -> None:
-        p = self.note_path(d)
-        with self.lock, self.tc.file_lock(p):   # routine_bot の append_manual と同じロック
+        with self._note_locked(d) as p:
             self.ensure_note(d)
             text = read_text(p)
             text = set_fm_list(text, "plan", plan)
@@ -305,8 +318,7 @@ class Vault:
 
     def append_manual(self, d: dt.date, lines: list[str]) -> None:
         """「## 手動」欄の末尾に足す（routine_bot の append_manual と同じ）。"""
-        p = self.note_path(d)
-        with self.lock, self.tc.file_lock(p):   # routine_bot の append_manual と同じロック
+        with self._note_locked(d) as p:
             self.ensure_note(d)
             text = read_text(p)
             if "## 手動" not in text:
@@ -341,8 +353,7 @@ class Vault:
         返り値: ("ok", 書いた後の項目) / ("missing", None) / ("changed", 今の項目) / ("processed", 今の項目)。
         raw（読んだときの形）と今の形が違えば書かない（ほかで書き換えられた）。消すのは反映前の項目だけ。
         """
-        p = self.note_path(d)
-        with self.lock, self.tc.file_lock(p):   # routine_bot の append_manual と同じロック
+        with self._note_locked(d) as p:
             if not p.exists():
                 return "missing", None
             text = read_text(p)
@@ -372,8 +383,7 @@ class Vault:
           なければ「訂正: 〜 空」を足す（2026-12-20 本人の案A・論点6）。
         返り値: (書いた後の習慣の値, 足した行)。
         """
-        p = self.note_path(d)
-        with self.lock, self.tc.file_lock(p):
+        with self._note_locked(d) as p:
             self.ensure_note(d)
             text = read_text(p)
             for k, v in values.items():

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
 import re
+import shutil
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -47,7 +49,7 @@ def test_morning_cards_follow_the_rules(client):
 def test_plan_hold_and_held_cards(client, vault_dir):
     # 前の日に保留にしたものは、翌朝カードに出る
     assert client.put("/v1/days/2026-12-18/plan", json={"plan": ["strt01"], "hold": ["far001"]}).status_code == 200
-    note = (vault_dir / "10_メモ/日記/2026/2026-12-18.md").read_text(encoding="utf-8")
+    note = (vault_dir / "10_メモ/日記/2026/12/2026-12-18.md").read_text(encoding="utf-8")
     assert "plan: [strt01]" in note and "hold: [far001]" in note
     r = client.get(f"/v1/days/{DAY}/cards").json()
     reasons = {c["task"]["id"]: c["reason"] for c in r["cards"]}
@@ -203,7 +205,7 @@ def test_read_only_blocks_writes(settings):
 def test_note_appends_to_manual_section(client, vault_dir):
     r = client.post(f"/v1/days/{DAY}/notes", json={"text": "一行目\n二行目", "at": "2026-12-19T21:05:00+09:00"})
     assert r.status_code == 201
-    note = (vault_dir / "10_メモ/日記/2026/2026-12-19.md").read_text(encoding="utf-8")   # テンプレートから作られる
+    note = (vault_dir / "10_メモ/日記/2026/12/2026-12-19.md").read_text(encoding="utf-8")   # テンプレートから作られる
     assert note.endswith("## 手動\n<!-- ここに1行1項目で書く -->\n21:05 一行目\n  二行目\n")
     assert "created: 2026-12-19" in note
 
@@ -315,7 +317,7 @@ hold: []
 
 
 def _write_note(vault_dir: Path, day: str, text: str) -> Path:
-    p = vault_dir / "10_メモ" / "日記" / day[:4] / f"{day}.md"
+    p = vault_dir / "10_メモ" / "日記" / day[:4] / day[5:7] / f"{day}.md"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text, encoding="utf-8")
     return p
@@ -412,14 +414,14 @@ def test_patch_habits(client, vault_dir):
     assert r.status_code == 200
     h = r.json()["habits"]
     assert (h["mood"], h["study_h"], h["exercise"], h["wake"]) == (4, 1.5, False, "07:30")
-    text = (vault_dir / "10_メモ" / "日記" / "2026" / "2026-12-21.md").read_text(encoding="utf-8")
+    text = (vault_dir / "10_メモ" / "日記" / "2026" / "12" / "2026-12-21.md").read_text(encoding="utf-8")
     assert 'wake: "07:30"' in text and "mood: 4" in text and "study_h: 1.5" in text and "exercise: false" in text
     # 直した値は手動欄にも「訂正: 〜」で残す（構築方針 決定事項42）
     assert text.rstrip().endswith(
         "08:00 訂正: 起床 07:30\n08:00 訂正: 気分 4\n08:00 訂正: 運動 なし\n08:00 訂正: 勉強 1.5h")
     # null で空にする。送らなかった項目は変えない。末尾に続く反映前の同じ値の訂正があれば、それを消すだけ
     # （「空」は足さない。diary が計算する値に戻る。2026-12-20 案A）。ほかの値の訂正は残す
-    p = vault_dir / "10_メモ" / "日記" / "2026" / "2026-12-21.md"
+    p = vault_dir / "10_メモ" / "日記" / "2026" / "12" / "2026-12-21.md"
     r = client.patch("/v1/days/2026-12-21/habits", json={"mood": None, "at": "2026-12-21T09:00:00+09:00"})
     h = r.json()["habits"]
     assert h["mood"] is None and h["study_h"] == 1.5
@@ -443,3 +445,62 @@ def test_patch_habits(client, vault_dir):
     assert client.patch("/v1/days/2026-12-21/habits", json={"mood": 6}).status_code == 422
     assert client.patch("/v1/days/2026-12-21/habits", json={"wake": "25:00"}).status_code == 422
     assert client.patch("/v1/days/2026-12-21/habits", json={}).status_code == 422
+
+
+# ---------- 日次ノートの置き場所（構築方針 決定事項46） ----------
+def _old_place(vault_dir: Path, day: str) -> tuple[Path, Path]:
+    """(月別に移す前の場所, 新しい場所)"""
+    year = vault_dir / "10_メモ" / "日記" / day[:4]
+    return year / f"{day}.md", year / day[5:7] / f"{day}.md"
+
+
+def test_note_only_in_the_old_place_is_used_there(client, vault_dir):
+    """移す前のノートは、その場所のまま読み書きする（同じ日のノートをもう1つ作らない）。移した後は新しい場所を使う。"""
+    old, new = _old_place(vault_dir, "2026-12-18")
+    new.rename(old)
+    new.parent.rmdir()
+    assert [n["text"] for n in client.get("/v1/days/2026-12-18/diary").json()["notes"]] == ["一言", "二言"]
+    note = {"text": "三言", "at": "2026-12-18T11:00:00+09:00"}
+    assert client.post("/v1/days/2026-12-18/notes", json=note).status_code == 201
+    assert client.patch("/v1/days/2026-12-18/habits", json={"mood": 4}).status_code == 200
+    assert client.put("/v1/days/2026-12-18/plan", json={"plan": ["strt01"], "hold": []}).status_code == 200
+    text = old.read_text(encoding="utf-8")
+    assert "11:00 三言" in text and "mood: 4" in text and "plan: [strt01]" in text
+    assert not new.exists()
+
+    new.parent.mkdir()
+    old.rename(new)
+    assert client.post("/v1/days/2026-12-18/notes", json=note | {"text": "四言"}).status_code == 201
+    assert "11:00 四言" in new.read_text(encoding="utf-8") and not old.exists()
+
+
+def test_new_note_is_made_in_the_month_folder(client, vault_dir):
+    """年・月のフォルダがまだなくても作る。日記のフォルダがあれば vault_reachable は true（年が変わった直後も）。"""
+    old, new = _old_place(vault_dir, "2027-01-01")
+    assert client.post("/v1/days/2027-01-01/notes", json={"text": "元日", "at": "2027-01-01T09:00:00+09:00"}).status_code == 201
+    assert "09:00 元日" in new.read_text(encoding="utf-8") and not old.exists()
+    shutil.rmtree(vault_dir / "10_メモ" / "日記" / "2027")
+    shutil.rmtree(vault_dir / "10_メモ" / "日記" / "2026")
+    assert client.get("/v1/status").json()["vault_reachable"] is True
+    shutil.rmtree(vault_dir / "10_メモ" / "日記")
+    assert client.get("/v1/status").json()["vault_reachable"] is False
+
+
+def test_note_moved_while_waiting_for_the_lock(client, vault_dir, monkeypatch):
+    """ロックを待つ間にノートが移されたら、新しい場所に書く。"""
+    old, new = _old_place(vault_dir, "2026-12-18")
+    new.rename(old)
+    tc = client.app.state.ctx.vault.tc
+    real, taken = tc.file_lock, []
+
+    @contextlib.contextmanager
+    def lock(path, *a):
+        if not taken:
+            old.rename(new)
+        taken.append(Path(path))
+        with real(path, *a):
+            yield
+    monkeypatch.setattr(tc, "file_lock", lock)
+    r = client.post("/v1/days/2026-12-18/notes", json={"text": "三言", "at": "2026-12-18T11:00:00+09:00"})
+    assert r.status_code == 201 and taken == [old, new]
+    assert "11:00 三言" in new.read_text(encoding="utf-8") and not old.exists()

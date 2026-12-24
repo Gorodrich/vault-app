@@ -160,7 +160,7 @@ def vault_dir(tmp_path: Path) -> Path:
         "30_調査/2026/2026-12-10_試験の相談.md": RESEARCH,
         "90_システム/タグ辞書.md": TAG_DICT,
         "90_システム/テンプレート/日次ノート.md": TEMPLATE,
-        "10_メモ/日記/2026/2026-12-18.md": NOTE_1218,
+        "10_メモ/日記/2026/12/2026-12-18.md": NOTE_1218,
     }
     for rel, text in files.items():
         p = root / rel
