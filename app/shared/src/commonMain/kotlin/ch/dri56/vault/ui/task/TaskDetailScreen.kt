@@ -215,7 +215,7 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
             t.wait?.let { w ->
                 GroupCard { IconLine(AppIcons.Schedule, "${shortDate(w.since, vm.today)} から待ち", w.what) }
             }
-            val memo = remember(t.body, t.title) { taskMemo(t.body, t.title) }
+            val memo = remember(t.body, t.title, t.links) { taskMemo(t.body, t.title, t.links) }
             MemoCard(memo)
             vm.block?.let { b -> BlockCard(b, enabled = !vm.busy, onRemove = vm::removeBlock) }
             if (t.links.isNotEmpty()) GroupCard {
@@ -436,7 +436,7 @@ private fun MemoCard(memo: TaskMemo) {
         SelectionContainer {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CardTitle(if (memo.steps.isEmpty()) "メモ" else if (memo.lead.isEmpty()) "手順" else "メモ・手順")
-                memo.lead.forEach { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                memo.lead.forEach { Text(codeText(it), style = MaterialTheme.typography.bodyLarge) }
                 memo.steps.forEachIndexed { i, step ->
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Surface(
@@ -448,7 +448,7 @@ private fun MemoCard(memo: TaskMemo) {
                                 Text("${i + 1}", style = MaterialTheme.typography.labelMedium)
                             }
                         }
-                        Text(step, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        Text(codeText(step), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     }
                 }
             }

@@ -2,6 +2,7 @@ package ch.dri56.vault
 
 import ch.dri56.vault.ui.task.LedgerNote
 import ch.dri56.vault.ui.task.TaskMemo
+import ch.dri56.vault.ui.task.codeText
 import ch.dri56.vault.ui.task.taskMemo
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -93,5 +94,25 @@ class TaskMemoTest {
         assertEquals(listOf("学生証の画像", "資格の証明書"), e.steps)
         assertEquals(listOf("郵送でもよい"), e.lead)
         assertEquals("延期→2026-12-25", e.notes.single().label)
+    }
+
+    /** 関連するノートの欄に出る名前は、補足の終わりに並べただけなら繰り返さない */
+    @Test
+    fun linksAreNotRepeated() {
+        val links = listOf("手順のノート", "別のノート")
+        fun lead(body: String) = taskMemo(body, "再起動する", links).lead
+        assertEquals(listOf("`restart a`。夜に。"), lead("再起動する（`restart a`。夜に。手順のノート）"))
+        assertEquals(listOf("夜に。"), lead("再起動する\n夜に。手順のノート、別のノート"))
+        assertEquals(emptyList(), lead("再起動する\n手順のノート・別のノート"))
+        assertEquals(listOf("詳しくは手順のノート"), lead("再起動する\n詳しくは手順のノート"))
+        assertEquals(listOf("手順のノートを見る"), lead("再起動する\n手順のノートを見る"))
+    }
+
+    @Test
+    fun codeMarksAreRemoved() {
+        val t = codeText("夜に `restart a` と `b` を打つ")
+        assertEquals("夜に restart a と b を打つ", t.text)
+        assertEquals(listOf("restart a", "b"), t.spanStyles.map { t.text.substring(it.start, it.end) })
+        assertEquals("閉じていない ` はそのまま", codeText("閉じていない ` はそのまま").text)
     }
 }

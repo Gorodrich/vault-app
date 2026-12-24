@@ -87,6 +87,7 @@ import ch.dri56.vault.ui.parts.isOverdue
 import ch.dri56.vault.ui.parts.shortDate
 import ch.dri56.vault.ui.task.DuePickerDialog
 import ch.dri56.vault.ui.task.ReasonDialog
+import ch.dri56.vault.ui.task.codeText
 import ch.dri56.vault.ui.task.taskMemo
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.card
@@ -490,7 +491,7 @@ private fun TaskCard(card: TriageCard, today: LocalDate, modifier: Modifier = Mo
                 t.candidate?.let { AiNote("完了候補", it.reason) }
                 val memo = remember(t.body, t.title) { taskMemo(t.body, t.title) }
                 (memo.lead + memo.steps.mapIndexed { i, s -> "${i + 1}. $s" }).takeIf { it.isNotEmpty() }?.let {
-                    Text(it.joinToString("\n"), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
+                    Text(codeText(it.joinToString("\n")), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
                 }
             }
             HorizontalDivider(color = colors.outlineVariant)

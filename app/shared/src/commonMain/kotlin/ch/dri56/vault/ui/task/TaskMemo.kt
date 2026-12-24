@@ -1,5 +1,11 @@
 package ch.dri56.vault.ui.task
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
+
 /**
  * 台帳の注記。task_cards.py が付ける （本人・済 2026-12-22: 理由）・（本人・候補却下 2026-12-22〈根拠: …〉）と、
  * 印や自動の完了を残した （待ち 2026-12-22: …）・（自動完了 2026-12-22: …）の形。
@@ -20,7 +26,8 @@ private const val CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰
 /** 丸数字の直後にこれが来たら、手順の頭ではなく「①〜④」「①②が入ったら」のような参照 */
 private const val REFERENCE_NEXT = "$CIRCLED〜～~、・と-"
 
-internal fun taskMemo(body: String, title: String): TaskMemo {
+/** [links] は別の欄（関連するノート）に出すノートの名前。補足の終わりに並べただけのものは、補足から省く */
+internal fun taskMemo(body: String, title: String, links: List<String> = emptyList()): TaskMemo {
     val notes = NOTE.findAll(body).map { m ->
         val (byUser, mark, date, time, reason) = m.destructured
         LedgerNote(byUser.ifEmpty { mark }, date, reason.trim(), time.ifEmpty { null })
@@ -42,7 +49,31 @@ internal fun taskMemo(body: String, title: String): TaskMemo {
     val steps = parts.map { it.first().trim() }
     // 台帳の字下げの行（構築方針 決定事項46）は改行でつながって来るので、1行ずつに分ける
     val lead = (rest.lines() + parts.flatMap { it.drop(1) }).map { it.trim() }.filter { it.isNotEmpty() }.flatMap(::splitParens)
+        .map { dropLinks(it, links) }.filter { it.isNotEmpty() }
     return TaskMemo(lead, steps, notes)
+}
+
+/** 「文。ノート名、ノート名」の終わりのノート名を省く。「〜は ノート名」のように文の中で使っているものは残す */
+private fun dropLinks(text: String, links: List<String>): String {
+    var s = text
+    while (true) {
+        val link = links.filter { it.isNotEmpty() && s.endsWith(it) }.maxByOrNull { it.length } ?: return text
+        s = s.removeSuffix(link).trimEnd(' ', '、', '・')
+        if (s.isEmpty() || s.endsWith("。")) return s
+    }
+}
+
+private val CODE = Regex("`([^`\n]+)`")
+
+/** `コマンド` を、記号を外して等幅の字にする */
+internal fun codeText(text: String): AnnotatedString = buildAnnotatedString {
+    var at = 0
+    for (m in CODE.findAll(text)) {
+        append(text.substring(at, m.range.first))
+        withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(m.groupValues[1]) }
+        at = m.range.last + 1
+    }
+    append(text.substring(at))
 }
 
 /** 「（A）（B）」だけでできた文は、かっこを外して1つずつに。ほかの文が混ざっていればそのまま */
