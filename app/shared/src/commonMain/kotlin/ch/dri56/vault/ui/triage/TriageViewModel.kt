@@ -7,12 +7,17 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ch.dri56.vault.data.DayClock
+import ch.dri56.vault.data.JST
+import ch.dri56.vault.data.activityDay
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.Card
 import ch.dri56.vault.data.api.DaySummary
 import ch.dri56.vault.data.api.Habits
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.data.calendar.CalEvent
+import ch.dri56.vault.data.calendar.CalResult
+import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.data.api.DiaryDraft
@@ -23,6 +28,9 @@ import kotlinx.coroutines.launch
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -35,7 +43,7 @@ enum class Swipe(val label: String, val nightLabel: String) {
 
 /**
  * 振り分けの流れ（要件 2）。
- * - 朝: 要約 → カード → 待ちの一覧 → 終わり。WaitingOnly は今日タブの「待ち N」から開いたとき
+ * - 朝: 要約（件数と予定）→ カード → 待ちの一覧 → 終わり（結果を踏まえた今日の提案。要件 4.53）。WaitingOnly は今日タブの「待ち N」から開いたとき
  * - 夜: やり残しのカード → 習慣の値（まだ入っていないものだけ）→ 日記の下書き → 終わり（就寝）
  */
 enum class Step { Loading, Summary, Cards, Waiting, Habits, Draft, End }
@@ -51,6 +59,7 @@ class TriageViewModel(
     /** true なら夜の締め */
     val night: Boolean = false,
     private val days: DayClock,
+    private val calendar: VaultCalendar,
 ) : ViewModel() {
     /** 振り分ける活動日（読み込みのときに API に聞く。寝るまでは日付をまたいでも前日） */
     var day: LocalDate by mutableStateOf(days.today())
@@ -154,6 +163,17 @@ class TriageViewModel(
                 step = if (deck.isEmpty()) afterCards() else Step.Cards
             } else {
                 step = if (waitingOnly) Step.Waiting else Step.Summary
+                seen.clear(); seen += deck.map { it.task.id }; seen += waiting.map { it.id }
+                if (!waitingOnly) {
+                    launch { events = (calendar.day(day).events as? CalResult.Ok)?.value.orEmpty() }
+                    (api.todayDraft(day) as? ApiResult.Ok)?.let { r ->
+                        // 読んでいる間に頼んだもの（requestProposal）を、古い結果で上書きしない
+                        if (proposal == null && r.value.req != null) {
+                            proposal = r.value
+                            if (r.value.working) followProposal()
+                        }
+                    }
+                }
             }
         }
     }
@@ -252,7 +272,10 @@ class TriageViewModel(
 
     /** 夜の終わり。sleep なら「就寝」の一言を足す（diary の「就寝 〜」の項目。時計の記録のほうが優先される） */
     fun finishNight(sleep: Boolean, onDone: () -> Unit) {
-        if (sleep) enqueue(Op.Note(day, "就寝"))
+        if (sleep) {
+            enqueue(Op.Note(day, "就寝"))
+            enqueue(Op.Sleep(day))
+        }
         enqueue(Op.TriageDone(day, "night"))
         onDone()
     }
@@ -358,8 +381,75 @@ class TriageViewModel(
 
     /** 待ちの一覧の「OK」。朝の流れなら終えた印を送る */
     fun finishWaiting() {
-        if (!waitingOnly) enqueue(Op.TriageDone(day, "morning"))
+        if (!waitingOnly) {
+            val first = summary?.morningDone != true
+            enqueue(Op.TriageDone(day, "morning"))
+            summary = summary?.copy(morningDone = true)
+            // 初めて終えたときだけ自動で頼む。後から足した分は「作り直す」で頼む
+            if (first && canPropose) requestProposal(redo = false)
+        }
         step = Step.End
+    }
+
+    // ---------- 朝: 今日の提案（/today。要件 4.53） ----------
+    // 振り分けを終えてから頼む。routine_bot が plan・hold を踏まえて日次ノートの「## 自動」欄（summary の auto）に書く
+
+    /** 今日の予定（要約に出す） */
+    var events by mutableStateOf<List<CalEvent>>(emptyList())
+        private set
+    /** その日の最後の頼みと結果。頼んでいなければ null */
+    var proposal by mutableStateOf<DiaryDraft?>(null)
+        private set
+    var proposalNotPickedUp by mutableStateOf(false)
+        private set
+    private var proposalPoller: Job? = null
+    /** 開いたときにあったカードと待ち（提案を作る間に増えたものを見分ける） */
+    private val seen = mutableSetOf<String>()
+    /** 提案を作る間に増えたカード（前夜のメールなどから足されたタスク） */
+    val added = mutableStateListOf<Card>()
+
+    val canPropose: Boolean get() = canPropose(day, Clock.System.now())
+
+    fun requestProposal(redo: Boolean) {
+        val op = Op.TodayDraft(day, redo)
+        proposal = DiaryDraft(req = op.key, status = "sent", requestedAt = op.at.toString())
+        enqueue(op)
+        followProposal()
+    }
+
+    private fun followProposal() {
+        proposalPoller?.cancel()
+        proposalPoller = viewModelScope.launch {
+            var waited = 0
+            proposalNotPickedUp = false
+            while (proposal?.working == true) {
+                delay(5_000)
+                waited += 5
+                proposalNotPickedUp = proposal?.status == "sent" && waited >= 120
+                (api.todayDraft(day) as? ApiResult.Ok)?.let { if (it.value.req == proposal?.req) proposal = it.value }
+            }
+            proposalNotPickedUp = false
+            if (proposal?.status != "done") return@launch
+            (api.daySummary(day) as? ApiResult.Ok)?.let { summary = it.value }
+            (api.cards(day, "morning") as? ApiResult.Ok)?.let { r ->
+                val new = r.value.cards.filter { it.task.id !in seen }
+                seen += new.map { it.task.id }
+                if (step == Step.Summary) {
+                    deck += new
+                    cardTotal += new.size
+                } else {
+                    added += new
+                }
+            }
+        }
+    }
+
+    /** 終わりの画面から、増えたカードの振り分けへ */
+    fun sortAdded() {
+        deck += added
+        cardTotal += added.size
+        added.clear()
+        step = Step.Cards
     }
 
     private fun enqueuePlan() {
@@ -390,6 +480,10 @@ class TriageViewModel(
         }
     }
 }
+
+/** 朝の提案を頼めるか: /today は暦の今日の分しか作れないので、その日の朝4時から24時まで（API と同じ） */
+internal fun canPropose(day: LocalDate, now: Instant): Boolean =
+    day == activityDay(now) && day == now.toLocalDateTime(JST).date
 
 /** 夜の締めで聞く習慣の値: まだ入っていないもの（要件 2 の日記タブ）。起床・就寝・睡眠は自動で入るので聞かない */
 internal fun missingHabits(h: Habits): List<String> = buildList {

@@ -2,6 +2,7 @@ package ch.dri56.vault
 
 import ch.dri56.vault.data.DayClock
 import ch.dri56.vault.data.activityDay
+import ch.dri56.vault.ui.triage.canPropose
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
@@ -55,5 +56,26 @@ class ActivityDayTest {
         assertEquals(LocalDate(2026, 12, 20), clock.today(t0 + 3.hours))       // 3時間たったら4時の決め方に戻る
         answer = LocalDate(2026, 12, 20)                                       // 朝の処理が済んだ
         assertEquals(LocalDate(2026, 12, 20), now { clock.refresh { t0 + 4.hours } })
+    }
+
+    @Test
+    fun invalidateAsksAgainAfterWake() {
+        val t0 = Instant.parse("2026-12-19T22:00:00Z")   // 12-20 07:00 JST
+        var answer = LocalDate(2026, 12, 19)
+        val clock = DayClock { answer }
+        assertEquals(LocalDate(2026, 12, 19), now { clock.refresh { t0 } })
+        answer = LocalDate(2026, 12, 20)                  // 起床を送った
+        assertEquals(LocalDate(2026, 12, 19), now { clock.refresh { t0 } })
+        clock.invalidate()
+        assertEquals(LocalDate(2026, 12, 20), now { clock.refresh { t0 } })
+    }
+
+    @Test
+    fun proposalOnlyOnTheSameCalendarDay() {
+        val day = LocalDate(2026, 12, 20)
+        assertEquals(true, canPropose(day, Instant.parse("2026-12-19T19:00:00Z")))    // 04:00
+        assertEquals(false, canPropose(day, Instant.parse("2026-12-19T18:59:00Z")))   // 03:59
+        assertEquals(true, canPropose(day, Instant.parse("2026-12-20T14:59:00Z")))    // 23:59
+        assertEquals(false, canPropose(day, Instant.parse("2026-12-20T15:00:00Z")))   // 翌日 0:00（活動日はまだ同じ）
     }
 }

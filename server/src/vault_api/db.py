@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS diary_drafts (
     day TEXT NOT NULL,
     at TEXT NOT NULL
 );
+-- 朝の提案（/today）の頼み。形は diary_drafts と同じ（4.53）
+CREATE TABLE IF NOT EXISTS today_drafts (
+    req TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    at TEXT NOT NULL
+);
 -- 相談の会話（requirements 2節の相談タブ・3.2）。中身の記録は Vault の決まり（ask スキル）で Claude が作る
 CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY,
@@ -196,6 +202,14 @@ class Db:
 
     def last_diary_draft(self, day: str) -> dict | None:
         rows = self._exec("SELECT req, day, at FROM diary_drafts WHERE day = ? ORDER BY at DESC, rowid DESC LIMIT 1", (day,))
+        return {"req": rows[0][0], "day": rows[0][1], "at": rows[0][2]} if rows else None
+
+    # ---------- 朝の提案の頼み ----------
+    def add_today_draft(self, req: str, day: str, at: str) -> None:
+        self._exec("INSERT OR IGNORE INTO today_drafts VALUES (?, ?, ?)", (req, day, at))
+
+    def last_today_draft(self, day: str) -> dict | None:
+        rows = self._exec("SELECT req, day, at FROM today_drafts WHERE day = ? ORDER BY at DESC, rowid DESC LIMIT 1", (day,))
         return {"req": rows[0][0], "day": rows[0][1], "at": rows[0][2]} if rows else None
 
     # ---------- 相談 ----------

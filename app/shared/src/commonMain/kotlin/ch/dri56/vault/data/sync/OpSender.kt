@@ -1,5 +1,6 @@
 package ch.dri56.vault.data.sync
 
+import ch.dri56.vault.data.JST
 import ch.dri56.vault.data.api.ActionBody
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DraftBody
@@ -9,6 +10,7 @@ import ch.dri56.vault.data.api.NoteDeleteBody
 import ch.dri56.vault.data.api.NoteEditBody
 import ch.dri56.vault.data.api.PlanBody
 import ch.dri56.vault.data.api.TaskView
+import ch.dri56.vault.data.api.TodayDraftBody
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.api.WaitBody
 import ch.dri56.vault.data.db.OutboxDao
@@ -24,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -61,6 +64,14 @@ sealed class Op(val label: String) {
      * （送り直しでも同じ頼み）。頼みはその日の「締め済み」の印にもなる（Bot が振り返りの DM を出さない）
      */
     class DiaryDraft(val day: LocalDate) : Op("$day の日記の下書きを頼む")
+    /** 起床（要件 4.53）。API の活動日を、押した日に切り替える。朝の提案はまだ作らない */
+    class Wake : Op("起床") {
+        val day: LocalDate = at.toLocalDateTime(JST).date
+    }
+    /** 就寝の時刻を routine_bot に伝える（仮の睡眠時間に使う）。日記の「就寝」の一言は別に足す */
+    class Sleep(val day: LocalDate) : Op("就寝の時刻")
+    /** 朝の提案（/today）を頼む。plan と振り分けを終えた印より後に送る（その結果を踏まえて作るため）。key が頼みの req */
+    class TodayDraft(val day: LocalDate, val redo: Boolean) : Op("今日の提案を頼む")
     /** 一言を日次ノートの「## 手動」欄に足す（day は書いた時点の活動日） */
     class Note(val day: LocalDate, val text: String) : Op("一言「${text.lineSequence().first().take(20)}」")
     /**
@@ -96,6 +107,9 @@ private fun Op.toEntry(seq: Long): OutboxEntry {
             Triple("DELETE", "/v1/tasks/${task.id}/candidate" + (reason?.let { "?reason=" + it.encodeURLQueryComponent() } ?: ""), null)
         is Op.TriageDone -> Triple("PUT", "/v1/days/$day/triage/$kind", null)
         is Op.DiaryDraft -> Triple("POST", "/v1/days/$day/diary-draft", json.encodeToString(DraftBody(at)))
+        is Op.Wake -> Triple("POST", "/v1/days/$day/wake", json.encodeToString(DraftBody(at)))
+        is Op.Sleep -> Triple("POST", "/v1/days/$day/sleep", json.encodeToString(DraftBody(at)))
+        is Op.TodayDraft -> Triple("POST", "/v1/days/$day/today-draft", json.encodeToString(TodayDraftBody(at, redo)))
         is Op.Note -> Triple("POST", "/v1/days/$day/notes", json.encodeToString(NoteBody(text, at)))
         is Op.EditNote ->
             if (text == null) Triple("DELETE", "/v1/days/$day/notes/$index", json.encodeToString(NoteDeleteBody(raw)))

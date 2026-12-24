@@ -82,6 +82,7 @@ import ch.dri56.vault.ui.noteBody
 import ch.dri56.vault.ui.parts.Choice
 import ch.dri56.vault.ui.parts.GroupCard
 import ch.dri56.vault.ui.parts.IconText
+import ch.dri56.vault.data.calendar.CalEvent
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.parts.isOverdue
 import ch.dri56.vault.ui.parts.shortDate
@@ -105,7 +106,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /** 朝の振り分け・夜の締め（全画面）。waitingOnly なら待ちの一覧だけ。主のボタンは、どの段でもいちばん下に置く */
 @Composable
 fun TriageScreen(container: AppContainer, waitingOnly: Boolean, night: Boolean, onOpenTask: (String) -> Unit, onClose: () -> Unit) {
-    val vm = viewModel(key = "triage-$waitingOnly-$night") { TriageViewModel(container.api, container.sender, waitingOnly, night, container.days) }
+    val vm = viewModel(key = "triage-$waitingOnly-$night") { TriageViewModel(container.api, container.sender, waitingOnly, night, container.days, container.calendar) }
     val pending by container.sender.pendingCount.collectAsState(initial = 0)
     Column(Modifier.fillMaxSize().imePadding()) {
         Header(vm, onClose)
@@ -246,7 +247,80 @@ private fun SummaryStep(vm: TriageViewModel) {
             Text("今日すでに振り分けたもの: 今日やる ${s.plan.size}・保留 ${s.hold.size}", style = MaterialTheme.typography.bodyMedium)
         }
         val auto = noteBody(s.auto)
+        if (auto.isEmpty() && vm.events.isNotEmpty()) EventsCard(vm.events)   // 提案ができた後は、その中に予定がある
         if (auto.isNotEmpty()) GroupCard { Box(Modifier.padding(16.dp)) { MarkdownText(auto) } }
+        ProposalCard(vm, summaryWhenDone = false)
+    }
+}
+
+/** 振り分けの前に見る今日の予定（時刻の順） */
+@Composable
+private fun EventsCard(events: List<CalEvent>) {
+    val colors = MaterialTheme.colorScheme
+    GroupCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("今日の予定", style = MaterialTheme.typography.titleSmall)
+            events.sortedWith(compareBy({ !it.allDay }, { it.start })).forEach { e ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        if (e.allDay) "終日" else e.start?.let { "${it.hour}:${it.minute.toString().padStart(2, '0')}" } ?: "",
+                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.widthIn(min = 44.dp),
+                    )
+                    Text(e.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 今日の提案（要件 4.53）: 作っている途中・失敗・できた。全文は要約の画面の「## 自動」欄に出るので、
+ * 終わりの画面（[summaryWhenDone]）では要点だけを出す
+ */
+@Composable
+private fun ProposalCard(vm: TriageViewModel, summaryWhenDone: Boolean) {
+    val p = vm.proposal
+    val colors = MaterialTheme.colorScheme
+    if (p == null) {
+        if (vm.summary?.morningDone == true && vm.canPropose) {
+            OutlinedButton(onClick = { vm.requestProposal(redo = true) }, modifier = Modifier.fillMaxWidth()) { Text("振り分けを踏まえて提案を作る") }
+        }
+        return
+    }
+    when {
+        p.working -> GroupCard {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    when (p.status) {
+                        "running" -> "Claude が今日の提案を作っています"
+                        "queued" -> "順番を待っています（ほかの Claude の作業の後）"
+                        else -> "今日の提案を頼んでいます…"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                LinearProgressIndicator(trackColor = colors.secondaryContainer, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
+                Text("閉じても裏で続く。できたら今日タブの「朝 済・提案」から読める", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                if (vm.proposalNotPickedUp) {
+                    Text("routine_bot がまだ受けていない。送信待ちのままか、obsidian の Bot が止まっているかもしれない", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        p.status == "error" -> GroupCard {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("今日の提案を作れなかった", style = MaterialTheme.typography.titleSmall, color = colors.error)
+                Text(p.summary.ifBlank { p.report }, style = MaterialTheme.typography.bodyMedium)
+                if (vm.canPropose) OutlinedButton(onClick = { vm.requestProposal(redo = true) }) { Text("もう一度頼む") }
+            }
+        }
+        else -> {
+            if (summaryWhenDone) GroupCard {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("今日の提案", style = MaterialTheme.typography.titleSmall, color = colors.primary)
+                    MarkdownText(p.summary.ifBlank { p.report }.trim())
+                }
+            }
+            if (vm.canPropose) TextButton(onClick = { vm.requestProposal(redo = true) }) { Text("今の振り分けで提案を作り直す") }
+        }
     }
 }
 
@@ -649,11 +723,17 @@ private fun EndBody(icon: ImageVector, title: String, pending: Int, onRetry: () 
 
 @Composable
 private fun EndStep(vm: TriageViewModel, pending: Int, onRetry: () -> Unit, onClose: () -> Unit) {
-    StepLayout(bottom = { MainButton("今日へ戻る", onClose) }) {
+    StepLayout(bottom = {
+        if (vm.added.isNotEmpty()) OutlinedButton(onClick = vm::sortAdded, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("仕分けの後に増えた ${vm.added.size} 件を見る")
+        }
+        MainButton("今日へ戻る", onClose)
+    }) {
         EndBody(AppIcons.CheckCircle, "朝の振り分けが終わりました", pending, onRetry) {
             NumberTile("振り分けた", vm.sortedCount)
             NumberTile("今日やる", vm.planCount)
         }
+        ProposalCard(vm, summaryWhenDone = true)
     }
 }
 

@@ -235,6 +235,16 @@ class DraftBody(BaseModel):
     at: dt.datetime | None = None   # 頼んだ時刻（オフラインで操作したとき）。なければ受けた時刻
 
 
+def _bot_req(ctx: Ctx, request: Request) -> str:
+    """頼みの req。Idempotency-Key をそのまま使う（送り直しで2行にしない）。"""
+    if not ctx.bot.available:
+        raise HTTPException(503, "routine_bot の列の場所が決まっていない（VAULT_API_ROUTINE_DIR）")
+    req = request.headers.get("Idempotency-Key") or uuid.uuid4().hex
+    if not REQ_RE.match(req):
+        raise HTTPException(422, "Idempotency-Key の形が違う")
+    return req
+
+
 def _draft_json(ctx: Ctx, row: dict | None) -> dict:
     """頼みと Bot の結果。Bot がまだ列を読んでいなければ status は sent（Bot は30秒ごとに読む）。"""
     if row is None:
@@ -254,14 +264,10 @@ def _draft_json(ctx: Ctx, row: dict | None) -> dict:
 @router.post("/diary-draft")
 def post_diary_draft(day: dt.date, request: Request, body: DraftBody | None = None, ctx: Ctx = Depends(get_ctx)):
     """日記の下書きを頼む。Idempotency-Key を頼みの req にする（送り直しで2行にしない）。"""
-    if not ctx.bot.available:
-        raise HTTPException(503, "routine_bot の列の場所が決まっていない（VAULT_API_ROUTINE_DIR）")
+    req = _bot_req(ctx, request)
     at = ((body.at if body else None) or dt.datetime.now(JST)).astimezone(JST)
     if day > ctx.settings.current_day():
         raise HTTPException(422, "まだ来ていない日の日記は頼めない")
-    req = request.headers.get("Idempotency-Key") or uuid.uuid4().hex
-    if not REQ_RE.match(req):
-        raise HTTPException(422, "Idempotency-Key の形が違う")
 
     def run():
         iso = at.isoformat(timespec="seconds")
@@ -275,3 +281,64 @@ def post_diary_draft(day: dt.date, request: Request, body: DraftBody | None = No
 def get_diary_draft(day: dt.date, ctx: Ctx = Depends(get_ctx)):
     """その日の最後の頼みと、その結果。頼みがなければ req も status も null。"""
     return _draft_json(ctx, ctx.db.last_diary_draft(day.isoformat()))
+
+
+# ---------- 起床・就寝と、朝の提案（4.53） ----------
+# 起床は活動日を切り替えるだけ。朝の提案（/today）は、朝の振り分けを終えてから、その結果を踏まえて Bot が作る。
+
+@router.post("/wake")
+def post_wake(day: dt.date, request: Request, body: DraftBody | None = None, ctx: Ctx = Depends(get_ctx)):
+    """起床。day は at の日付。すぐに活動日を day に切り替え、Bot にも伝える。"""
+    req = _bot_req(ctx, request)
+    now = dt.datetime.now(JST)
+    at = ((body.at if body else None) or now).astimezone(JST)
+    if at.date() != day or at.hour < ctx.settings.day_start_hour:
+        raise HTTPException(422, "起床は、その日の朝4時から後の時刻だけ")
+    if day > ctx.settings.activity_day(now):
+        raise HTTPException(422, "まだ来ていない日の起床は記録できない")
+
+    def run():
+        ctx.bot.wake(day.isoformat(), req, at.isoformat(timespec="seconds"))
+        ctx.settings.set_wake(day, at)
+        return 202, {"today": ctx.settings.current_day().isoformat()}
+    return write_op(ctx, request, run, vault_lock=False)
+
+
+@router.post("/sleep")
+def post_sleep(day: dt.date, request: Request, body: DraftBody | None = None, ctx: Ctx = Depends(get_ctx)):
+    """就寝の時刻を Bot に伝える（仮の睡眠時間に使う）。手動欄の「就寝」の一言はアプリが別に足す。"""
+    req = _bot_req(ctx, request)
+    at = ((body.at if body else None) or dt.datetime.now(JST)).astimezone(JST)
+
+    def run():
+        ctx.bot.sleep(req, at.isoformat(timespec="seconds"))
+        return 202, {"date": day.isoformat()}
+    return write_op(ctx, request, run, vault_lock=False)
+
+
+class TodayDraftBody(DraftBody):
+    redo: bool = False   # 本人が「作り直す」を押した
+
+
+@router.post("/today-draft")
+def post_today_draft(day: dt.date, request: Request, body: TodayDraftBody | None = None, ctx: Ctx = Depends(get_ctx)):
+    """朝の提案（/today）を頼む。/today は暦の今日の分しか作れないので、その日の朝4時から24時までだけ受ける。"""
+    req = _bot_req(ctx, request)
+    now = dt.datetime.now(JST)
+    if day != now.date() or now.hour < ctx.settings.day_start_hour:
+        raise HTTPException(422, "朝の提案は、その日の朝4時から24時までだけ作れる")
+    at = ((body.at if body else None) or now).astimezone(JST)
+
+    def run():
+        iso = at.isoformat(timespec="seconds")
+        ctx.bot.today(day.isoformat(), req, iso, triaged=ctx.db.triage_done(day.isoformat(), "morning"),
+                      redo=bool(body and body.redo))
+        ctx.db.add_today_draft(req, day.isoformat(), iso)
+        return 202, _draft_json(ctx, {"req": req, "at": iso})
+    return write_op(ctx, request, run, vault_lock=False)
+
+
+@router.get("/today-draft")
+def get_today_draft(day: dt.date, ctx: Ctx = Depends(get_ctx)):
+    """その日の最後の頼みと、その結果。提案の全文は日次ノートの「## 自動」欄（GET /summary の auto）。"""
+    return _draft_json(ctx, ctx.db.last_today_draft(day.isoformat()))

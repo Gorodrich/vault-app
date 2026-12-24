@@ -40,6 +40,8 @@ def summary(day: dt.date, ctx: Ctx = Depends(get_ctx)):
         "plan_tasks": [view(by_id[i]) for i in plan if i in by_id],   # 「今日やる」の帯（未完了だけ）
         "morning_done": ctx.db.triage_done(day.isoformat(), "morning"),
         "night_done": ctx.db.triage_done(day.isoformat(), "night"),
+        "can_wake": day == ctx.settings.current_day() and ctx.settings.can_wake(),   # 起床のボタンを出すか（4.53）
+        "wake_unread": ctx.settings.wake_unread(),    # 起床が routine_bot に届いていないか
     }
 
 

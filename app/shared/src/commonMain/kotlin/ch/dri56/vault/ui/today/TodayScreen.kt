@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -158,7 +159,34 @@ class TodayViewModel(
     init {
         // 送信待ちが空になったら（振り分けの plan などが届いたら）読み直す
         viewModelScope.launch {
-            sender.pendingCount.distinctUntilChanged().drop(1).filter { it == 0 }.collect { refresh() }
+            sender.pendingCount.distinctUntilChanged().drop(1).filter { it == 0 }.collect {
+                days.invalidate()   // 送信待ちだった起床が届いて、活動日が変わったかもしれない
+                refresh()
+            }
+        }
+    }
+
+    /** 起床を送っている間（二度押しさせない） */
+    var waking by mutableStateOf(false)
+        private set
+
+    /** 起床を送る（要件 4.53）。届いたら活動日を聞き直し、[onDone] で朝の振り分けへ進む */
+    fun wake(onDone: () -> Unit) {
+        if (waking) return
+        waking = true
+        viewModelScope.launch {
+            val r = sender.submit(Op.Wake()).await()
+            waking = false
+            when (r) {
+                is ApiResult.Ok -> {
+                    days.invalidate()
+                    onDone()
+                }
+                is ApiResult.Failure -> noteMessage =
+                    if (r.retryable) "起床の時刻は送信待ちに入れた。つながったら今日に切り替わる" else "起床を送れなかった: ${r.message}"
+                ApiResult.NotConfigured -> noteMessage = "起床は送信待ちに入れた（設定で接続を入れると送る）"
+                is ApiResult.Conflict -> noteMessage = "起床を送れなかった: ${r.message}"
+            }
         }
     }
 
@@ -337,6 +365,7 @@ fun TodayScreen(
 ) {
     val vm = viewModel { TodayViewModel(container.api, container.sender, container.days, container.calendar, container.reminder) }
     var doneAsk by remember { mutableStateOf<TaskView?>(null) }
+    var wakeAsk by remember { mutableStateOf(false) }
     // 帯のつかむ印から引っ張っているタスクと、指の位置（画面の左上から）
     var dragTask by remember { mutableStateOf<TaskView?>(null) }
     var dragPos by remember { mutableStateOf(Offset.Zero) }
@@ -373,7 +402,11 @@ fun TodayScreen(
             IconButton(onClick = onOpenSettings) { Icon(AppIcons.Settings, contentDescription = "設定", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         OutboxLine(container)
-        SummaryLine(vm.summary, calendarText(vm.events), onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting, onOpenNight = onOpenNight)
+        SummaryLine(vm.summary, calendarText(vm.events), onRetry = vm::refresh, onOpenSettings = onOpenSettings, onOpenTriage = onOpenTriage, onOpenWaiting = onOpenWaiting, onOpenNight = onOpenNight,
+            waking = vm.waking,
+            // 夜の締めがまだなら、押し間違いで日が切り替わらないように確かめる
+            onWake = { nightDone -> if (nightDone) vm.wake(onOpenTriage) else wakeAsk = true },
+        )
         val canPlace = vm.blocks is CalResult.Ok
         val showTimeline = canPlace || vm.events is CalResult.Ok
         // 「今日やる」の帯（まだ時間に置いていないもの）。タイムラインがあれば2件分の高さに抑える
@@ -452,6 +485,13 @@ fun TodayScreen(
         }
     }
     }
+    if (wakeAsk) AlertDialog(
+        onDismissRequest = { wakeAsk = false },
+        title = { Text("起床を記録して今日を始める") },
+        text = { Text("${dayTitle(vm.day)}の夜の締めがまだ。起床を記録すると、その日の締めはアプリからできなくなる（日記は、書いた一言から朝の提案のときに作る）。") },
+        confirmButton = { TextButton(onClick = { wakeAsk = false; vm.wake(onOpenTriage) }) { Text("起床する") } },
+        dismissButton = { TextButton(onClick = { wakeAsk = false }) { Text("やめる") } },
+    )
     // 長押しの済みも、理由を聞いてから送る（Discord のボタンと同じ。要件 1節の課題）
     doneAsk?.let { t ->
         val approve = t.candidate != null
@@ -660,6 +700,8 @@ private fun SummaryLine(
     onOpenTriage: () -> Unit,
     onOpenWaiting: () -> Unit,
     onOpenNight: () -> Unit,
+    waking: Boolean,
+    onWake: (nightDone: Boolean) -> Unit,
 ) {
     when (state) {
         SummaryState.Loading -> Text("読み込み中…", style = MaterialTheme.typography.bodyMedium)
@@ -701,14 +743,24 @@ private fun SummaryLine(
                 // 朝の振り分けの入口。しなかった日は、済むまで色つきの帯で出し続ける。済んだ後も、残りのカードを見に入れる。
                 // 夜の締めの入口は、朝が済んでいなくても・昼でも開ける
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (state.summary.morningDone) {
-                        EntryChip("朝 済", AppIcons.Check, onOpenTriage)
+                    if (state.summary.canWake) {
+                        // 前の日のまま朝になった: 起床を送ると今日に切り替わり、そのまま振り分けに入る（要件 4.53）
+                        MorningBanner(
+                            if (waking) "今日に切り替えています…" else "起きて仕分けへ", "起床",
+                            { onWake(state.summary.nightDone) }, Modifier.weight(1f),
+                        )
+                    } else if (state.summary.morningDone) {
+                        EntryChip("朝 済・提案", AppIcons.Check, onOpenTriage)
                         Spacer(Modifier.weight(1f))
                     } else {
-                        MorningBanner(onOpenTriage, Modifier.weight(1f))
+                        MorningBanner("朝の振り分けがまだ", "始める", onOpenTriage, Modifier.weight(1f))
                     }
                     if (state.summary.nightDone) EntryChip("夜 済", AppIcons.Check, onOpenNight) else EntryChip("夜の締め", AppIcons.DarkMode, onOpenNight)
                 }
+                if (state.summary.wakeUnread) Text(
+                    "起床が routine_bot に届いていない。朝の提案が作られないかもしれない（obsidian の Bot を確かめる）",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                )
             }
         }
     }
@@ -730,15 +782,15 @@ private fun EntryChip(text: String, icon: ImageVector, onClick: () -> Unit) {
     }
 }
 
-/** 朝の振り分けがまだの日の帯。どこを押しても始まる */
+/** 朝の入口の帯（起床・振り分けがまだ）。どこを押しても始まる */
 @Composable
-private fun MorningBanner(onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun MorningBanner(text: String, button: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = modifier) {
         Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(AppIcons.Sunny, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(20.dp))
-            Text("朝の振り分けがまだ", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f).padding(end = 8.dp))
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
-                Text("始める", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+                Text(button, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
             }
         }
     }

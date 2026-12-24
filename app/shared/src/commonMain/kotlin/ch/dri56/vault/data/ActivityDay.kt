@@ -21,7 +21,7 @@ fun activityDay(now: Instant = Clock.System.now()): LocalDate =
 
 /**
  * 今の活動日。API の `GET /status` の today（routine_bot と同じ決め方: 寝るまでは日付をまたいでも前日で、
- * 朝の処理（起床ボタンか正午の自動実行）で切り替わる。2026-12-20）を覚えておき、聞けないときだけ4時で決める。
+ * 起床（アプリ・起床ボタン）か正午の自動実行で切り替わる。2026-12-20）を覚えておき、聞けないときだけ4時で決める。
  * 画面を開いたとき・戻ったときに [refresh] で聞き直し、書くときは [today] を使う。
  */
 class DayClock internal constructor(private val fetch: suspend () -> LocalDate?) {
@@ -43,6 +43,11 @@ class DayClock internal constructor(private val fetch: suspend () -> LocalDate?)
             fetch()?.let { known = it; knownAt = now() }
         }
         return today(now())
+    }
+
+    /** 次の [refresh] で必ず聞き直す（起床を送った後） */
+    fun invalidate() {
+        knownAt = null
     }
 
     companion object {

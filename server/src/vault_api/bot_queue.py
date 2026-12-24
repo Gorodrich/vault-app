@@ -6,6 +6,10 @@
   - diary: 夜の締めの日記の下書き。`{"kind":"diary","at","from":"app","day","req"}`。Bot が claude -p /diary を動かし、
     `<routine_dir>/results/<req>.json`（status: queued・running・done・error、day・started・finished・report・summary）に結果を書く。
     アプリからの diary の頼みは、その日の「締め済み」の印にもなる（Bot はその日の振り返りの DM と翌朝の催促を出さない）。
+  - wake: アプリの起床。Bot は wake_btn と morning_done（活動日の切り替え）だけを進め、/today はまだ動かさない。
+  - today: 朝の提案（/today）。朝の振り分けを終えたときと、本人が作り直すとき（redo）に頼む。結果は diary と同じ形。
+    triaged は、その日の朝の振り分けが済んでいるか（済んでいれば plan を主にして提案を作る）。
+  - sleep: アプリの就寝（sleep_btn。仮の睡眠時間に使う）。
   - organize: タスクの操作の理由。`{"kind":"organize","at","from":"app","action","id","reason","due"}`。
     Bot が受けた3分後に claude -p で関連の記録を整える。空の理由は足さない。
 - Windows（メインPCでの試験）には fcntl がないので、ロックなしで書く。
@@ -70,6 +74,15 @@ class BotQueue:
 
     def diary(self, day: str, req: str, at: str) -> None:
         self.push({"kind": "diary", "at": at, "day": day, "req": req})
+
+    def wake(self, day: str, req: str, at: str) -> None:
+        self.push({"kind": "wake", "at": at, "day": day, "req": req})
+
+    def today(self, day: str, req: str, at: str, triaged: bool, redo: bool) -> None:
+        self.push({"kind": "today", "at": at, "day": day, "req": req, "triaged": triaged, "redo": redo})
+
+    def sleep(self, req: str, at: str) -> None:
+        self.push({"kind": "sleep", "at": at, "req": req})
 
     def organize(self, action: str, task_id: str, reason: str | None, at: str, due: str | None = None) -> None:
         """理由が空なら何もしない（routine_bot の ORGANIZE_EMPTY=False に合わせる）。"""

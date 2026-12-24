@@ -25,6 +25,10 @@ data class DaySummary(
     @SerialName("plan_tasks") val planTasks: List<TaskView> = emptyList(),
     @SerialName("morning_done") val morningDone: Boolean = false,
     @SerialName("night_done") val nightDone: Boolean = false,
+    /** 起床を送れる（朝4時を過ぎたのに、活動日がまだ前日のまま） */
+    @SerialName("can_wake") val canWake: Boolean = false,
+    /** 起床が routine_bot に届いていない（5分たっても追いつかない） */
+    @SerialName("wake_unread") val wakeUnread: Boolean = false,
 )
 
 /** GET /v1/status の応答（routers/status.py） */
@@ -278,6 +282,10 @@ data class DiaryDraft(
 
 @Serializable
 internal data class DraftBody(val at: String)
+
+/** POST /v1/days/{date}/today-draft。redo は本人が「作り直す」を押したとき */
+@Serializable
+internal data class TodayDraftBody(val at: String, val redo: Boolean)
 
 /** PATCH /v1/days/{date}/notes/{index} */
 @Serializable

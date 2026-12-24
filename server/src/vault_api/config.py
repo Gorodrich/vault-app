@@ -17,6 +17,9 @@ def _flag(name: str, default: bool) -> bool:
     return v.strip().lower() in ("1", "true", "yes", "on")
 
 
+WAKE_UNREAD = dt.timedelta(minutes=5)
+
+
 @dataclass(frozen=True)
 class Settings:
     vault_dir: Path
@@ -57,6 +60,41 @@ class Settings:
         now = now or dt.datetime.now(JST)
         return (now.astimezone(JST) - dt.timedelta(hours=self.day_start_hour)).date()
 
+    @property
+    def wake_file(self) -> Path:
+        """アプリから受けた最後の起床（day・at・received）。routine_bot が列を読むまでの間も、新しい活動日を返すため（4.53）"""
+        return self.state_dir / "wake.json"
+
+    def wake(self) -> dict | None:
+        try:
+            d = json.loads(self.wake_file.read_text(encoding="utf-8"))
+            return {"day": dt.date.fromisoformat(d["day"]), "at": d["at"], "received": dt.datetime.fromisoformat(d["received"])}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def set_wake(self, day: dt.date, at: dt.datetime) -> None:
+        """同じ日・前の日の起床で上書きしない（最初の起床を残す）。"""
+        old = self.wake()
+        if old and old["day"] >= day:
+            return
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.wake_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"day": day.isoformat(), "at": at.isoformat(timespec="seconds"),
+                                   "received": dt.datetime.now(JST).isoformat(timespec="seconds")}), encoding="utf-8")
+        tmp.replace(self.wake_file)
+
+    def can_wake(self, now: dt.datetime | None = None) -> bool:
+        """起床を受けられるか: 朝4時を過ぎていて、活動日がまだ前日のまま。"""
+        return self.current_day(now) < self.activity_day(now)
+
+    def wake_unread(self, now: dt.datetime | None = None) -> bool:
+        """受けた起床に routine_bot が WAKE_UNREAD 以上追いついていない（Bot が止まっているかもしれない）。"""
+        w = self.wake()
+        if w is None or self.routine_state is None or w["day"] != self.current_day(now):
+            return False
+        done = self._morning_done()
+        return (done is None or done < w["day"]) and (now or dt.datetime.now(JST)) - w["received"] > WAKE_UNREAD
+
     def _morning_done(self) -> dt.date | None:
         if self.routine_state is None:
             return None
@@ -68,11 +106,12 @@ class Settings:
 
     def current_day(self, now: dt.datetime | None = None) -> dt.date:
         """今の活動日。routine_bot の current_day と同じ: 寝るまでは日付をまたいでも前日で、朝の処理（起床ボタンか
-        正午の自動実行）が済んだら切り替わる。済んだ日が30時間より前、または状態が読めなければ4時で決める。
+        正午の自動実行、アプリの起床）が済んだら切り替わる。済んだ日が30時間より前、または状態が読めなければ4時で決める。
         now が過去で、そのあとに朝の処理が済んでいる（済んだ日が4時の決め方より後）ときも4時で決める。"""
         now = (now or dt.datetime.now(JST)).astimezone(JST)
         base = self.activity_day(now)
-        done = self._morning_done()
+        w = self.wake()
+        done = max((d for d in (self._morning_done(), w and w["day"]) if d), default=None)
         if done is not None and (now - dt.timedelta(hours=30)).date() <= done < base:
             return done
         return base
