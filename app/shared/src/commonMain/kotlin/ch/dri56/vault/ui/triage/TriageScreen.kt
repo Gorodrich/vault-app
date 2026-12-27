@@ -82,6 +82,7 @@ import ch.dri56.vault.ui.noteBody
 import ch.dri56.vault.ui.parts.Choice
 import ch.dri56.vault.ui.parts.GroupCard
 import ch.dri56.vault.ui.parts.IconText
+import ch.dri56.vault.data.api.DiaryDraft
 import ch.dri56.vault.data.calendar.CalEvent
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.parts.isOverdue
@@ -273,6 +274,21 @@ private fun EventsCard(events: List<CalEvent>) {
     }
 }
 
+/** 時間割りをタイムラインに置いた結果（要件 4.54） */
+@Composable
+private fun PlacementNote(p: DiaryDraft) {
+    val r = p.placement
+    val style = MaterialTheme.typography.bodyMedium
+    when {
+        p.placementError != null -> Text("タイムラインにまだ置けていない（自動でやり直す）: ${p.placementError}", style = MaterialTheme.typography.bodySmall)
+        r == null || (r.placed == 0 && r.skipped.isEmpty()) -> Unit
+        else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (r.placed > 0) Text("${r.placed} 件をタイムラインに置いた。今日タブで動かせる", style = style)
+            r.skipped.forEach { Text("置けなかった: ${it.title}（${it.reason}）", style = style, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
 /**
  * 今日の提案（要件 4.53）: 作っている途中・失敗・できた。全文は要約の画面の「## 自動」欄に出るので、
  * 終わりの画面（[summaryWhenDone]）では要点だけを出す
@@ -319,6 +335,7 @@ private fun ProposalCard(vm: TriageViewModel, summaryWhenDone: Boolean) {
                     MarkdownText(p.summary.ifBlank { p.report }.trim())
                 }
             }
+            PlacementNote(p)
             if (vm.canPropose) TextButton(onClick = { vm.requestProposal(redo = true) }) { Text("今の振り分けで提案を作り直す") }
         }
     }

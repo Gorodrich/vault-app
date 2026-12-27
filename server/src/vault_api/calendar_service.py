@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import Callable
 
 from .config import JST, Settings
 from .db import Db
@@ -120,8 +121,9 @@ class CalendarService:
         self.lock = threading.RLock()   # ブロックの書き込みと、専用カレンダーを決めるところを1本にする
         self._list: tuple[float, list[dict]] | None = None
         self._synced: tuple | None = None    # 前に反映し終えた台帳の更新時刻
-        self._last_error: str | None = None
+        self._last_error: dict[str, str] = {}
         self.watch: asyncio.Task | None = None
+        self.auto: Callable[[], object] | None = None   # 朝の提案の時間割りを置く（autoplace.AutoPlacer.run）
 
     # ---------- カレンダー ----------
     def calendars(self, refresh: bool = False) -> list[dict]:
@@ -227,6 +229,10 @@ class CalendarService:
         return sorted(rows, key=lambda b: b["start"])
 
     # ---------- 書く（専用カレンダーだけ） ----------
+    @staticmethod
+    def event_id(key: str) -> str:
+        return hashlib.sha256(key.encode()).hexdigest()   # 使える文字は 0-9 と a-v
+
     def place(self, task, start: dt.datetime, end: dt.datetime, key: str | None) -> dict:
         """ブロックを置く。key（Idempotency-Key）から予定の ID を作るので、応答を受け損ねて送り直しても2つにならない。"""
         state = task.status if task.status in MARKS else None
@@ -237,7 +243,7 @@ class CalendarService:
         if not state:
             del body["colorId"]
         if key:
-            body["id"] = hashlib.sha256(key.encode()).hexdigest()   # 使える文字は 0-9 と a-v
+            body["id"] = self.event_id(key)
         own = self.own_id()
         try:
             e = self.google.call("POST", "calendars", own, "events", body=body)
@@ -310,17 +316,26 @@ class CalendarService:
 
     async def _loop(self) -> None:
         while True:
-            try:
-                n = await asyncio.to_thread(self.sync)
-                if n:
-                    log.info("ブロック %d 件を台帳の状態に合わせた", n)
-                self._last_error = None
-            except Exception as e:
-                # 1分ごとに同じことを書かない。Google の応答の中身は GoogleError の文だけ
-                if (text := f"{type(e).__name__}: {e}") != self._last_error:
-                    log.warning("済みをカレンダーに反映できない（次の回でやり直す）: %s", text)
-                    self._last_error = text
+            await self._turn("auto", "朝の提案の時間割りを置けない", self.auto)
+            n = await self._turn("sync", "済みをカレンダーに反映できない", self.sync)
+            if n:
+                log.info("ブロック %d 件を台帳の状態に合わせた", n)
             await asyncio.sleep(SYNC_SECONDS)
+
+    async def _turn(self, name: str, what: str, fn: Callable[[], object] | None):
+        """見回りの1つ。片方が失敗しても、もう片方は続ける。"""
+        if fn is None:
+            return None
+        try:
+            out = await asyncio.to_thread(fn)
+            self._last_error.pop(name, None)
+            return out
+        except Exception as e:
+            # 1分ごとに同じことを書かない。Google の応答の中身は GoogleError の文だけ
+            if (text := f"{type(e).__name__}: {e}") != self._last_error.get(name):
+                log.warning("%s（次の回でやり直す）: %s", what, text)
+                self._last_error[name] = text
+            return None
 
     def startup(self) -> None:
         self.watch = asyncio.get_running_loop().create_task(self._loop())

@@ -74,11 +74,21 @@ data class TaskView(
     val wait: WaitMark? = null,
     val candidate: Candidate? = null,
     @SerialName("unwait_candidate") val unwaitCandidate: Candidate? = null,
+    /** 所要時間（台帳の 〔所要 45分〕。Claude の見積もりか、本人の値） */
+    val estimate: Estimate? = null,
     val archived: Boolean = false,
     @SerialName("wait_days") val waitDays: Int? = null,
     /** GET /tasks/{id} だけに付く。アプリから済ませた時刻など（API の SQLite の記録） */
     val events: List<TaskEvent> = emptyList(),
 )
+
+/** user は本人が決めた値か（違えば Claude の見積もり。本人の値は Claude が上書きしない） */
+@Serializable
+data class Estimate(val minutes: Int, val user: Boolean = false)
+
+/** PUT /v1/tasks/{id}/estimate。null は外す */
+@Serializable
+internal data class EstimateBody(val minutes: Int?)
 
 /** kind は done・cancelled・reopen、at は ISO 8601 */
 @Serializable
@@ -275,10 +285,20 @@ data class DiaryDraft(
     val finished: String? = null,
     val summary: String = "",
     val report: String = "",
+    /** 朝の提案だけ: 時間割りをタイムラインに置いた結果（要件 4.54）。まだなら null */
+    val placement: Placement? = null,
+    @SerialName("placement_error") val placementError: String? = null,
 ) {
     /** まだ終わっていない（待って読み直す） */
     val working: Boolean get() = status in setOf("sent", "queued", "running")
 }
+
+/** placed は置いた数、skipped は空きがなくて置けなかったもの */
+@Serializable
+data class Placement(val placed: Int = 0, val skipped: List<SkippedBlock> = emptyList())
+
+@Serializable
+data class SkippedBlock(val id: String, val title: String = "", val reason: String = "")
 
 @Serializable
 internal data class DraftBody(val at: String)

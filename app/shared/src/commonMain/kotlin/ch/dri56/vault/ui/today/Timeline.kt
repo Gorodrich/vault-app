@@ -51,6 +51,7 @@ import kotlinx.datetime.atTime
 import kotlinx.datetime.daysUntil
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.minutes
 
@@ -76,6 +77,12 @@ internal fun timeAt(day: LocalDate, minute: Int): LocalDateTime =
     (day.atTime(LocalTime(DAY_START_HOUR, 0)).toInstant(JST) + minute.minutes).toLocalDateTime(JST)
 
 internal fun snap(minute: Int): Int = ((minute.toFloat() / SNAP).roundToInt() * SNAP).coerceIn(0, DAY_MINUTES)
+
+/**
+ * [from]（分）から [delta] 分だけ引っ張った先。刻みにそろえるのは、動かしたときだけ
+ * （Google カレンダーで決めた 10:05 のような時刻を、触れただけで変えないため）
+ */
+internal fun dragged(from: Int, delta: Int): Int = if (abs(delta) <= SNAP / 2) from else snap(from + delta)
 
 /** タイムラインに並べる1件（既存のカレンダーの予定か、専用カレンダーのブロック） */
 internal data class Slot(val start: Int, val end: Int, val event: CalEvent? = null, val block: Block? = null)
@@ -131,6 +138,7 @@ internal fun Timeline(
     closed: Map<String, String>,
     nowMinute: Int?,
     dropAt: Int?,
+    dropMinutes: Int,
     scroll: ScrollState,
     onTapBlock: (Block) -> Unit,
     onLongBlock: (Block) -> Unit,
@@ -189,7 +197,7 @@ internal fun Timeline(
                 }
                 dropAt?.let { m ->
                     Box(
-                        Modifier.offset(y = y(m)).fillMaxWidth().height(y(DEFAULT_BLOCK_MINUTES))
+                        Modifier.offset(y = y(m)).fillMaxWidth().height(y(maxOf(dropMinutes, SNAP)))
                             .clip(BLOCK_SHAPE)
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.TopStart,
@@ -228,9 +236,12 @@ private fun BlockView(
     // 左のつかむ印を引っ張っている間のずれ（px）。長さはそのままで、始まりごと動かす
     var moveDrag by remember(b.eventId, start) { mutableFloatStateOf(0f) }
     val length = end - start
-    val shownStart = snap(start + (moveDrag / pxPerMinute).roundToInt()).coerceIn(0, DAY_MINUTES - maxOf(length, SNAP))
-    val shownEnd = if (moveDrag != 0f) shownStart + length else snap(end + (drag / pxPerMinute).roundToInt()).coerceAtLeast(start + SNAP)
-    val height = HOUR_HEIGHT * ((shownEnd - shownStart) / 60f)
+    fun moved() = dragged(start, (moveDrag / pxPerMinute).roundToInt()).coerceIn(0, maxOf(DAY_MINUTES - length, 0))
+    fun resized() = dragged(end, (drag / pxPerMinute).roundToInt()).let { if (it == end) end else it.coerceAtLeast(start + SNAP) }
+    // 時刻は実際のまま出す。引っ張っている間だけ刻みにそろえる
+    val shownStart = moved()
+    val shownEnd = if (moveDrag != 0f) shownStart + length else resized()
+    val height = HOUR_HEIGHT * (maxOf(shownEnd - shownStart, SNAP) / 60f)   // 短すぎるものも見える高さにする
     Box(
         Modifier.offset(x = x, y = HOUR_HEIGHT * (shownStart / 60f)).width(w - 2.dp).height(height - 1.dp)
             .alpha(if (done) 0.4f else 1f)
@@ -245,7 +256,7 @@ private fun BlockView(
                     .pointerInput(b.eventId, start) {
                         detectVerticalDragGestures(
                             onDragEnd = {
-                                val newStart = snap(start + (moveDrag / pxPerMinute).roundToInt()).coerceIn(0, DAY_MINUTES - maxOf(length, SNAP))
+                                val newStart = moved()
                                 if (newStart != start) onMove(b, newStart) else moveDrag = 0f
                             },
                             onDragCancel = { moveDrag = 0f },
@@ -270,8 +281,9 @@ private fun BlockView(
         ) {
             Row {
                 if (closed == "done") Icon(AppIcons.Check, contentDescription = "済み", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(end = 4.dp).size(16.dp))
+                val exact = shownEnd - shownStart < 45 && moveDrag == 0f && shownStart % SNAP != 0
                 Text(
-                    b.title,
+                    if (exact) "${hhmm(shownStart)} ${b.title}" else b.title,   // 短くて時刻の行がないとき、目盛りから読めない時刻だけ添える
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                     textDecoration = if (closed == "cancelled") TextDecoration.LineThrough else null,
@@ -287,11 +299,11 @@ private fun BlockView(
         // 下の端: 上下に引っ張って長さを変える
         if (!done) {
             Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(14.dp)
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(minOf(14.dp, height / 3))   // 短いブロックでも、押して詳細を開けるように
                     .pointerInput(b.eventId, end) {
                         detectVerticalDragGestures(
                             onDragEnd = {
-                                val newEnd = snap(end + (drag / pxPerMinute).roundToInt()).coerceAtLeast(start + SNAP)
+                                val newEnd = resized()
                                 if (newEnd != end) onResize(b, newEnd) else drag = 0f
                             },
                             onDragCancel = { drag = 0f },

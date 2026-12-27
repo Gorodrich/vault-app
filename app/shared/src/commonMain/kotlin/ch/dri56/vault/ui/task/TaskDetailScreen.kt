@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -60,6 +61,7 @@ import ch.dri56.vault.data.calendar.CalResult
 import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
+import ch.dri56.vault.data.sync.durationText
 import ch.dri56.vault.ui.chat.shortTime
 import ch.dri56.vault.ui.parts.BackTopBar
 import ch.dri56.vault.ui.parts.FactChip
@@ -217,6 +219,15 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
             }
             val memo = remember(t.body, t.title, t.links) { taskMemo(t.body, t.title, t.links) }
             MemoCard(memo)
+            if (open || t.estimate != null) GroupCard {
+                IconLine(
+                    AppIcons.Schedule,
+                    if (t.estimate != null && !t.estimate.user) "所要時間（Claude の見積もり）" else "所要時間",
+                    t.estimate?.let { (if (it.user) "" else "約") + durationText(it.minutes) } ?: "まだ決めていない",
+                ) {
+                    if (open) TextButton(onClick = { dialog = Dialog.Estimate }, enabled = !vm.busy) { Text(if (t.estimate == null) "決める" else "変える") }
+                }
+            }
             vm.block?.let { b -> BlockCard(b, enabled = !vm.busy, onRemove = vm::removeBlock) }
             if (t.links.isNotEmpty()) GroupCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -260,6 +271,11 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
             onOk = { what -> dialog = null; vm.run { Op.Wait(it, what) } },
             onDismiss = { dialog = null },
         )
+        Dialog.Estimate -> EstimateDialog(
+            t?.estimate?.minutes,
+            onOk = { m -> dialog = null; vm.run { Op.SetEstimate(it, m) } },
+            onDismiss = { dialog = null },
+        )
         null -> Unit
     }
     ask?.let { a ->
@@ -291,7 +307,7 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
     }
 }
 
-private enum class Dialog { PickDue, Wait }
+private enum class Dialog { PickDue, Wait, Estimate }
 
 /** 理由を聞く操作。make は理由（空なら null）から送る Op を作る */
 private class Ask(
@@ -551,6 +567,39 @@ private fun eventLabel(kind: String) = when (kind) {
     "cancelled" -> "取りやめ"
     "reopen" -> "未完了に戻す"
     else -> kind
+}
+
+/** 所要時間を決める（5分単位）。よく使う長さから選び、± で5分ずつ直す。外すと次の提案で Claude が見積もる */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EstimateDialog(current: Int?, onOk: (Int?) -> Unit, onDismiss: () -> Unit) {
+    var minutes by remember { mutableStateOf(current ?: 30) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("所要時間") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { minutes -= 5 }, enabled = minutes > 5) { Text("−5分") }
+                    Text(
+                        durationText(minutes), style = MaterialTheme.typography.titleLarge,
+                        textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { minutes += 5 }, enabled = minutes < 12 * 60) { Text("＋5分") }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(15, 30, 45, 60, 90, 120).forEach { m -> OutlinedButton(onClick = { minutes = m }) { Text(durationText(m)) } }
+                }
+                Text(
+                    "決めた時間は Claude が書き換えない。今日のブロックの長さは変わらない",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (current != null) TextButton(onClick = { onOk(null) }) { Text("外して Claude の見積もりに任せる") }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onOk(minutes) }) { Text("決める") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+    )
 }
 
 /** 待ちの印 〔待ち YYYY-MM-DD: 相手・何を〕。日付は API が付ける */

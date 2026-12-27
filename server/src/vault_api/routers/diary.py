@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import re
 import uuid
 
@@ -23,6 +24,7 @@ from ..context import Ctx, get_ctx, write_op
 from ..vault import FALSE_WORDS, HABIT_FIX_LABELS, HABIT_KEYS, entry_lines
 
 router = APIRouter(prefix="/days/{day}", tags=["diary"])
+log = logging.getLogger(__name__)
 
 TRUE_WORDS = ("true", "yes", "1", "はい", "○")   # status.TRUE_WORDS と同じ
 HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
@@ -340,5 +342,15 @@ def post_today_draft(day: dt.date, request: Request, body: TodayDraftBody | None
 
 @router.get("/today-draft")
 def get_today_draft(day: dt.date, ctx: Ctx = Depends(get_ctx)):
-    """その日の最後の頼みと、その結果。提案の全文は日次ノートの「## 自動」欄（GET /summary の auto）。"""
-    return _draft_json(ctx, ctx.db.last_today_draft(day.isoformat()))
+    """その日の最後の頼みと、その結果。提案の全文は日次ノートの「## 自動」欄（GET /summary の auto）。
+    placement は、時間割りをタイムラインに置いた結果（4.54）。まだなら null、置けていなければ placement_error に理由。"""
+    row = ctx.db.last_today_draft(day.isoformat())
+    out = _draft_json(ctx, row)
+    error = None
+    if out["status"] == "done":
+        try:
+            ctx.auto.run()       # 見回り（1分ごと）を待たずに置く
+        except Exception as e:   # noqa: BLE001  提案は読めるようにする。見回りがやり直す
+            log.warning("朝の提案の時間割りを置けない: %s: %s", type(e).__name__, e)
+            error = str(e)
+    return out | {"placement": ctx.db.placement(row["req"]) if row else None, "placement_error": error}

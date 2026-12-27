@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import triage
+from .autoplace import AutoPlacer
 from .bot_queue import BotQueue
 from .calendar_service import CalendarService
 from .chat_runner import ChatRunner
@@ -30,6 +31,7 @@ class Ctx:
     remote: RemoteSessions | None = None
     calendar: CalendarService | None = None
     push: Push | None = None
+    auto: AutoPlacer | None = None
     places: Places = Places(None)
 
     def task_view(self):

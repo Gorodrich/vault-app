@@ -1,5 +1,10 @@
 package ch.dri56.vault
 
+import ch.dri56.vault.ui.today.dragged
+import ch.dri56.vault.ui.today.blockMinutes
+import ch.dri56.vault.data.sync.durationText
+import ch.dri56.vault.data.api.TaskView
+import ch.dri56.vault.data.api.Estimate
 import ch.dri56.vault.ui.today.Slot
 import ch.dri56.vault.ui.today.hhmm
 import ch.dri56.vault.ui.today.layoutSlots
@@ -37,5 +42,21 @@ class TimelineTest {
         assertEquals(1 to 2, got[b])
         assertEquals(1 to 2, got[c])
         assertEquals(0 to 1, got[d])
+    }
+
+    @Test
+    fun dragSnapsOnlyWhenMoved() {
+        assertEquals(365, dragged(365, 0))      // 10:05 のブロックは、触れただけでは動かない
+        assertEquals(365, dragged(365, 7))
+        assertEquals(375, dragged(365, 8))
+        assertEquals(330, dragged(365, -30))    // 335 → 15分刻みで 330
+    }
+
+    @Test
+    fun blockLengthComesFromEstimate() {
+        val t = TaskView(id = "a", status = "open", title = "t")
+        assertEquals(60, blockMinutes(t))
+        assertEquals(45, blockMinutes(t.copy(estimate = Estimate(45))))
+        assertEquals(listOf("45分", "2時間", "1時間5分"), listOf(45, 120, 65).map(::durationText))
     }
 }

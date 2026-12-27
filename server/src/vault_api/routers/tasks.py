@@ -132,6 +132,20 @@ def put_due(task_id: str, body: DueBody, request: Request, ctx: Ctx = Depends(ge
     return write_op(ctx, request, run)
 
 
+class EstimateBody(BaseModel):
+    minutes: int | None = Field(ge=5, le=24 * 60, multiple_of=5)   # null は印を外す
+
+
+@router.put("/{task_id}/estimate")
+def put_estimate(task_id: str, body: EstimateBody, request: Request, ctx: Ctx = Depends(get_ctx)):
+    """本人が決めた所要時間（台帳の 〔所要 45分〕。Claude は上書きしない。4.54）。"""
+    def run():
+        if ctx.vault.tc.set_estimate(task_id, body.minutes, by="user") is None:
+            return _conflict(ctx, task_id, "未完了ではない")
+        return 200, {"task": _after(ctx, task_id)}
+    return write_op(ctx, request, run)
+
+
 class WaitBody(BaseModel):
     what: str = Field(min_length=1, max_length=300)
     at: dt.datetime | None = None

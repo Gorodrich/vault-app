@@ -44,6 +44,21 @@ CREATE TABLE IF NOT EXISTS today_drafts (
     day TEXT NOT NULL,
     at TEXT NOT NULL
 );
+-- 朝の提案の時間割りを置いた結果（頼みごとに1回だけ置く。4.54）
+CREATE TABLE IF NOT EXISTS placements (
+    req TEXT PRIMARY KEY,
+    result TEXT NOT NULL,
+    at TEXT NOT NULL
+);
+-- 自動で置いたブロックと、置いた時刻（本人が動かした・消したことを見分ける。4.54）
+CREATE TABLE IF NOT EXISTS auto_blocks (
+    event_id TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL,
+    state TEXT NOT NULL            -- placing（置く途中）・placed
+);
 -- 相談の会話（requirements 2節の相談タブ・3.2）。中身の記録は Vault の決まり（ask スキル）で Claude が作る
 CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY,
@@ -211,6 +226,24 @@ class Db:
     def last_today_draft(self, day: str) -> dict | None:
         rows = self._exec("SELECT req, day, at FROM today_drafts WHERE day = ? ORDER BY at DESC, rowid DESC LIMIT 1", (day,))
         return {"req": rows[0][0], "day": rows[0][1], "at": rows[0][2]} if rows else None
+
+    # ---------- 時間割りの自動の配置 ----------
+    def placement(self, req: str) -> dict | None:
+        rows = self._exec("SELECT result FROM placements WHERE req = ?", (req,))
+        return json.loads(rows[0][0]) if rows else None
+
+    def set_placement(self, req: str, result: dict) -> None:
+        self._exec("INSERT OR REPLACE INTO placements VALUES (?, ?, ?)", (req, json.dumps(result, ensure_ascii=False), now_iso()))
+
+    def auto_blocks(self, day: str) -> list[dict]:
+        return [dict(zip(("event_id", "task_id", "start", "end", "state"), r)) for r in self._exec(
+            "SELECT event_id, task_id, start_at, end_at, state FROM auto_blocks WHERE day = ?", (day,))]
+
+    def put_auto_block(self, event_id: str, day: str, task_id: str, start: str, end: str, state: str) -> None:
+        self._exec("INSERT OR REPLACE INTO auto_blocks VALUES (?, ?, ?, ?, ?, ?)", (event_id, day, task_id, start, end, state))
+
+    def delete_auto_block(self, event_id: str) -> None:
+        self._exec("DELETE FROM auto_blocks WHERE event_id = ?", (event_id,))
 
     # ---------- 相談 ----------
     def add_chat(self, chat_id: str, title: str, task_id: str | None, project: str | None) -> None:

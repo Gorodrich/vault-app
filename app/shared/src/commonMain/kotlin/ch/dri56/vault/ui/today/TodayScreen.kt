@@ -68,7 +68,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
@@ -94,7 +97,9 @@ import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.card
 import kotlin.math.roundToInt
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
@@ -123,6 +128,9 @@ internal fun bandTasks(s: DaySummary, placed: Set<String>, ledger: Map<String, T
     val open = s.planTasks.associateBy { it.id }
     return s.plan.filter { it !in placed }.mapNotNull { open[it] ?: local[it] ?: ledger[it] }
 }
+
+/** 帯から置くときの長さ: 所要時間の見積もり、なければ1時間 */
+internal fun blockMinutes(t: TaskView): Int = t.estimate?.minutes ?: DEFAULT_BLOCK_MINUTES
 
 class TodayViewModel(
     private val api: VaultApi,
@@ -208,6 +216,36 @@ class TodayViewModel(
         return s.planTasks.firstOrNull { it.id == b.taskId } ?: doneTasks[b.taskId] ?: ledger[b.taskId]
     }
 
+    /** カレンダーへの書き込みの途中の数と、始めた回数。途中や、読んでいる間に始めた書き込みを、古い読み取りで戻さないため */
+    private var writing = 0
+    private var writes = 0
+
+    private suspend fun <T> write(f: suspend () -> T): T {
+        writing++
+        writes++
+        try {
+            return f()
+        } finally {
+            writing--
+        }
+    }
+
+    /** 今日の予定とブロックを読む。[quiet] なら（1分ごとの取り直し）、読めなかったときは前のまま残す */
+    private suspend fun loadCalendar(d: LocalDate, quiet: Boolean) {
+        val before = writes
+        val r = calendar.day(d)
+        if (d != day) return
+        if (!quiet || r.events is CalResult.Ok) events = r.events
+        if (writing == 0 && writes == before && (!quiet || r.blocks is CalResult.Ok)) blocks = r.blocks
+    }
+
+    /** 表示している間、Google カレンダーで動かした・消した分と、自動で置いた分を拾う（要件 4.54）。通知の予約も合わせる */
+    suspend fun poll() {
+        if (writing > 0 || calendarJob?.isActive == true) return
+        loadCalendar(day, quiet = true)
+        resync()
+    }
+
     private fun setBlocks(f: (List<Block>) -> List<Block>) {
         val cur = (blocks as? CalResult.Ok)?.value ?: return
         blocks = CalResult.Ok(f(cur))
@@ -230,14 +268,14 @@ class TodayViewModel(
         }
     }
 
-    /** 帯から引っ張ってきたタスクを、[minute]（朝4時からの分）に1時間のブロックとして置く */
+    /** 帯から引っ張ってきたタスクを、[minute]（朝4時からの分）に見積もりの長さ（なければ1時間）のブロックとして置く */
     fun place(task: TaskView, minute: Int) {
         val start = timeAt(day, minute)
-        val end = timeAt(day, minOf(minute + DEFAULT_BLOCK_MINUTES, DAY_MINUTES))
+        val end = timeAt(day, minOf(minute + blockMinutes(task), DAY_MINUTES))
         val temp = Block("tmp-${task.id}", task.id, task.title, start, end)
         setBlocks { it + temp }
         viewModelScope.launch {
-            when (val r = calendar.placeBlock(day, task.id, start, end)) {
+            when (val r = write { calendar.placeBlock(day, task.id, start, end) }) {
                 is CalResult.Ok -> setBlocks { l -> l.map { if (it.eventId == temp.eventId) r.value else it } }
                 else -> {
                     setBlocks { l -> l.filter { it.eventId != temp.eventId } }
@@ -255,7 +293,7 @@ class TodayViewModel(
         val newEnd = timeAt(day, minOf(startMinute + length, DAY_MINUTES))
         setBlocks { l -> l.map { if (it.eventId == b.eventId) it.copy(start = newStart, end = newEnd) else it } }
         viewModelScope.launch {
-            val r = calendar.moveBlock(b.eventId, newStart, newEnd)
+            val r = write { calendar.moveBlock(b.eventId, newStart, newEnd) }
             if (r !is CalResult.Ok) {
                 setBlocks { l -> l.map { if (it.eventId == b.eventId) it.copy(start = b.start, end = b.end) else it } }
                 calendarFailed("動かせなかった", r)
@@ -269,7 +307,7 @@ class TodayViewModel(
         val newEnd = timeAt(day, endMinute)
         setBlocks { l -> l.map { if (it.eventId == b.eventId) it.copy(end = newEnd) else it } }
         viewModelScope.launch {
-            val r = calendar.moveBlock(b.eventId, b.start, newEnd)
+            val r = write { calendar.moveBlock(b.eventId, b.start, newEnd) }
             if (r !is CalResult.Ok) {
                 setBlocks { l -> l.map { if (it.eventId == b.eventId) it.copy(end = b.end) else it } }
                 calendarFailed("長さを変えられなかった", r)
@@ -289,11 +327,7 @@ class TodayViewModel(
             day = d
             calendarJob?.cancel()
             calendarJob = launch {
-                val b = launch {
-                    val r = calendar.day(d)
-                    events = r.events
-                    blocks = r.blocks
-                }
+                val b = launch { loadCalendar(d, quiet = false) }
                 val lg = launch {
                     // 送り終えたものだけ、台帳の状態に任せる（ほかで戻されたら薄いのも戻る）。送信待ちのものは薄いまま持つ
                     val sent = if (sender.pendingCount.first() == 0) doneTasks.keys.toSet() else emptySet()
@@ -380,7 +414,7 @@ fun TodayScreen(
         val top = tc.positionInRoot()
         val yIn = dragPos.y - top.y
         if (yIn < 0 || yIn > tc.size.height || dragPos.x < top.x) return null
-        return snap(((yIn + scroll.value) / pxPerMinute).roundToInt() - DEFAULT_BLOCK_MINUTES / 4).coerceAtMost(DAY_MINUTES - SNAP)
+        return snap(((yIn + scroll.value) / pxPerMinute).roundToInt() - (dragTask?.let(::blockMinutes) ?: DEFAULT_BLOCK_MINUTES) / 4).coerceAtMost(DAY_MINUTES - SNAP)
     }
     val now = remember(vm.day, vm.summary) { Clock.System.now().toLocalDateTime(JST) }
     val nowMinute = minuteOf(vm.day, now).takeIf { it in 1 until DAY_MINUTES }
@@ -393,6 +427,15 @@ fun TodayScreen(
         vm.refresh()
         container.sender.kick()   // 送信待ちがあれば送ってみる
         onPauseOrDispose { }
+    }
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(vm, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(1.minutes)
+                vm.poll()
+            }
+        }
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { rootCoords = it }) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -455,6 +498,7 @@ fun TodayScreen(
                 blocks = (vm.blocks as? CalResult.Ok)?.value.orEmpty(),
                 closed = vm.closed(),
                 nowMinute = nowMinute,
+                dropMinutes = dragTask?.let(::blockMinutes) ?: DEFAULT_BLOCK_MINUTES,
                 dropAt = if (dragTask != null) dropMinute() else null,
                 scroll = scroll,
                 onTapBlock = { b -> b.taskId?.let(onOpenTask) },

@@ -92,7 +92,7 @@ def test_sleep(client, s):
 
 def test_today_draft_after_triage(client, s, clock):
     url = "/v1/days/2026-12-20/today-draft"
-    assert client.get(url).json() == {"req": None, "status": None}
+    assert client.get(url).json() == {"req": None, "status": None, "placement": None, "placement_error": None}
     client.post(url, json={"at": "2026-12-20T07:30:00+09:00"}, headers={"Idempotency-Key": "t0"})
     client.put("/v1/days/2026-12-20/triage/morning")
     r = client.post(url, json={"at": "2026-12-20T07:40:00+09:00", "redo": True}, headers={"Idempotency-Key": "t1"})

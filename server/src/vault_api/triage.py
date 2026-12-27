@@ -44,6 +44,8 @@ def task_json(vault, t, archived: bool, group: str) -> dict:
         "candidate": {"date": t.candidate[0], "reason": t.candidate[1]} if t.candidate else None,
         "unwait_candidate": ({"date": t.unwait_candidate[0], "reason": t.unwait_candidate[1]}
                              if getattr(t, "unwait_candidate", None) else None),
+        # 所要時間。user は本人が決めた値か（違えば Claude の見積もり）
+        "estimate": ({"minutes": t.estimate[0], "user": t.estimate[1]} if getattr(t, "estimate", None) else None),
         "archived": archived,
     }
 

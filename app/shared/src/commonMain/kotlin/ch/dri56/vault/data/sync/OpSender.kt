@@ -5,6 +5,7 @@ import ch.dri56.vault.data.api.ActionBody
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.DraftBody
 import ch.dri56.vault.data.api.DueBody
+import ch.dri56.vault.data.api.EstimateBody
 import ch.dri56.vault.data.api.NoteBody
 import ch.dri56.vault.data.api.NoteDeleteBody
 import ch.dri56.vault.data.api.NoteEditBody
@@ -54,6 +55,9 @@ sealed class Op(val label: String) {
         Op("「${task.title}」を${actionLabel(action, task)}")
     class Due(val task: TaskView, val due: LocalDate?, val reason: String? = null) :
         Op(if (due == null) "「${task.title}」の期限を外す" else "「${task.title}」の期限を $due に")
+    /** 本人が決めた所要時間（分。5分単位）。null は外す（次の見積もりは Claude に任せる） */
+    class SetEstimate(val task: TaskView, val minutes: Int?) :
+        Op(if (minutes == null) "所要時間を外す" else "所要時間を${durationText(minutes)}に")
     class Wait(val task: TaskView, val what: String) : Op("「${task.title}」に待ちの印")
     class Unwait(val task: TaskView) : Op("「${task.title}」の待ちを外す")
     class RejectUnwait(val task: TaskView) : Op("「${task.title}」の待ち解除候補を退ける")
@@ -84,6 +88,13 @@ sealed class Op(val label: String) {
     class Habits(val day: LocalDate, val values: Map<String, JsonElement>) : Op("$day の習慣の値")
 }
 
+/** 45分・1時間・1時間30分 */
+internal fun durationText(minutes: Int): String = when {
+    minutes < 60 -> "${minutes}分"
+    minutes % 60 == 0 -> "${minutes / 60}時間"
+    else -> "${minutes / 60}時間${minutes % 60}分"
+}
+
 private fun actionLabel(action: String, task: TaskView) = when (action) {
     "done" -> if (task.candidate != null) "承認して済みに" else "済みに"
     "cancel" -> "取りやめに"
@@ -100,6 +111,7 @@ private fun Op.toEntry(seq: Long): OutboxEntry {
         is Op.Plan -> Triple("PUT", "/v1/days/$day/plan", json.encodeToString(PlanBody(plan, hold)))
         is Op.Action -> Triple("POST", "/v1/tasks/${task.id}/$action", json.encodeToString(ActionBody(at = at, reason = reason)))
         is Op.Due -> Triple("PUT", "/v1/tasks/${task.id}/due", json.encodeToString(DueBody(due?.toString(), at, reason)))
+        is Op.SetEstimate -> Triple("PUT", "/v1/tasks/${task.id}/estimate", json.encodeToString(EstimateBody(minutes)))
         is Op.Wait -> Triple("PUT", "/v1/tasks/${task.id}/wait", json.encodeToString(WaitBody(what, at)))
         is Op.Unwait -> Triple("DELETE", "/v1/tasks/${task.id}/wait", null)
         is Op.RejectUnwait -> Triple("DELETE", "/v1/tasks/${task.id}/unwait-candidate", null)

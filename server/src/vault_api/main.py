@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, Depends, FastAPI
 
 from . import config
+from .autoplace import AutoPlacer
 from .auth import AccessVerifier
 from .bot_queue import BotQueue
 from .calendar_service import CalendarService
@@ -27,6 +28,8 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
               bot=BotQueue(settings.routine_dir))
     ctx.remote = RemoteSessions(settings, db, ctx.chats._append)
     ctx.calendar = CalendarService(settings, ctx.vault, db, GoogleCalendar(settings.google_file))
+    ctx.auto = AutoPlacer(settings, ctx.vault, db, ctx.bot, ctx.calendar)
+    ctx.calendar.auto = ctx.auto.run
     ctx.places = Places(settings.places_file)
     ctx.push = Push(settings.fcm_file, db)
     ctx.chats.on_end = ctx.push.chat_ended
