@@ -27,7 +27,7 @@ TASK_KEY = "vaultTask"     # ブロックの印（extendedProperties.private。�
 STATE_KEY = "vaultState"   # 済み・取りやめの印。API が付ける
 MARKS = {"done": "✓ ", "cancelled": "× "}
 GRAY = "8"                 # colors.get で確かめた（#e1e1e1）
-UNTITLED = "（題なし）"
+UNTITLED = "（タイトルなし）"
 OWN_ID, SELECTION = "calendar_own_id", "calendar_ids"   # DB の settings のキー
 LIST_TTL = 10 * 60         # カレンダーの一覧を覚えておく秒数
 SYNC_SECONDS = 60
@@ -145,10 +145,10 @@ class CalendarService:
                 return saved
             found = [c["id"] for c in self.calendars(refresh) if c["owner"] and c["own_name"] == OWN_NAME]
             if not found:
-                raise OwnMissing(f"専用カレンダー「{OWN_NAME}」がない")
+                raise OwnMissing(f"専用カレンダー「{OWN_NAME}」がありません")
             if len(found) > 1:
-                raise OwnAmbiguous(f"「{OWN_NAME}」という名前のカレンダーが {len(found)} つある。"
-                                   "Google カレンダーで使わないほうを消すか、名前を変える")
+                raise OwnAmbiguous(f"「{OWN_NAME}」という名前のカレンダーが {len(found)} 件あります。"
+                                   "Google カレンダーで不要な方を削除するか名前を変更してください")
             self.db.set_setting(OWN_ID, found[0])
             return found[0]
 
@@ -199,7 +199,7 @@ class CalendarService:
             if e.status != 404:
                 raise
             self._forget_own()
-            raise OwnMissing(f"専用カレンダー「{OWN_NAME}」がない") from None
+            raise OwnMissing(f"専用カレンダー「{OWN_NAME}」がありません") from None
 
     def events(self, day: dt.date) -> list[dict]:
         lo, hi = window(day, self.settings.day_start_hour)
@@ -253,7 +253,7 @@ class CalendarService:
             e = self.google.call("GET", "calendars", own, "events", body["id"])
         block = block_json(e)
         if block is None:
-            raise GoogleError(409, "このブロックは置いた後に外されている")
+            raise GoogleError(409, "このブロックは配置後に削除されています")
         return block
 
     def move(self, event_id: str, start: dt.datetime, end: dt.datetime) -> dict:
@@ -261,7 +261,7 @@ class CalendarService:
                              body={"start": _g_time(start), "end": _g_time(end)})
         block = block_json(e)
         if block is None:
-            raise GoogleError(404, "このブロックは外されている")
+            raise GoogleError(404, "このブロックは削除されています")
         return block
 
     def remove(self, event_id: str) -> None:
@@ -316,8 +316,8 @@ class CalendarService:
 
     async def _loop(self) -> None:
         while True:
-            await self._turn("auto", "朝の提案の時間割りを置けない", self.auto)
-            n = await self._turn("sync", "済みをカレンダーに反映できない", self.sync)
+            await self._turn("auto", "朝の提案の時間割りを配置できませんでした", self.auto)
+            n = await self._turn("sync", "完了をカレンダーに反映できませんでした", self.sync)
             if n:
                 log.info("ブロック %d 件を台帳の状態に合わせた", n)
             await asyncio.sleep(SYNC_SECONDS)

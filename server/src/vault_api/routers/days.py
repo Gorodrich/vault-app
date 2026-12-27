@@ -66,7 +66,7 @@ def cards(day: dt.date, kind: Literal["morning", "night"] = "morning", ctx: Ctx 
 def _check_ids(v: list[str]) -> list[str]:
     for i in v:
         if not TASK_ID_RE.match(i):
-            raise ValueError(f"🆔 の形でない: {i!r}")
+            raise ValueError(f"🆔 の形式が正しくありません: {i!r}")
     return list(dict.fromkeys(v))   # 重なりを除き、順は保つ
 
 
@@ -84,7 +84,7 @@ class PlanBody(BaseModel):
 def put_plan(day: dt.date, body: PlanBody, request: Request, ctx: Ctx = Depends(get_ctx)):
     """日次ノートの frontmatter の plan・hold を、送られた一覧で置き換える。"""
     if set(body.plan) & set(body.hold):
-        raise HTTPException(422, "同じ 🆔 が plan と hold の両方にある")
+        raise HTTPException(422, "同じ 🆔 が plan と hold の両方に含まれています")
 
     def run():
         ctx.vault.write_plan_hold(day, body.plan, body.hold)
@@ -111,7 +111,7 @@ def post_note(day: dt.date, body: NoteBody, request: Request, ctx: Ctx = Depends
     """一言を「## 手動」欄に `HH:MM 本文` で足す。2行目以降は字下げ（＝続き。Discord の日記チャンネルと同じ）。"""
     lines = [l.rstrip() for l in body.text.splitlines() if l.strip()]
     if not lines:
-        raise HTTPException(422, "本文が空")
+        raise HTTPException(422, "本文が空です")
     at = (body.at or dt.datetime.now(JST)).astimezone(JST)
     entry = [f"{at:%H:%M} {lines[0]}"] + [f"  {l}" for l in lines[1:]]
 

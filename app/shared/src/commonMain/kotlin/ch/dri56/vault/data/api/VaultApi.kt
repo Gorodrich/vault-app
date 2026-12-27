@@ -241,7 +241,7 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
      * 空のコメント（`: ping`）は API が15秒ごとに送るので、60秒なにも来なければ切れたとみなす。
      */
     override fun chatEvents(id: String, after: Int): Flow<ChatEvent> = channelFlow {
-        val conn = settings.connection.first() ?: throw ChatStreamException("API につながっていない。設定で接続を入れる", false)
+        val conn = settings.connection.first() ?: throw ChatStreamException("API に未接続です。設定から接続先を入力してください", false)
         try {
             client.sse(request = {
                 url(conn.baseUrl + "/v1/chats/$id/events")
@@ -266,14 +266,14 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
         } catch (e: SSEClientException) {
             val status = e.response?.status?.value
             throw when {
-                status == null -> ChatStreamException("切れた（${e.message ?: e.cause?.message ?: "SSE"}）", true)
+                status == null -> ChatStreamException("接続が切れました（${e.message ?: e.cause?.message ?: "SSE"}）", true)
                 status in 300..399 || status == 401 || status == 403 ->
-                    ChatStreamException("Cloudflare Access に通らない（$status）。設定のサービストークンを確かめる", false)
-                status == 404 -> ChatStreamException("その会話はない（404）", false)
-                else -> ChatStreamException("API の応答が $status", status >= 500)
+                    ChatStreamException("Cloudflare Access の認証に失敗しました（$status）。設定のサービストークンを確認してください", false)
+                status == 404 -> ChatStreamException("会話が見つかりません（404）", false)
+                else -> ChatStreamException("API エラー（$status）", status >= 500)
             }
         } catch (e: Exception) {
-            throw ChatStreamException("つながらない（${e.message ?: e::class.simpleName}）", true)
+            throw ChatStreamException("接続できません（${e.message ?: e::class.simpleName}）", true)
         }
     }
 
@@ -363,19 +363,19 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return ApiResult.Failure("つながらない（${e.message ?: e::class.simpleName}）", retryable = true)
+            return ApiResult.Failure("接続できません（${e.message ?: e::class.simpleName}）", retryable = true)
         }
         val status = response.status.value
         return when {
             status in 300..399 || status == 401 || status == 403 ->
-                ApiResult.Failure("Cloudflare Access に通らない（$status）。設定のサービストークンを確かめる")
+                ApiResult.Failure("Cloudflare Access の認証に失敗しました（$status）。設定のサービストークンを確認してください")
             status == 409 -> {
                 val e = errorOf(response)
-                ApiResult.Conflict(e?.detail?.text() ?: "タスクが変わっていた", e?.task)
+                ApiResult.Conflict(e?.detail?.text() ?: "タスクが他で更新されています", e?.task)
             }
             status !in 200..299 ->
                 ApiResult.Failure(
-                    "API の応答が $status（${errorOf(response)?.detail?.text() ?: ""}）",
+                    "API エラー $status（${errorOf(response)?.detail?.text() ?: ""}）",
                     retryable = status >= 500,
                 )
             T::class == Unit::class -> {
@@ -383,13 +383,13 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
                 ApiResult.Ok(Unit as T)
             }
             response.contentType()?.match(ContentType.Application.Json) != true ->
-                ApiResult.Failure("API ではない応答（${response.contentType()}）。URL を確かめる")
+                ApiResult.Failure("API 以外の応答が返りました（${response.contentType()}）。URL を確認してください")
             else -> try {
                 ApiResult.Ok(response.body<T>())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ApiResult.Failure("応答を読めない（${e.message}）")
+                ApiResult.Failure("応答を読み込めませんでした（${e.message}）")
             }
         }
     }

@@ -28,7 +28,7 @@ def put_device(fid: Fid, body: Device, ctx: Ctx = Depends(get_ctx)):
     except (binascii.Error, ValueError):
         ok = False
     if not ok:
-        raise HTTPException(422, "key は32バイトの base64")
+        raise HTTPException(422, "key は32バイトの base64 で指定してください")
     ctx.db.put_device(fid, body.name, body.key)
     return {"push": ctx.push is not None and ctx.push.ready}
 

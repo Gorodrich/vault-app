@@ -265,7 +265,7 @@ def test_remote_refusals(cc, chat_settings, monkeypatch):
     nourl = cc.post("/v1/chats", json={"text": "URLなし"}).json()["chat"]
     events(cc, nourl["id"])
     r = cc.post(f"/v1/chats/{nourl['id']}/remote")
-    assert r.status_code == 502 and "URL が出ない" in r.json()["detail"] and "Claude Code" in r.json()["detail"]
+    assert r.status_code == 502 and "URL が表示されませんでした" in r.json()["detail"] and "Claude Code" in r.json()["detail"]
     assert not (Path(chat_settings.tmux_cmd[2]) / f"chat-{nourl['id']}.json").exists()   # 片付けた
     assert cc.get(f"/v1/chats/{nourl['id']}").json()["chat"]["remote_url"] is None
 
@@ -283,8 +283,8 @@ def test_remote_watch_ends_idle_and_dead_windows(cc, chat_settings):
     assert ctx.remote.url(a["id"]) and ctx.remote.url(b["id"]) is None
     cc.portal.call(ctx.remote.check, ctx.remote.active[a["id"]]["since"] + 61 * 60)
     assert ctx.remote.url(a["id"]) is None
-    assert events(cc, a["id"])[-1]["data"]["data"] == {"state": "end", "reason": "1時間動きがなかった", "synced": True}
-    assert events(cc, b["id"])[-1]["data"]["data"] == {"state": "end", "reason": "Claude が終わっていた", "synced": True}
+    assert events(cc, a["id"])[-1]["data"]["data"] == {"state": "end", "reason": "1時間操作がありませんでした", "synced": True}
+    assert events(cc, b["id"])[-1]["data"]["data"] == {"state": "end", "reason": "Claude が終了していました", "synced": True}
 
 
 # ---------- Claude アプリで話した分（transcript.py。requirements 4.55） ----------

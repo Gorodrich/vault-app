@@ -27,7 +27,7 @@ def list_tasks(status: Literal["open", "all"] = "open", ctx: Ctx = Depends(get_c
 def get_task(task_id: str, ctx: Ctx = Depends(get_ctx)):
     t, archived = ctx.vault.find_task(task_id)
     if t is None:
-        raise HTTPException(404, f"🆔 {task_id} がない")
+        raise HTTPException(404, f"🆔 {task_id} が見つかりません")
     return dict(ctx.task_view()(t, archived), events=ctx.db.task_events(task_id))
 
 
@@ -44,12 +44,12 @@ def _conflict(ctx: Ctx, task_id: str, what: str):
     """書き換える行が見つからないとき: タスクがあれば 409 と今のタスク、なければ 404（requirements 3.1 の食い違い）。"""
     t, archived = ctx.vault.find_task(task_id)
     if t is None:
-        return 404, {"detail": f"🆔 {task_id} がない"}
+        return 404, {"detail": f"🆔 {task_id} が見つかりません"}
     return 409, {"detail": what, "task": ctx.task_view()(t, archived)}
 
 
 def _refused(e: Exception):
-    return 422, {"detail": f"断られた: {e}"}
+    return 422, {"detail": f"処理できませんでした: {e}"}
 
 
 def _organize(ctx: Ctx, action: str, task_id: str, reason: str | None, at: dt.datetime, due: str | None = None) -> None:
@@ -80,7 +80,7 @@ def _close(kind: Literal["done", "cancelled"]):
             except ctx.vault.tc.Refused as e:
                 return _refused(e)
             if line is None:
-                return _conflict(ctx, task_id, "未完了ではない（ほかで先に済み・取りやめにされた可能性）")
+                return _conflict(ctx, task_id, "未完了ではありません（他で完了・取りやめになった可能性があります）")
             ctx.db.add_task_event(task_id, kind, at.isoformat(timespec="seconds"))
             _organize(ctx, ("approve" if label else "done") if kind == "done" else "drop", task_id, body.reason, at)
             return 200, {"task": _after(ctx, task_id)}
@@ -100,7 +100,7 @@ def reopen(task_id: str, body: ActionBody, request: Request, ctx: Ctx = Depends(
     def run():
         line = ctx.vault.tc.reopen_task(task_id, day, reason=body.reason)
         if line is None:
-            return _conflict(ctx, task_id, "済み・取りやめではない")
+            return _conflict(ctx, task_id, "完了・取りやめ状態ではありません")
         ctx.db.add_task_event(task_id, "reopen", at.isoformat(timespec="seconds"))
         _organize(ctx, "reopen", task_id, body.reason, at)
         return 200, {"task": _after(ctx, task_id)}
@@ -121,12 +121,12 @@ def put_due(task_id: str, body: DueBody, request: Request, ctx: Ctx = Depends(ge
         if body.due is None:
             line = ctx.vault.tc.unset_due(task_id, day, reason=body.reason)
             if line is None:
-                return _conflict(ctx, task_id, "未完了ではないか、期限がない")
+                return _conflict(ctx, task_id, "未完了ではないか、期限が設定されていません")
             _organize(ctx, "unset", task_id, body.reason, at)
             return 200, {"task": _after(ctx, task_id)}
         line = ctx.vault.tc.postpone_task(task_id, body.due.isoformat(), day, reason=body.reason)
         if line is None:
-            return _conflict(ctx, task_id, "未完了ではない")
+            return _conflict(ctx, task_id, "未完了ではありません")
         _organize(ctx, "later", task_id, body.reason, at, body.due.isoformat())
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)
@@ -141,7 +141,7 @@ def put_estimate(task_id: str, body: EstimateBody, request: Request, ctx: Ctx = 
     """本人が決めた所要時間（台帳の 〔所要 45分〕。Claude は上書きしない。4.54）。"""
     def run():
         if ctx.vault.tc.set_estimate(task_id, body.minutes, by="user") is None:
-            return _conflict(ctx, task_id, "未完了ではない")
+            return _conflict(ctx, task_id, "未完了ではありません")
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)
 
@@ -161,7 +161,7 @@ def put_wait(task_id: str, body: WaitBody, request: Request, ctx: Ctx = Depends(
         except ctx.vault.tc.Refused as e:
             return _refused(e)
         if line is None:
-            return _conflict(ctx, task_id, "未完了ではない")
+            return _conflict(ctx, task_id, "未完了ではありません")
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)
 
@@ -173,7 +173,7 @@ def delete_wait(task_id: str, request: Request, reason: str | None = None, ctx: 
     def run():
         line = ctx.vault.tc.unmark_wait(task_id, day, reason=reason)
         if line is None:
-            return _conflict(ctx, task_id, "待ちの印がない")
+            return _conflict(ctx, task_id, "待ち状態ではありません")
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)
 
@@ -186,7 +186,7 @@ def delete_unwait_candidate(task_id: str, request: Request, reason: str | None =
     def run():
         line = ctx.vault.tc.reject_unwait_candidate(task_id, day, reason=reason)
         if line is None:
-            return _conflict(ctx, task_id, "待ち解除候補の印がない")
+            return _conflict(ctx, task_id, "待ち解除候補がありません")
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)
 
@@ -198,7 +198,7 @@ def delete_candidate(task_id: str, request: Request, reason: str | None = None, 
     def run():
         line = ctx.vault.tc.reject_candidate(task_id, day, reason=reason)
         if line is None:
-            return _conflict(ctx, task_id, "完了候補の印がない")
+            return _conflict(ctx, task_id, "完了候補がありません")
         _organize(ctx, "reject", task_id, reason, _now())
         return 200, {"task": _after(ctx, task_id)}
     return write_op(ctx, request, run)

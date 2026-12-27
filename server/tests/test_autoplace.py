@@ -94,7 +94,7 @@ def test_past_time_and_midnight(env):
     env.result(("near01", "09:00", "09:30"), ("far001", "23:00", "23:45"), ("strt01", "23:30", "23:50"))
     r = env.run(now="22:58")
     assert env.blocks() == {"near01": ("23:00", "23:30"), "strt01": ("23:30", "23:50")}
-    assert [(s["id"], s["reason"]) for s in r["skipped"]] == [("far001", "24時までに空きがない")]
+    assert [(s["id"], s["reason"]) for s in r["skipped"]] == [("far001", "24時までに空きがありません")]
 
 
 def test_redo_leaves_what_the_person_touched(env):

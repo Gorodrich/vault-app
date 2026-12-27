@@ -114,7 +114,7 @@ fun buildTimeline(d: DiaryResponse, events: List<CalEvent> = emptyList()): List<
     for (e in events) {
         val start = e.start
         if (e.allDay || e.fromBefore || start == null || day == null) {
-            head += DiaryItem.Auto(null, AutoKind.Event, e.title + if (e.fromBefore) "（前から続く${endText(e.start, e.end, day)}）" else "")
+            head += DiaryItem.Auto(null, AutoKind.Event, e.title + if (e.fromBefore) "（以前から継続${endText(e.start, e.end, day)}）" else "")
             continue
         }
         // 予定は日付が分かるので、活動日の0時からの分で置く（次の日の0〜4時は後ろ）
@@ -125,7 +125,7 @@ fun buildTimeline(d: DiaryResponse, events: List<CalEvent> = emptyList()): List<
         val from = localTime(s.start) ?: continue
         val to = s.end?.let(::localTime)
         if (day == null || from < LocalDateTime(day, LocalTime(DAY_START_HOUR, 0))) {
-            head += DiaryItem.Auto(null, AutoKind.Stay, "${s.name}（前から続く${endText(from, to, day)}）", stay = s)
+            head += DiaryItem.Auto(null, AutoKind.Stay, "${s.name}（以前から継続${endText(from, to, day)}）", stay = s)
             continue
         }
         val k = from.hour * 60 + from.minute + if (from.date > day) 24 * 60 else 0

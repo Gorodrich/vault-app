@@ -43,7 +43,7 @@ def list_projects(ctx: Ctx = Depends(get_ctx)):
 def get_project(name: str, ctx: Ctx = Depends(get_ctx)):
     p = next((p for p in ctx.vault.projects() if p.name == name), None)
     if p is None:
-        raise HTTPException(404, f"進行中のプロジェクト {name} がない")
+        raise HTTPException(404, f"進行中のプロジェクト {name} が見つかりません")
     ledger, archived = ctx.vault.tasks()
     research = ctx.vault.research_updates()
     view = ctx.task_view()

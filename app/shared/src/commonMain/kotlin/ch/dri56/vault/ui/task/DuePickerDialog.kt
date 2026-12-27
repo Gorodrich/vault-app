@@ -37,8 +37,8 @@ fun DuePickerDialog(today: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: ()
                     }
                 },
                 enabled = state.selectedDateMillis != null,
-            ) { Text("この日にする") }
+            ) { Text("設定") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     ) { DatePicker(state) }
 }

@@ -128,17 +128,17 @@ def _note_result(day: dt.date, status: str, entry: dict | None, ok_status: int):
     if status == "ok":
         return ok_status, {"date": day.isoformat(), "note": entry}
     if status == "missing":
-        return 409, {"detail": "その一言が見つからない（ほかで書き換えられた可能性）", "note": None}
+        return 409, {"detail": "対象の一言が見つかりません（他で更新された可能性があります）", "note": None}
     if status == "processed":
-        return 409, {"detail": "日記に反映済みなので消せない（「訂正: 〜」を足す）", "note": entry}
-    return 409, {"detail": "その一言はほかで書き換えられている", "note": entry}
+        return 409, {"detail": "日記に反映済みのため削除できません（「訂正: 〜」を追加してください）", "note": entry}
+    return 409, {"detail": "対象の一言は他で更新されています", "note": entry}
 
 
 @router.patch("/notes/{index}")
 def patch_note(day: dt.date, index: int, body: NoteEditBody, request: Request, ctx: Ctx = Depends(get_ctx)):
     """一言を直す。時刻（行頭の HH:MM）は元のまま。#処理済み は外す（直した行は diary が反映し直す）。"""
     if index < 0:
-        raise HTTPException(422, "index は 0 以上")
+        raise HTTPException(422, "index は 0 以上で指定してください")
 
     def run():
         first = body.raw.split("\n")[0]
@@ -146,7 +146,7 @@ def patch_note(day: dt.date, index: int, body: NoteEditBody, request: Request, c
         try:
             lines = entry_lines(m.group(1) if m else None, body.text)
         except ValueError:
-            return 422, {"detail": "本文が空"}
+            return 422, {"detail": "本文が空です"}
         status, entry = ctx.vault.change_note(day, index, body.raw, lines)
         return _note_result(day, status, entry, 200)
     return write_op(ctx, request, run)
@@ -156,7 +156,7 @@ def patch_note(day: dt.date, index: int, body: NoteEditBody, request: Request, c
 def delete_note(day: dt.date, index: int, body: NoteDeleteBody, request: Request, ctx: Ctx = Depends(get_ctx)):
     """一言を消す。日記に反映する前（#処理済み のない）項目だけ。"""
     if index < 0:
-        raise HTTPException(422, "index は 0 以上")
+        raise HTTPException(422, "index は 0 以上で指定してください")
 
     def run():
         status, entry = ctx.vault.change_note(day, index, body.raw, None)
@@ -181,7 +181,7 @@ class HabitsBody(BaseModel):
             return v
         m = HHMM_RE.match(v.strip())
         if not m:
-            raise ValueError("HH:MM の形でない")
+            raise ValueError("HH:MM の形式で指定してください")
         return f"{int(m.group(1)):02d}:{m.group(2)}"
 
 
@@ -204,7 +204,7 @@ def _fix_value(key: str, v) -> str:
 def patch_habits(day: dt.date, body: HabitsBody, request: Request, ctx: Ctx = Depends(get_ctx)):
     sent = body.model_fields_set - {"at"}
     if not sent:
-        raise HTTPException(422, "書く値がない")
+        raise HTTPException(422, "書き込む値がありません")
     values: dict[str, str] = {}
     for k in sent:
         v = getattr(body, k)
@@ -240,10 +240,10 @@ class DraftBody(BaseModel):
 def _bot_req(ctx: Ctx, request: Request) -> str:
     """頼みの req。Idempotency-Key をそのまま使う（送り直しで2行にしない）。"""
     if not ctx.bot.available:
-        raise HTTPException(503, "routine_bot の列の場所が決まっていない（VAULT_API_ROUTINE_DIR）")
+        raise HTTPException(503, "routine_bot の列の場所が設定されていません（VAULT_API_ROUTINE_DIR）")
     req = request.headers.get("Idempotency-Key") or uuid.uuid4().hex
     if not REQ_RE.match(req):
-        raise HTTPException(422, "Idempotency-Key の形が違う")
+        raise HTTPException(422, "Idempotency-Key の形式が正しくありません")
     return req
 
 
@@ -269,7 +269,7 @@ def post_diary_draft(day: dt.date, request: Request, body: DraftBody | None = No
     req = _bot_req(ctx, request)
     at = ((body.at if body else None) or dt.datetime.now(JST)).astimezone(JST)
     if day > ctx.settings.current_day():
-        raise HTTPException(422, "まだ来ていない日の日記は頼めない")
+        raise HTTPException(422, "未来の日付の日記は作成できません")
 
     def run():
         iso = at.isoformat(timespec="seconds")
@@ -295,9 +295,9 @@ def post_wake(day: dt.date, request: Request, body: DraftBody | None = None, ctx
     now = dt.datetime.now(JST)
     at = ((body.at if body else None) or now).astimezone(JST)
     if at.date() != day or at.hour < ctx.settings.day_start_hour:
-        raise HTTPException(422, "起床は、その日の朝4時から後の時刻だけ")
+        raise HTTPException(422, "起床時刻はその日の朝4時以降のみ記録できます")
     if day > ctx.settings.activity_day(now):
-        raise HTTPException(422, "まだ来ていない日の起床は記録できない")
+        raise HTTPException(422, "未来の日付の起床は記録できません")
 
     def run():
         ctx.bot.wake(day.isoformat(), req, at.isoformat(timespec="seconds"))
@@ -328,7 +328,7 @@ def post_today_draft(day: dt.date, request: Request, body: TodayDraftBody | None
     req = _bot_req(ctx, request)
     now = dt.datetime.now(JST)
     if day != now.date() or now.hour < ctx.settings.day_start_hour:
-        raise HTTPException(422, "朝の提案は、その日の朝4時から24時までだけ作れる")
+        raise HTTPException(422, "朝の提案はその日の朝4時〜24時の間のみ作成できます")
     at = ((body.at if body else None) or now).astimezone(JST)
 
     def run():

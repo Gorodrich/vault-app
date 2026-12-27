@@ -96,10 +96,10 @@ class ProjectsViewModel(private val api: VaultApi, private val days: DayClock) :
                     when (it) {
                         is ApiResult.Failure -> it.message
                         is ApiResult.Conflict -> it.message
-                        ApiResult.NotConfigured -> "API につながっていない。設定で接続を入れる"
+                        ApiResult.NotConfigured -> "API に未接続です。設定から接続先を入力してください"
                         is ApiResult.Ok -> null
                     }
-                } ?: "読み込めなかった"
+                } ?: "読み込めませんでした"
                 return@launch
             }
             error = null

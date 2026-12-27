@@ -29,7 +29,7 @@ internal fun failureText(r: ApiResult<*>): String? = when (r) {
     is ApiResult.Ok -> null
     is ApiResult.Failure -> r.message
     is ApiResult.Conflict -> r.message
-    ApiResult.NotConfigured -> "API につながっていない。設定で接続を入れる"
+    ApiResult.NotConfigured -> "API に未接続です。設定から接続先を入力してください"
 }
 
 @OptIn(ExperimentalUuidApi::class)
@@ -176,7 +176,7 @@ class ChatViewModel(
                         error = e.message
                         break
                     }
-                    error = "${e.message}。${wait / 1000}秒後につなぎ直す"
+                    error = "${e.message}。${wait / 1000}秒後に再接続します"
                     delay(wait)
                     wait = (wait * 2).coerceAtMost(30_000L)
                 }
@@ -192,7 +192,7 @@ class ChatViewModel(
         viewModelScope.launch {
             when (val r = api.upload(file)) {
                 is ApiResult.Ok -> { attachments.add(Attachment(r.value, file.thumb)); error = null }
-                else -> error = "添付を置けなかった: ${failureText(r)}"
+                else -> error = "添付ファイルをアップロードできませんでした: ${failureText(r)}"
             }
             uploadingFile = null
         }
@@ -286,7 +286,7 @@ class ChatViewModel(
                 }
                 else -> {
                     restoreDraft(draft, files)
-                    error = "送れなかった: ${failureText(r)}"
+                    error = "送信できませんでした: ${failureText(r)}"
                 }
             }
         }

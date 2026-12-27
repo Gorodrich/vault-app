@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 from typing import NamedTuple
 
-NO_NAME = "名前のない場所"
+NO_NAME = "名称不明の場所"
 SEARCH_M = 600      # 周りを探す範囲
 STATION_NEAR_M = 400   # 「（〇〇駅 付近）」と添える範囲
 CANDIDATE_M = 100      # 名前の候補に出す範囲（これに位置の誤差を足す）

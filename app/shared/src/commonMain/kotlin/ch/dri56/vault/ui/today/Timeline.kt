@@ -202,7 +202,7 @@ internal fun Timeline(
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                         contentAlignment = Alignment.TopStart,
                     ) {
-                        Text(" ${hhmm(m)} に置く", style = MaterialTheme.typography.labelMedium)
+                        Text(" ${hhmm(m)} に配置", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -267,7 +267,7 @@ private fun BlockView(
                     },
                 contentAlignment = Alignment.TopCenter,
             ) {
-                Icon(AppIcons.DragIndicator, contentDescription = "始まりの時刻を動かす", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 1.dp).size(18.dp))
+                Icon(AppIcons.DragIndicator, contentDescription = "開始時刻を移動", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 1.dp).size(18.dp))
             }
         }
         Column(

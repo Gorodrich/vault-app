@@ -117,9 +117,9 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
     val running = vm.running
     val outgoing = vm.outgoing?.let { mineItem("outgoing", it) }
     val busy = when {
-        vm.sending -> "送っています…"
-        vm.stopping -> "止めています…"
-        running -> "返事を作っています…"
+        vm.sending -> "送信中…"
+        vm.stopping -> "停止中…"
+        running -> "回答を生成中…"
         else -> null
     }
     // 末尾の余白を除いた行の数
@@ -211,7 +211,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                 vm.attachments.forEach { a ->
                     AttachmentCard(a.file.name, sizeLabel(a.file.size), a.thumb, onRemove = { vm.removeAttachment(a) })
                 }
-                vm.uploadingFile?.let { AttachmentCard(it.name, "置いています…", it.thumb, onRemove = null) }
+                vm.uploadingFile?.let { AttachmentCard(it.name, "アップロード中…", it.thumb, onRemove = null) }
             }
         }
         InputBar(vm, focus, onPick = pick, onSend = {
@@ -292,9 +292,9 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
                 placeholder = {
                     Text(
                         when {
-                            vm.remoteUrl != null -> "Claude アプリで続けている間は送れない"
-                            vm.running -> "返事が終わってから送れる"
-                            else -> "相談すること"
+                            vm.remoteUrl != null -> "Claude アプリで継続中は送信できません"
+                            vm.running -> "回答の完了後に送信できます"
+                            else -> "メッセージを入力"
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -317,9 +317,9 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
                     contentColor = MaterialTheme.colorScheme.onSecondary,
                 ),
                 modifier = Modifier.padding(6.dp).size(44.dp),
-            ) { Icon(AppIcons.Stop, contentDescription = "返事を止める") }
+            ) { Icon(AppIcons.Stop, contentDescription = "生成を停止") }
             else FilledIconButton(onClick = onSend, enabled = vm.canSend, modifier = Modifier.padding(6.dp).size(44.dp)) {
-                Icon(AppIcons.Send, contentDescription = "送る", modifier = Modifier.size(22.dp))
+                Icon(AppIcons.Send, contentDescription = "送信", modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -340,8 +340,8 @@ private fun RemoteBar(url: String?, busy: Boolean, onOpen: (String) -> Unit, onB
         Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 when {
-                    url == null -> "常時稼働機で用意しています…"
-                    else -> "Claude アプリで続けています"
+                    url == null -> "常時稼働機で準備中…"
+                    else -> "Claude アプリで継続中です"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
@@ -497,7 +497,7 @@ private fun ReplyFooter(at: String, text: String) {
         IconButton(onClick = { scope.launch { clipboard.setClipEntry(textClip(text)) } }) {
             Icon(
                 AppIcons.ContentCopy,
-                contentDescription = "返事をコピー",
+                contentDescription = "回答をコピー",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
@@ -616,7 +616,7 @@ private fun ToolView(t: ChatItem.Tool) {
             if (result != null) {
                 Text("結果", style = MaterialTheme.typography.labelSmall)
                 Text(
-                    if (result.length > RESULT_SHOWN) result.take(RESULT_SHOWN) + "\n…（${result.length - RESULT_SHOWN}字を省いた）" else result,
+                    if (result.length > RESULT_SHOWN) result.take(RESULT_SHOWN) + "\n…（ほか ${result.length - RESULT_SHOWN} 文字を省略）" else result,
                     style = mono,
                 )
             }

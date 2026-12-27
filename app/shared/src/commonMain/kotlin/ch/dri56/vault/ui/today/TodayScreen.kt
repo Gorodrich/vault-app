@@ -191,9 +191,9 @@ class TodayViewModel(
                     onDone()
                 }
                 is ApiResult.Failure -> noteMessage =
-                    if (r.retryable) "起床の時刻は送信待ちに入れた。つながったら今日に切り替わる" else "起床を送れなかった: ${r.message}"
-                ApiResult.NotConfigured -> noteMessage = "起床は送信待ちに入れた（設定で接続を入れると送る）"
-                is ApiResult.Conflict -> noteMessage = "起床を送れなかった: ${r.message}"
+                    if (r.retryable) "起床時刻を送信待ちに入れました。接続後に今日へ切り替わります" else "起床を送信できませんでした: ${r.message}"
+                ApiResult.NotConfigured -> noteMessage = "起床を送信待ちに入れました（設定で接続先を入力すると送信されます）"
+                is ApiResult.Conflict -> noteMessage = "起床を送信できませんでした: ${r.message}"
             }
         }
     }
@@ -261,8 +261,8 @@ class TodayViewModel(
 
     private fun calendarFailed(what: String, r: CalResult<*>) {
         noteMessage = when (r) {
-            CalResult.NeedsConsent -> "$what: Google の許可が外れている（常時稼働機でつなぎ直す）"
-            CalResult.NotConnected -> "$what: 専用カレンダーがない（設定で作る）"
+            CalResult.NeedsConsent -> "$what: Google の連携許可が切れています（常時稼働機で再連携してください）"
+            CalResult.NotConnected -> "$what: 専用カレンダーがありません（設定から作成してください）"
             is CalResult.Failed -> "$what: ${r.message}"
             is CalResult.Ok -> null
         }
@@ -279,7 +279,7 @@ class TodayViewModel(
                 is CalResult.Ok -> setBlocks { l -> l.map { if (it.eventId == temp.eventId) r.value else it } }
                 else -> {
                     setBlocks { l -> l.filter { it.eventId != temp.eventId } }
-                    calendarFailed("置けなかった", r)
+                    calendarFailed("配置できませんでした", r)
                 }
             }
         }
@@ -296,7 +296,7 @@ class TodayViewModel(
             val r = write { calendar.moveBlock(b.eventId, newStart, newEnd) }
             if (r !is CalResult.Ok) {
                 setBlocks { l -> l.map { if (it.eventId == b.eventId) it.copy(start = b.start, end = b.end) else it } }
-                calendarFailed("動かせなかった", r)
+                calendarFailed("移動できませんでした", r)
             }
         }
     }
@@ -310,7 +310,7 @@ class TodayViewModel(
             val r = write { calendar.moveBlock(b.eventId, b.start, newEnd) }
             if (r !is CalResult.Ok) {
                 setBlocks { l -> l.map { if (it.eventId == b.eventId) it.copy(end = b.end) else it } }
-                calendarFailed("長さを変えられなかった", r)
+                calendarFailed("時間を変更できませんでした", r)
             }
         }
     }
@@ -375,14 +375,14 @@ class TodayViewModel(
         if (text.isEmpty()) return
         note.clearText()
         val op = Op.Note(days.today(), text)
-        noteMessage = "送っています…"
+        noteMessage = "送信中…"
         viewModelScope.launch {
             noteMessage = when (val r = sender.submit(op).await()) {
-                is ApiResult.Ok -> "一言を足した"
+                is ApiResult.Ok -> "一言を追加しました"
                 is ApiResult.Failure ->
-                    if (r.retryable) "つながらないので送信待ちに入れた（つながったら送る）" else "送れなかった: ${r.message}\n「$text」"
-                ApiResult.NotConfigured -> "送信待ちに入れた（設定で接続を入れると送る）"
-                is ApiResult.Conflict -> "送れなかった: ${r.message}"
+                    if (r.retryable) "オフラインのため送信待ちに入れました（接続後に送信されます）" else "送信できませんでした: ${r.message}\n「$text」"
+                ApiResult.NotConfigured -> "送信待ちに入れました（設定で接続先を入力すると送信されます）"
+                is ApiResult.Conflict -> "送信できませんでした: ${r.message}"
             }
         }
     }
@@ -473,7 +473,7 @@ fun TodayScreen(
         }
         if (showTimeline) {
             if (!canPlace && vm.blocks == CalResult.NotConnected) {
-                Text("設定で専用カレンダーを作ると、帯のタスクを時間に置ける", style = MaterialTheme.typography.labelSmall)
+                Text("設定で専用カレンダーを作成すると、「今日やる」のタスクをタイムラインに配置できます", style = MaterialTheme.typography.labelSmall)
             }
             val evs = (vm.events as? CalResult.Ok)?.value.orEmpty()
             val allDay = evs.filter { it.allDay || it.fromBefore }
@@ -490,7 +490,7 @@ fun TodayScreen(
                     )
                 }
             }
-            (vm.blocks as? CalResult.Failed)?.let { Text("ブロックを読めない: ${it.message}", style = MaterialTheme.typography.bodySmall) }
+            (vm.blocks as? CalResult.Failed)?.let { Text("作業ブロックを取得できませんでした: ${it.message}", style = MaterialTheme.typography.bodySmall) }
             HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Timeline(
                 day = vm.day,
@@ -532,9 +532,9 @@ fun TodayScreen(
     if (wakeAsk) AlertDialog(
         onDismissRequest = { wakeAsk = false },
         title = { Text("起床を記録して今日を始める") },
-        text = { Text("${dayTitle(vm.day)}の夜の締めがまだ。起床を記録すると、その日の締めはアプリからできなくなる（日記は、書いた一言から朝の提案のときに作る）。") },
+        text = { Text("${dayTitle(vm.day)}の夜の締めが未完了です。起床を記録すると、その日の締めはアプリから行えなくなります（日記は一言をもとに朝の提案時に作成されます）。") },
         confirmButton = { TextButton(onClick = { wakeAsk = false; vm.wake(onOpenTriage) }) { Text("起床する") } },
-        dismissButton = { TextButton(onClick = { wakeAsk = false }) { Text("やめる") } },
+        dismissButton = { TextButton(onClick = { wakeAsk = false }) { Text("キャンセル") } },
     )
     // 長押しの済みも、理由を聞いてから送る（Discord のボタンと同じ。要件 1節の課題）
     doneAsk?.let { t ->
@@ -584,14 +584,14 @@ private fun PlanBand(
     GroupCard(Modifier.padding(top = 8.dp)) {
         Row(
             Modifier.fillMaxWidth()
-                .clickable(enabled = tasks.isNotEmpty(), onClickLabel = if (open) "畳む" else "開く") { open = !open }
+                .clickable(enabled = tasks.isNotEmpty(), onClickLabel = if (open) "折りたたむ" else "開く") { open = !open }
                 .heightIn(min = 44.dp)
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("今日やる ${tasks.count { it.id !in closed }}", style = type.titleSmall, fontWeight = FontWeight.Bold)
             val note = when {
-                tasks.isEmpty() -> if (s.morningDone) "今日やるものは決めていない" else "朝の振り分けで選んだものが並ぶ"
+                tasks.isEmpty() -> if (s.morningDone) "今日やるタスクは未選択です" else "朝の振り分けで選んだタスクが並びます"
                 open && compact && listState.canScrollForward -> "下に続きあり"
                 else -> ""
             }
@@ -652,7 +652,7 @@ private fun PlanRow(
                     }
                     .width(44.dp).fillMaxHeight().heightIn(min = 44.dp),
                 contentAlignment = Alignment.Center,
-            ) { Icon(AppIcons.DragIndicator, contentDescription = "引っ張って時間に置く", tint = muted) }
+            ) { Icon(AppIcons.DragIndicator, contentDescription = "ドラッグしてタイムラインに配置", tint = muted) }
         } else if (done) {
             Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) {
                 // 取りやめはチェックを付けず、題に線を引く
@@ -712,7 +712,7 @@ private fun OutboxLine(container: AppContainer) {
     if (pending > 0) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "送信待ち $pending 件（つながったら送る）",
+                "送信待ち $pending 件（接続後に自動送信）",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
@@ -728,7 +728,7 @@ private fun OutboxLine(container: AppContainer) {
                 }
             }
             TextButton(onClick = { scope.launch { container.sender.clearRejected() } }) {
-                Text(if (rejected.size > 3) "断られた ${rejected.size} 件を見たので消す" else "見たので消す")
+                Text(if (rejected.size > 3) "失敗した ${rejected.size} 件を消去" else "確認して消去")
             }
         }
     }
@@ -750,8 +750,8 @@ private fun SummaryLine(
     when (state) {
         SummaryState.Loading -> Text("読み込み中…", style = MaterialTheme.typography.bodyMedium)
         SummaryState.NotConfigured -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("API につながっていない。", style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onOpenSettings) { Text("設定で接続を入れる") }
+            Text("API に未接続です。", style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onOpenSettings) { Text("設定で接続する") }
         }
         is SummaryState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
             Text(state.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -790,19 +790,19 @@ private fun SummaryLine(
                     if (state.summary.canWake) {
                         // 前の日のまま朝になった: 起床を送ると今日に切り替わり、そのまま振り分けに入る（要件 4.53）
                         MorningBanner(
-                            if (waking) "今日に切り替えています…" else "起きて仕分けへ", "起床",
+                            if (waking) "今日に切り替え中…" else "起きて振り分けへ", "起床",
                             { onWake(state.summary.nightDone) }, Modifier.weight(1f),
                         )
                     } else if (state.summary.morningDone) {
                         EntryChip("朝 済・提案", AppIcons.Check, onOpenTriage)
                         Spacer(Modifier.weight(1f))
                     } else {
-                        MorningBanner("朝の振り分けがまだ", "始める", onOpenTriage, Modifier.weight(1f))
+                        MorningBanner("朝の振り分けが未完了です", "始める", onOpenTriage, Modifier.weight(1f))
                     }
                     if (state.summary.nightDone) EntryChip("夜 済", AppIcons.Check, onOpenNight) else EntryChip("夜の締め", AppIcons.DarkMode, onOpenNight)
                 }
                 if (state.summary.wakeUnread) Text(
-                    "起床が routine_bot に届いていない。朝の提案が作られないかもしれない（obsidian の Bot を確かめる）",
+                    "起床が routine_bot に届いていません。朝の提案が作成されない可能性があります（obsidian の Bot を確認してください）",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -844,7 +844,7 @@ private fun MorningBanner(text: String, button: String, onClick: () -> Unit, mod
 internal fun calendarText(r: CalResult<List<CalEvent>>?): String? = when (r) {
     null, CalResult.NotConnected -> null
     is CalResult.Ok -> "予定 ${r.value.size}"
-    CalResult.NeedsConsent -> "予定 ?（Google の許可が外れている）"
+    CalResult.NeedsConsent -> "予定 ?（Google 連携が切れています）"
     is CalResult.Failed -> "予定 ?"
 }
 

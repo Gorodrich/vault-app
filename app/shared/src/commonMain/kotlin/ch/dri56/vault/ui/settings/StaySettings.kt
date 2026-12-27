@@ -59,15 +59,15 @@ class StaySettingsViewModel(internal val recorder: StayRecorder, private val loc
     fun setHome() {
         if (busy) return
         busy = true
-        message = "いまいる場所を調べています…"
+        message = "現在地を取得中…"
         viewModelScope.launch {
             val fix = location.current(precise = true, maxAgeMs = 0)
             message = when {
-                fix == null -> "いまいる場所が分からなかった。端末の位置情報がオンか確かめて、もう一度押す"
-                fix.acc > HOME_MAX_ERROR -> "位置が粗い（誤差 約${fix.acc.roundToInt()}m）ので登録しなかった。窓の近くなどで、もう一度押す"
+                fix == null -> "現在地を取得できませんでした。端末の位置情報がオンか確認して、もう一度お試しください"
+                fix.acc > HOME_MAX_ERROR -> "位置精度が低いため登録しませんでした（誤差 約${fix.acc.roundToInt()}m）。窓の近くなどで再度お試しください"
                 else -> {
                     recorder.setHome(fix)
-                    "自宅を登録した（誤差 約${fix.acc.roundToInt()}m）"
+                    "自宅を登録しました（誤差 約${fix.acc.roundToInt()}m）"
                 }
             }
             busy = false
@@ -77,7 +77,7 @@ class StaySettingsViewModel(internal val recorder: StayRecorder, private val loc
     fun turn(on: Boolean) {
         viewModelScope.launch {
             recorder.turn(on)
-            message = if (on) "オンにした。10分以上とどまると、日記タブに出る" else null
+            message = if (on) "オンにしました。10分以上滞在すると日記タブに表示されます" else null
         }
     }
 
@@ -92,10 +92,10 @@ internal fun StaySettings(container: AppContainer) {
     val log = vm.recorder.log.collectAsState().value ?: return
     val problem by vm.recorder.problem.collectAsState()
     val askHere = container.location.rememberPermission(background = false) { ok ->
-        if (ok) vm.setHome() else vm.message = "「正確な位置情報」が許可されなかった。端末の設定で許可すると登録できる"
+        if (ok) vm.setHome() else vm.message = "「正確な位置情報」が許可されませんでした。端末の設定で許可すると登録できます"
     }
     val askAlways = container.location.rememberPermission(background = true) { ok ->
-        if (ok) vm.turn(true) else vm.message = "許可がそろっていない。端末の設定で、位置情報を「常に許可」、「身体活動」を許可にするとオンにできる"
+        if (ok) vm.turn(true) else vm.message = "必要な権限が不足しています。端末の設定で位置情報を「常に許可」、および「身体活動」を許可するとオンにできます"
     }
     // 画面に戻るたびに、許可の状態を読み直す（端末の設定から戻ったとき）
     var tick by remember { mutableStateOf(0) }
@@ -111,43 +111,43 @@ internal fun StaySettings(container: AppContainer) {
     var replacing by remember { mutableStateOf(false) }
     val home = log.home
 
-    SectionTitle("とどまった場所", instant = home != null)
+    SectionTitle("滞在場所", instant = home != null)
     GroupCard {
         if (home == null) {
             CardPart {
-                Muted("10分以上とどまった場所を、日記タブに自動で出す。自宅の住所を出さないように、先に自宅を登録する（位置は端末の外に出さず、「自宅」という名前だけを送る）。")
-                Button(onClick = askHere, enabled = !vm.busy) { Text("いまいる場所を自宅にする") }
+                Muted("10分以上滞在した場所を日記タブに自動で表示します。自宅の住所を外部に出さないよう、先に自宅を登録してください（座標は端末外に送信せず、「自宅」という名前のみ送信します）。")
+                Button(onClick = askHere, enabled = !vm.busy) { Text("現在地を自宅として登録") }
             }
         } else {
             if (log.on && !allowed) NoticeBand(
-                Notice("位置情報の「常に許可」か「身体活動」の許可がないので、記録できない", ok = false),
+                Notice("位置情報の「常に許可」または「身体活動」が許可されていないため記録できません", ok = false),
                 Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
             )
             trouble?.let {
                 NoticeBand(Notice(stayTrouble(it), ok = false), Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
             }
             SwitchRow(
-                "とどまった場所の記録",
-                "10分以上とどまった場所を日記タブに出す。持ち歩く端末だけオンにする" +
-                    if (allowed) "" else "。オンにすると開く画面では、位置情報を「常に許可」にする",
+                "滞在場所の記録",
+                "10分以上滞在した場所を日記タブに表示します。持ち歩く端末のみオンにしてください" +
+                    if (allowed) "" else "（権限画面では位置情報を「常に許可」にしてください）",
                 checked = log.on && allowed,
                 onChange = { want -> if (want) askAlways() else vm.turn(false) },
             )
             if (log.events.isNotEmpty()) {
                 InsetDivider()
-                PlaceRow("記録の様子", "抜けたときに原因を調べるためのもの。位置は入らず、端末の外にも送らない", "見る", enabled = true) { showing = true }
+                PlaceRow("記録の様子", "記録漏れの原因確認用ログです。位置情報は含まれず、端末外にも送信されません", "見る", enabled = true) { showing = true }
             }
             InsetDivider()
-            PlaceRow("自宅", "登録済み。名前だけを送る", "登録し直す", enabled = !vm.busy) { replacing = true }
+            PlaceRow("自宅", "登録済み（名前のみ送信）", "再登録", enabled = !vm.busy) { replacing = true }
             log.places.filterNot { it.home }.forEach { p ->
                 InsetDivider()
-                PlaceRow(p.name, "名前を付けた場所。名前だけを送る", "消す", enabled = !vm.busy) { vm.forget(p) }
+                PlaceRow(p.name, "名前を付けた場所（名前のみ送信）", "削除", enabled = !vm.busy) { vm.forget(p) }
             }
         }
         val waiting = log.stays.count { !it.sent }
         if (waiting > 0 && problem != null) {
             InsetDivider()
-            CardPart { Text("まだ送れていない記録 $waiting 件: $problem", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            CardPart { Text("未送信の記録 $waiting 件: $problem", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         }
         vm.message?.let {
             InsetDivider()
@@ -157,14 +157,14 @@ internal fun StaySettings(container: AppContainer) {
     if (showing) EventsDialog(log.events) { showing = false }
     if (replacing) AlertDialog(
         onDismissRequest = { replacing = false },
-        title = { Text("いまいる場所を自宅にする") },
-        text = { Text("今の登録と置き換える。離れた場所なら、前の自宅は「前の自宅」という名前で残る（住所は出ないまま）。") },
-        confirmButton = { TextButton(onClick = { replacing = false; askHere() }) { Text("自宅にする") } },
-        dismissButton = { TextButton(onClick = { replacing = false }) { Text("やめる") } },
+        title = { Text("現在地を自宅として登録") },
+        text = { Text("現在の登録を上書きします。離れた場所の場合、以前の自宅は「前の自宅」として残ります（住所は表示されません）。") },
+        confirmButton = { TextButton(onClick = { replacing = false; askHere() }) { Text("登録する") } },
+        dismissButton = { TextButton(onClick = { replacing = false }) { Text("キャンセル") } },
     )
 }
 
-internal fun stayTrouble(why: String) = "${why}なので、とどまった場所の記録が抜けるかもしれない"
+internal fun stayTrouble(why: String) = "${why}のため、滞在場所の記録が漏れる可能性があります"
 
 internal fun eventLine(e: StayEvent): String {
     val t = Instant.fromEpochMilliseconds(e.at).toLocalDateTime(JST)

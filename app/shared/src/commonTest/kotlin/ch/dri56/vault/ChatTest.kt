@@ -60,10 +60,10 @@ class ChatTest {
                 ChatItem.Mine("1", "相談したい", at = AT),
                 ChatItem.Reply("4-0", "読みます"),
                 ChatItem.Tool("4-1", "Read", ToolKind.Read, "タスク.md を読んだ", detail = "50_運用/タスク.md", result = "中身"),
-                ChatItem.Note("8", "フック（本文チェック・推測チェック）に止められたので、ここから書き直し", NoteKind.Retry),
+                ChatItem.Note("8", "フック（本文チェック・推測チェック）で中断されたため、ここから書き直します", NoteKind.Retry),
                 ChatItem.Reply("9-0", "書き直した答え", at = AT),
                 ChatItem.Mine("12", "続き", at = AT),
-                ChatItem.Note("13", "返事を作れなかった（exit 1）", NoteKind.Warning),
+                ChatItem.Note("13", "回答を生成できませんでした（exit 1）", NoteKind.Warning),
             ),
             chatItems(events),
         )
@@ -80,11 +80,11 @@ class ChatTest {
         )
         assertEquals(
             listOf(
-                ChatItem.Note("1", "ここから Claude アプリで続けた", NoteKind.ToClaude),
+                ChatItem.Note("1", "ここから Claude アプリで継続しました", NoteKind.ToClaude),
                 ChatItem.Mine("2", "外から", listOf(SentFile("画像"), SentFile("画像")), AT, viaClaude = true),
                 ChatItem.Reply("3-0", "答え", at = AT),
-                ChatItem.Note("4", "アプリに戻った（アプリに戻した）", NoteKind.FromClaude),
-                ChatItem.Note("5", "アプリに戻った（アプリに戻した）。Claude アプリで話した分はここに出ないが、Claude は覚えている", NoteKind.FromClaude),
+                ChatItem.Note("4", "アプリに戻りました（アプリに戻した）", NoteKind.FromClaude),
+                ChatItem.Note("5", "アプリに戻りました（アプリに戻した）。Claude アプリでのやり取りはここに表示されませんが、Claude は記憶しています", NoteKind.FromClaude),
             ),
             chatItems(events),
         )

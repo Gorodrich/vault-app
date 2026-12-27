@@ -79,7 +79,7 @@ def set_fm_list(text: str, key: str, values: list[str]) -> str:
     """frontmatter の key を `key: [a, b]` に置き換える（なければ末尾に足す）。"""
     m = FM_RE.match(text)
     if not m:
-        raise ValueError("frontmatter がない")
+        raise ValueError("frontmatter がありません")
     new_line = f"{key}: [{', '.join(values)}]"
     lines = m.group(1).split("\n")
     out, i, found = [], 0, False
@@ -112,7 +112,7 @@ def set_fm_scalar(text: str, key: str, value: str) -> str:
     """frontmatter の key を `key: value` に置き換える（なければ末尾に足す）。value は書く形のまま（"" で空にする）。"""
     m = FM_RE.match(text)
     if not m:
-        raise ValueError("frontmatter がない")
+        raise ValueError("frontmatter がありません")
     new_line = f"{key}: {value}" if value != "" else f"{key}:"
     lines = m.group(1).split("\n")
     for i, line in enumerate(lines):
@@ -213,7 +213,7 @@ def entry_lines(time: str | None, body: str) -> list[str]:
     """本文（複数行あり）を手動欄の行にする。2行目以降は字下げ（POST notes と同じ）。"""
     parts = [l.rstrip() for l in body.splitlines() if l.strip()]
     if not parts:
-        raise ValueError("本文が空")
+        raise ValueError("本文が空です")
     first = f"{time} {parts[0]}" if time else parts[0]
     return [first] + [f"  {l.strip()}" for l in parts[1:]]
 

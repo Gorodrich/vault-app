@@ -35,7 +35,7 @@ class NotConnected(GoogleError):
     """認可のファイルがない（まだつないでいない）。"""
 
     def __init__(self):
-        super().__init__(0, "Google につないでいない（常時稼働機で google_authorize.py を動かす）")
+        super().__init__(0, "Google と未連携です（常時稼働機で google_authorize.py を動かす）")
 
 
 class NeedsAuth(GoogleError):
@@ -78,7 +78,7 @@ class GoogleCalendar:
         except FileNotFoundError:
             raise NotConnected from None
         except (OSError, ValueError, KeyError, TypeError):
-            raise NeedsAuth(0, "Google の認可のファイルが読めない") from None
+            raise NeedsAuth(0, "Google 認証ファイルを読み込めませんでした") from None
 
     def _access_token(self, renew: bool = False) -> str:
         with self._lock:
@@ -93,8 +93,8 @@ class GoogleCalendar:
             if status != 200 or "access_token" not in d:
                 code = str(d.get("error", ""))
                 if code in ("invalid_grant", "invalid_client", "unauthorized_client"):
-                    raise NeedsAuth(status, f"Google の認可が使えない（{code}）")
-                raise GoogleError(status, f"Google のトークンが取れない（{code}）")
+                    raise NeedsAuth(status, f"Google の認証が無効です（{code}）")
+                raise GoogleError(status, f"Google トークンを取得できませんでした（{code}）")
             self._token = (cred["refresh_token"], d["access_token"], time.monotonic() + int(d.get("expires_in", 3600)) - 60)
             return d["access_token"]
 
@@ -103,7 +103,7 @@ class GoogleCalendar:
         try:
             return self.send(method, url, headers, data)
         except OSError as e:
-            raise GoogleError(0, f"Google につながらない（{type(e).__name__}）") from None
+            raise GoogleError(0, f"Google に接続できませんでした（{type(e).__name__}）") from None
 
     def call(self, method: str, *path: str, params: dict | None = None, body: dict | None = None) -> dict:
         url = "/".join([BASE, *(urllib.parse.quote(p, safe="") for p in path)])

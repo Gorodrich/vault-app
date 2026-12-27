@@ -124,7 +124,7 @@ class AutoPlacer:
                 continue                            # 済んだ・本人が外した・もう置いてある: 知らせるまでもない
             at = free_start(max(start, now, lo), length, busy, limit)
             if at is None:
-                skipped.append({"id": task_id, "title": self.vault.tc.title_of(task.body), "reason": "24時までに空きがない"})
+                skipped.append({"id": task_id, "title": self.vault.tc.title_of(task.body), "reason": "24時までに空きがありません"})
                 continue
             targets.append((task, at, at + length))
             busy.append((at, at + length))

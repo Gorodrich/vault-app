@@ -225,17 +225,17 @@ class AndroidBlockAlarms(private val context: Context) : BlockAlarms {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, "作業ブロックの開始", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "今日のタイムラインに置いたブロックの始まり"
+                    description = "タイムラインに配置した作業ブロックの開始時刻"
                 }
             )
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_NIGHT, "夜の締めの声かけ", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "決めた時刻に、夜の締めを促す"
+                NotificationChannel(CHANNEL_NIGHT, "夜の締めの通知", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "設定した時刻に夜の締めをお知らせします"
                 }
             )
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_EXPIRY, "期限が近いとき", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Claude のログインと接続トークンの期限"
+                    description = "Claude ログインや接続トークンの有効期限"
                 }
             )
         }
@@ -275,7 +275,7 @@ class BlockAlarmReceiver : BroadcastReceiver() {
         val n = NotificationCompat.Builder(context, AndroidBlockAlarms.CHANNEL_NIGHT)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("夜の締め")
-            .setContentText("やり残しと日記を見て、今日を閉じる")
+            .setContentText("やり残しと日記を確認して、今日を締めくくりましょう")
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(open)
             .setAutoCancel(true)

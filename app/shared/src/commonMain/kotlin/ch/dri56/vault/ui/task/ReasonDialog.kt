@@ -53,6 +53,6 @@ fun ReasonDialog(
             }
         },
         confirmButton = { TextButton(onClick = { onOk(reasonOrNull(text)) }) { Text(ok) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )
 }

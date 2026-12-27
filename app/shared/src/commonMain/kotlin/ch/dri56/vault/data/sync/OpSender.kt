@@ -58,16 +58,16 @@ sealed class Op(val label: String) {
     /** 本人が決めた所要時間（分。5分単位）。null は外す（次の見積もりは Claude に任せる） */
     class SetEstimate(val task: TaskView, val minutes: Int?) :
         Op(if (minutes == null) "所要時間を外す" else "所要時間を${durationText(minutes)}に")
-    class Wait(val task: TaskView, val what: String) : Op("「${task.title}」に待ちの印")
+    class Wait(val task: TaskView, val what: String) : Op("「${task.title}」を待ちに設定")
     class Unwait(val task: TaskView) : Op("「${task.title}」の待ちを外す")
-    class RejectUnwait(val task: TaskView) : Op("「${task.title}」の待ち解除候補を退ける")
+    class RejectUnwait(val task: TaskView) : Op("「${task.title}」の待ち解除候補を却下")
     class RejectCandidate(val task: TaskView, val reason: String? = null) : Op("「${task.title}」の完了候補を却下")
-    class TriageDone(val day: LocalDate, val kind: String) : Op("振り分けを終えた印")
+    class TriageDone(val day: LocalDate, val kind: String) : Op("振り分け完了の記録")
     /**
      * 夜の締めの日記の下書きを routine_bot に頼む（構築方針 決定事項43）。key がそのまま頼みの req になる
      * （送り直しでも同じ頼み）。頼みはその日の「締め済み」の印にもなる（Bot が振り返りの DM を出さない）
      */
-    class DiaryDraft(val day: LocalDate) : Op("$day の日記の下書きを頼む")
+    class DiaryDraft(val day: LocalDate) : Op("$day の日記下書きをリクエスト")
     /** 起床（要件 4.53）。API の活動日を、押した日に切り替える。朝の提案はまだ作らない */
     class Wake : Op("起床") {
         val day: LocalDate = at.toLocalDateTime(JST).date
@@ -75,7 +75,7 @@ sealed class Op(val label: String) {
     /** 就寝の時刻を routine_bot に伝える（仮の睡眠時間に使う）。日記の「就寝」の一言は別に足す */
     class Sleep(val day: LocalDate) : Op("就寝の時刻")
     /** 朝の提案（/today）を頼む。plan と振り分けを終えた印より後に送る（その結果を踏まえて作るため）。key が頼みの req */
-    class TodayDraft(val day: LocalDate, val redo: Boolean) : Op("今日の提案を頼む")
+    class TodayDraft(val day: LocalDate, val redo: Boolean) : Op("今日の提案をリクエスト")
     /** 一言を日次ノートの「## 手動」欄に足す（day は書いた時点の活動日） */
     class Note(val day: LocalDate, val text: String) : Op("一言「${text.lineSequence().first().take(20)}」")
     /**
@@ -83,7 +83,7 @@ sealed class Op(val label: String) {
      * ほかで書き換えられていたら API が 409 を返す（上書きしない）。text が null なら消す
      */
     class EditNote(val day: LocalDate, val index: Int, val raw: String, val text: String?) :
-        Op((if (text == null) "一言を消す「" else "一言を直す「") + raw.lineSequence().first().take(20) + "」")
+        Op((if (text == null) "一言を削除「" else "一言を編集「") + raw.lineSequence().first().take(20) + "」")
     /** 習慣の値（frontmatter）。values は送る項目だけ（JsonNull で空にする）。項目名は API のまま（wake・mood など） */
     class Habits(val day: LocalDate, val values: Map<String, JsonElement>) : Op("$day の習慣の値")
 }

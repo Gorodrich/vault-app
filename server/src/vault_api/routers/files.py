@@ -44,9 +44,9 @@ def safe_name(name: str | None) -> str:
 async def _read(file: UploadFile) -> bytes:
     data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
-        raise HTTPException(413, f"大きすぎる（{MAX_BYTES // 1024 // 1024}MB まで）")
+        raise HTTPException(413, f"ファイルサイズが大きすぎます（上限 {MAX_BYTES // 1024 // 1024}MB）")
     if not data:
-        raise HTTPException(422, "中身が空")
+        raise HTTPException(422, "ファイルが空です")
     return data
 
 
@@ -90,15 +90,15 @@ def thumbnail(path: Path) -> bytes:
 def upload_thumb(day: str, box: str, ctx: Ctx = Depends(get_ctx)):
     # upload が作る形だけを受ける（ほかのフォルダを読ませない）
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day, re.ASCII) or not re.fullmatch(r"[0-9a-f]{8}", box):
-        raise HTTPException(404, "その添付はない")
+        raise HTTPException(404, "添付ファイルが見つかりません")
     folder = ctx.settings.uploads_dir / day / box
     path = next((p for p in folder.iterdir() if p.is_file()), None) if folder.is_dir() else None
     if path is None:
-        raise HTTPException(404, "その添付はない（30日で消える）")
+        raise HTTPException(404, "添付ファイルが見つかりません（30日で自動削除されます）")
     try:
         data = thumbnail(path)
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-        raise HTTPException(415, "画像として開けない") from None
+        raise HTTPException(415, "画像として開けません") from None
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 

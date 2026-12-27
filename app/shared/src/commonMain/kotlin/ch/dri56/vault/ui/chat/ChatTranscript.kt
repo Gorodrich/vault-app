@@ -149,11 +149,11 @@ fun groupTools(items: List<ChatItem>): List<ChatItem> = buildList {
 
 /** Claude アプリで続けた印。向こうで話した分は、この2つの印の間に並ぶ。synced がないもの（2026-12-28 より前）は、話した分を持っていない */
 private fun remoteNote(e: ChatEvent): ChatItem.Note =
-    if (e.data.str("state") == "start") ChatItem.Note("${e.seq}", "ここから Claude アプリで続けた", NoteKind.ToClaude)
+    if (e.data.str("state") == "start") ChatItem.Note("${e.seq}", "ここから Claude アプリで継続しました", NoteKind.ToClaude)
     else {
         val synced = (e.data["synced"] as? JsonPrimitive)?.booleanOrNull == true
-        val missing = if (synced) "" else "。Claude アプリで話した分はここに出ないが、Claude は覚えている"
-        ChatItem.Note("${e.seq}", "アプリに戻った（${e.data.str("reason") ?: "終えた"}）$missing", NoteKind.FromClaude)
+        val missing = if (synced) "" else "。Claude アプリでのやり取りはここに表示されませんが、Claude は記憶しています"
+        ChatItem.Note("${e.seq}", "アプリに戻りました（${e.data.str("reason") ?: "終えた"}）$missing", NoteKind.FromClaude)
     }
 
 private fun isMain(line: JsonObject): Boolean = line["parent_tool_use_id"].let { it == null || it is JsonNull }
@@ -199,7 +199,7 @@ private fun claudeLine(seq: Int, line: JsonObject, results: Map<String, Pair<Str
             }
             texts.firstOrNull { it.startsWith(STOP_FEEDBACK) }?.let { fb ->
                 val labels = STOP_LABEL.findAll(fb).map { it.groupValues[1] }.distinct().joinToString("・").ifEmpty { "理由不明" }
-                out += ChatItem.Note("$seq", "フック（$labels）に止められたので、ここから書き直し", NoteKind.Retry)
+                out += ChatItem.Note("$seq", "フック（$labels）で中断されたため、ここから書き直します", NoteKind.Retry)
             }
         }
     }
@@ -216,9 +216,9 @@ private fun endNote(e: ChatEvent): ChatItem.Note? {
     val detail = e.data.str("detail")?.let { "（$it）" }.orEmpty()
     return when (e.data.str("status")) {
         "done" -> null
-        "stopped" -> ChatItem.Note("${e.seq}", "止めた", NoteKind.Stopped)
-        "interrupted" -> ChatItem.Note("${e.seq}", "返事が途中で終わった$detail", NoteKind.Warning)
-        else -> ChatItem.Note("${e.seq}", "返事を作れなかった$detail", NoteKind.Warning)
+        "stopped" -> ChatItem.Note("${e.seq}", "停止しました", NoteKind.Stopped)
+        "interrupted" -> ChatItem.Note("${e.seq}", "回答が途中で終了しました$detail", NoteKind.Warning)
+        else -> ChatItem.Note("${e.seq}", "回答を生成できませんでした$detail", NoteKind.Warning)
     }
 }
 

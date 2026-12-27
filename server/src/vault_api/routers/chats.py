@@ -38,7 +38,7 @@ def _json(ctx: Ctx, c: dict) -> dict:
 def _chat(chat_id: str, ctx: Ctx = Depends(get_ctx)) -> dict:
     c = ctx.db.chat(chat_id)
     if c is None:
-        raise HTTPException(404, "その会話はない")
+        raise HTTPException(404, "会話が見つかりません")
     return c
 
 
@@ -74,7 +74,7 @@ async def new_chat(body: NewChat, request: Request, ctx: Ctx = Depends(get_ctx))
         if body.task_id:
             t, _ = ctx.vault.find_task(body.task_id)
             if t is None:
-                return 404, {"detail": f"🆔 {body.task_id} がない"}
+                return 404, {"detail": f"🆔 {body.task_id} が見つかりません"}
             title, prompt, project = ctx.vault.tc.title_of(t.body), task_prompt(ctx, body.text, t), t.project
         chat_id = ctx.chats.create(title, body.task_id, project)
         ctx.chats.start_turn(chat_id, body.text, prompt)
@@ -91,9 +91,9 @@ def get_chat(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
 async def send_message(body: Message, request: Request, c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
     def run():
         if ctx.chats.running(c["id"]):
-            return 409, {"detail": "まだ返事を作っている（終わってから送るか、止める）", "chat": _json(ctx, c)}
+            return 409, {"detail": "回答を生成中です（完了を待つか停止してください）", "chat": _json(ctx, c)}
         if ctx.remote and ctx.remote.busy(c["id"]):
-            return 409, {"detail": "Claude アプリで続けている（アプリに戻してから送る）", "chat": _json(ctx, c)}
+            return 409, {"detail": "Claude アプリで継続中です（アプリに戻してから送信してください）", "chat": _json(ctx, c)}
         ctx.chats.start_turn(c["id"], body.text)
         return 202, {"chat": _json(ctx, ctx.db.chat(c["id"]))}
     return write_op(ctx, request, run, vault_lock=False)
@@ -111,17 +111,17 @@ async def start_remote(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
     """Claude アプリで続ける: 同じ会話をリモートコントロール付きの対話の claude で起動し、URL を返す（remote.py）。
     もう続けていれば、その URL を返す。"""
     if ctx.settings.read_only:
-        raise HTTPException(503, "書き込みは止めてある（VAULT_API_READ_ONLY）")
+        raise HTTPException(503, "現在読み取り専用です（VAULT_API_READ_ONLY）")
     if ctx.chats.running(c["id"]):
-        raise HTTPException(409, "まだ返事を作っている（終わってから続ける）")
+        raise HTTPException(409, "回答を生成中です（完了してからご利用ください）")
     if not c.get("session_id"):
-        raise HTTPException(409, "まだ Claude の会話ができていない（一度返事が来てから続ける）")
+        raise HTTPException(409, "まだ会話が開始されていません（一度回答を受け取ってからご利用ください）")
     try:
         url = await ctx.remote.start(c["id"], c["session_id"], c["title"])
     except RemoteError as e:
-        raise HTTPException(502, f"Claude アプリで続ける用意ができなかった: {e}") from None
+        raise HTTPException(502, f"Claude アプリでの継続準備に失敗しました: {e}") from None
     except OSError as e:
-        raise HTTPException(502, f"tmux を動かせない: {e}") from None
+        raise HTTPException(502, f"tmux を起動できませんでした: {e}") from None
     return {"url": url, "chat": _json(ctx, ctx.db.chat(c["id"]))}
 
 

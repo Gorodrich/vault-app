@@ -60,7 +60,7 @@ internal fun EventJson.toEvent() = CalEvent(calendarId, title, allDay, start?.le
 internal fun BlockJson.toBlock() = Block(eventId, taskId, title, time(start), time(end))
 
 private fun <T> part(state: String, message: String?, items: () -> List<T>): CalResult<List<T>> = when (state) {
-    "ok" -> runCatching { items() }.fold({ CalResult.Ok(it) }, { CalResult.Failed("応答を読めない（${it.message}）") })
+    "ok" -> runCatching { items() }.fold({ CalResult.Ok(it) }, { CalResult.Failed("応答を読み込めませんでした（${it.message}）") })
     "not_connected", "no_calendar" -> CalResult.NotConnected
     "needs_auth" -> CalResult.NeedsConsent
     else -> CalResult.Failed(message ?: state)

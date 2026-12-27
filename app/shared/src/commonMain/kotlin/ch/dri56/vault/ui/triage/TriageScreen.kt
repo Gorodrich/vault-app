@@ -145,7 +145,7 @@ private fun Header(vm: TriageViewModel, onClose: () -> Unit) {
             Text(
                 listOfNotNull(
                     dayTitle(vm.day),
-                    if (vm.sending > 0) "送っています（${vm.sending}）" else null,
+                    if (vm.sending > 0) "送信中（${vm.sending}）" else null,
                     if (vm.queued > 0) "送信待ち ${vm.queued}" else null,
                 ).joinToString("・"),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
@@ -280,11 +280,11 @@ private fun PlacementNote(p: DiaryDraft) {
     val r = p.placement
     val style = MaterialTheme.typography.bodyMedium
     when {
-        p.placementError != null -> Text("タイムラインにまだ置けていない（自動でやり直す）: ${p.placementError}", style = MaterialTheme.typography.bodySmall)
+        p.placementError != null -> Text("タイムラインへの配置に失敗しました（自動で再試行します）: ${p.placementError}", style = MaterialTheme.typography.bodySmall)
         r == null || (r.placed == 0 && r.skipped.isEmpty()) -> Unit
         else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (r.placed > 0) Text("${r.placed} 件をタイムラインに置いた。今日タブで動かせる", style = style)
-            r.skipped.forEach { Text("置けなかった: ${it.title}（${it.reason}）", style = style, color = MaterialTheme.colorScheme.error) }
+            if (r.placed > 0) Text("${r.placed} 件をタイムラインに配置しました。今日タブで調整できます", style = style)
+            r.skipped.forEach { Text("配置できませんでした: ${it.title}（${it.reason}）", style = style, color = MaterialTheme.colorScheme.error) }
         }
     }
 }
@@ -299,7 +299,7 @@ private fun ProposalCard(vm: TriageViewModel, summaryWhenDone: Boolean) {
     val colors = MaterialTheme.colorScheme
     if (p == null) {
         if (vm.summary?.morningDone == true && vm.canPropose) {
-            OutlinedButton(onClick = { vm.requestProposal(redo = true) }, modifier = Modifier.fillMaxWidth()) { Text("振り分けを踏まえて提案を作る") }
+            OutlinedButton(onClick = { vm.requestProposal(redo = true) }, modifier = Modifier.fillMaxWidth()) { Text("振り分け結果から提案を作成") }
         }
         return
     }
@@ -308,24 +308,24 @@ private fun ProposalCard(vm: TriageViewModel, summaryWhenDone: Boolean) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     when (p.status) {
-                        "running" -> "Claude が今日の提案を作っています"
-                        "queued" -> "順番を待っています（ほかの Claude の作業の後）"
-                        else -> "今日の提案を頼んでいます…"
+                        "running" -> "Claude が今日の提案を作成中です"
+                        "queued" -> "順番待ち中です（他の Claude の処理完了後に開始します）"
+                        else -> "今日の提案をリクエスト中…"
                     },
                     style = MaterialTheme.typography.titleSmall,
                 )
                 LinearProgressIndicator(trackColor = colors.secondaryContainer, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
-                Text("閉じても裏で続く。できたら今日タブの「朝 済・提案」から読める", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text("閉じてもバックグラウンドで続きます。完了後は今日タブの「朝 済・提案」から見られます", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 if (vm.proposalNotPickedUp) {
-                    Text("routine_bot がまだ受けていない。送信待ちのままか、obsidian の Bot が止まっているかもしれない", style = MaterialTheme.typography.bodySmall)
+                    Text("routine_bot がまだ受け取っていません。送信待ちのままか、obsidian の Bot が停止している可能性があります", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
         p.status == "error" -> GroupCard {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("今日の提案を作れなかった", style = MaterialTheme.typography.titleSmall, color = colors.error)
+                Text("今日の提案を作成できませんでした", style = MaterialTheme.typography.titleSmall, color = colors.error)
                 Text(p.summary.ifBlank { p.report }, style = MaterialTheme.typography.bodyMedium)
-                if (vm.canPropose) OutlinedButton(onClick = { vm.requestProposal(redo = true) }) { Text("もう一度頼む") }
+                if (vm.canPropose) OutlinedButton(onClick = { vm.requestProposal(redo = true) }) { Text("もう一度試す") }
             }
         }
         else -> {
@@ -336,7 +336,7 @@ private fun ProposalCard(vm: TriageViewModel, summaryWhenDone: Boolean) {
                 }
             }
             PlacementNote(p)
-            if (vm.canPropose) TextButton(onClick = { vm.requestProposal(redo = true) }) { Text("今の振り分けで提案を作り直す") }
+            if (vm.canPropose) TextButton(onClick = { vm.requestProposal(redo = true) }) { Text("現在の振り分けで提案を再作成") }
         }
     }
 }
@@ -370,7 +370,7 @@ private fun CardsStep(vm: TriageViewModel, onOpenTask: (String) -> Unit) {
                 Text("1枚戻す")
             }
             Spacer(Modifier.weight(1f))
-            if (vm.night) Text("保留は明日の朝のカードに出る", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (vm.night) Text("保留にしたタスクは明日の朝のカードに表示されます", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     tapped?.let { card ->
@@ -385,10 +385,10 @@ private fun CardsStep(vm: TriageViewModel, onOpenTask: (String) -> Unit) {
     // 理由を聞く（Discord のボタンと同じく空でも可。要件 1節の課題）
     dueAsk?.let { a ->
         ReasonDialog(
-            title = if (a.due == null) "期限を外して寝かせる" else "期限を ${a.due} にする",
+            title = if (a.due == null) "期限を外す" else "期限を ${a.due} にする",
             ok = if (a.due == null) "外す" else "変える",
-            note = (if (a.due == null) "台帳の「## 未完了」の末尾へ移り、元の期限が注記に残る。" else "") +
-                "今日の振り分けからは外れる。",
+            note = (if (a.due == null) "台帳の「## 未完了」末尾へ移動し、元の期限が注記に残ります。" else "") +
+                "今日の振り分け対象から外れます。",
             onOk = { reason -> dueAsk = null; vm.changeDue(a.card, a.due, reason) },
             onDismiss = { dueAsk = null },
         )
@@ -587,7 +587,7 @@ private fun TaskCard(card: TriageCard, today: LocalDate, modifier: Modifier = Mo
             }
             HorizontalDivider(color = colors.outlineVariant)
             Text(
-                "タップで期限を変える・詳細を見る",
+                "タップで期限変更・詳細表示",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             )
@@ -643,7 +643,7 @@ private fun CardActionsSheet(
             Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(card.task.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    listOfNotNull(card.task.due?.let { "今の${dueText(it, today)}。" }, "期限を変えたものは、今日の振り分けから外れる。").joinToString(""),
+                    listOfNotNull(card.task.due?.let { "現在の${dueText(it, today)}。" }, "期限を変更すると、今日の振り分け対象から外れます。").joinToString(""),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -652,7 +652,7 @@ private fun CardActionsSheet(
             SheetRow(AppIcons.Today, "明日にする", shortDate(tomorrow.toString(), today)) { onDue(tomorrow) }
             SheetRow(AppIcons.DateRange, "1週間後にする", shortDate(nextWeek.toString(), today)) { onDue(nextWeek) }
             SheetRow(AppIcons.CalendarToday, "日付を選ぶ") { picking = true }
-            if (card.task.due != null) SheetRow(AppIcons.EventBusy, "期限を外して寝かせる") { onDue(null) }
+            if (card.task.due != null) SheetRow(AppIcons.EventBusy, "期限を外す") { onDue(null) }
             HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             SheetRow(AppIcons.TaskAlt, "タスクの詳細を開く", onClick = onOpenTask)
         }
@@ -681,7 +681,7 @@ private fun WaitingStep(vm: TriageViewModel, onOpenTask: (String) -> Unit, onClo
             ProgressBar(0.9f, Modifier.weight(1f))
             Text("最後の確認", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
-        Text("返事などを待っているもの（${vm.waiting.size}件）", style = MaterialTheme.typography.titleMedium)
+        Text("返信・対応を待っているタスク（${vm.waiting.size}件）", style = MaterialTheme.typography.titleMedium)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(vm.waiting, key = { it.id }) { t ->
                 WaitingCard(t, vm.day, onOpen = { onOpenTask(t.id) }, onUnwait = { vm.unwait(t) }, onReject = { vm.rejectUnwait(t) })
@@ -732,7 +732,7 @@ private fun EndBody(icon: ImageVector, title: String, pending: Int, onRetry: () 
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Tiles(tiles)
         if (pending > 0) {
-            Text("送信待ち $pending 件。つながったら自動で送る（閉じてもよい）", style = MaterialTheme.typography.bodyMedium)
+            Text("送信待ち $pending 件。接続後に自動で送信されます（画面を閉じても問題ありません）", style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = onRetry) { Text("今すぐ送る") }
         }
     }
@@ -742,7 +742,7 @@ private fun EndBody(icon: ImageVector, title: String, pending: Int, onRetry: () 
 private fun EndStep(vm: TriageViewModel, pending: Int, onRetry: () -> Unit, onClose: () -> Unit) {
     StepLayout(bottom = {
         if (vm.added.isNotEmpty()) OutlinedButton(onClick = vm::sortAdded, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("仕分けの後に増えた ${vm.added.size} 件を見る")
+            Text("振り分け後に増えた ${vm.added.size} 件を見る")
         }
         MainButton("今日へ戻る", onClose)
     }) {
@@ -764,13 +764,13 @@ private fun HabitsStep(vm: TriageViewModel) {
     StepLayout(
         bottom = {
             Text(
-                "入れなくても先へ進める。あとから日記タブでも直せる",
+                "未入力のまま進めます。あとから日記タブで編集できます",
                 style = MaterialTheme.typography.bodySmall, color = muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
             )
             MainButton("次へ", vm::habitsDone)
         },
     ) {
-        Text("今日のこと（まだ入っていないものだけ）", style = MaterialTheme.typography.titleMedium)
+        Text("今日の記録（未入力の項目のみ）", style = MaterialTheme.typography.titleMedium)
         if ("mood" in vm.askHabits) HabitCard("気分") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 (1..5).forEach { v ->
@@ -840,8 +840,8 @@ private fun DraftStep(vm: TriageViewModel) {
     StepLayout(bottom = {
         when {
             // 書いた訂正を、押し間違えて捨てないように、書いている間は先へ進むボタンと入れ替える
-            d?.status == "done" && fix.isNotBlank() -> MainButton("訂正を足して作り直す") { vm.requestDraft(fix); fix = "" }
-            else -> MainButton(when (d?.status) { "done" -> "これでよい"; "error" -> "日記なしで先へ"; else -> "待たずに先へ" }, vm::draftDone)
+            d?.status == "done" && fix.isNotBlank() -> MainButton("修正指示を加えて再作成") { vm.requestDraft(fix); fix = "" }
+            else -> MainButton(when (d?.status) { "done" -> "これでOK"; "error" -> "日記なしで先へ"; else -> "待たずに先へ" }, vm::draftDone)
         }
     }) {
         when {
@@ -850,16 +850,16 @@ private fun DraftStep(vm: TriageViewModel) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         when (d.status) {
-                            "running" -> "Claude が日記を書いています"
-                            "queued" -> "順番を待っています（ほかの Claude の作業の後）"
-                            else -> "頼んでいます…"
+                            "running" -> "Claude が日記を作成中です"
+                            "queued" -> "順番待ち中です（他の Claude の処理完了後に開始します）"
+                            else -> "リクエスト中…"
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     LinearProgressIndicator(trackColor = colors.secondaryContainer, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
-                    Text("目安は1〜2分。閉じても裏で続き、日記タブで後から見られる", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    Text("目安は1〜2分です。閉じてもバックグラウンドで続き、日記タブから後で見られます", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     if (vm.notPickedUp) {
-                        Text("routine_bot がまだ受けていない。送信待ちのままか、obsidian の Bot が止まっているかもしれない", style = MaterialTheme.typography.bodySmall)
+                        Text("routine_bot がまだ受け取っていません。送信待ちのままか、obsidian の Bot が停止している可能性があります", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -867,9 +867,9 @@ private fun DraftStep(vm: TriageViewModel) {
                 color = colors.card, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, colors.error), modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("日記を作れなかった", style = MaterialTheme.typography.titleMedium, color = colors.error)
+                    Text("日記を作成できませんでした", style = MaterialTheme.typography.titleMedium, color = colors.error)
                     Text(d.summary.ifBlank { d.report }, style = MaterialTheme.typography.bodyMedium)
-                    OutlinedButton(onClick = { vm.requestDraft() }) { Text("もう一度頼む") }
+                    OutlinedButton(onClick = { vm.requestDraft() }) { Text("もう一度試す") }
                 }
             }
             d.status == "done" -> {
@@ -877,7 +877,7 @@ private fun DraftStep(vm: TriageViewModel) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("日記の下書き", style = MaterialTheme.typography.titleSmall, color = colors.primary, modifier = Modifier.weight(1f))
-                            StatusPill("できた", container = colors.tertiaryContainer, content = colors.onTertiaryContainer)
+                            StatusPill("作成済み", container = colors.tertiaryContainer, content = colors.onTertiaryContainer)
                         }
                         MarkdownText(vm.diaryText.trim())
                     }
@@ -886,7 +886,7 @@ private fun DraftStep(vm: TriageViewModel) {
                 FixCard(fix, onChange = { fix = it })
             }
             // 頼みの状態が読めなかった（つながらないなど）
-            else -> OutlinedButton(onClick = { vm.requestDraft() }) { Text("日記の下書きを頼む") }
+            else -> OutlinedButton(onClick = { vm.requestDraft() }) { Text("日記の下書きを作成") }
         }
         vm.draftError?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
@@ -901,7 +901,7 @@ private fun AiWorkCard(summary: String, report: String) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(AppIcons.Checklist, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                Text("AI がしたこと", style = MaterialTheme.typography.titleSmall)
+                Text("AI の処理内容", style = MaterialTheme.typography.titleSmall)
             }
             if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }
@@ -913,7 +913,7 @@ private fun AiWorkCard(summary: String, report: String) {
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (open) "畳む" else "全文を見る（タスク・知識など）", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                Text(if (open) "折りたたむ" else "全文を見る（タスク・知識など）", style = MaterialTheme.typography.labelLarge, color = colors.primary)
                 Icon(if (open) AppIcons.ExpandLess else AppIcons.ExpandMore, contentDescription = null, tint = colors.primary)
             }
         }
@@ -931,15 +931,15 @@ private fun FixCard(fix: String, onChange: (String) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(AppIcons.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-            Text("直してほしいところを伝える", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text("修正してほしい点を伝える", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Icon(if (open) AppIcons.ExpandLess else AppIcons.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (open) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = fix,
                 onValueChange = onChange,
-                label = { Text("直すこと") },
-                supportingText = { Text("書くと、下のボタンが「作り直す」に変わる") },
+                label = { Text("修正内容") },
+                supportingText = { Text("入力すると下のボタンが「再作成」に変わります") },
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -952,7 +952,7 @@ private fun NightEndStep(vm: TriageViewModel, pending: Int, onRetry: () -> Unit,
     StepLayout(
         bottom = {
             Text(
-                "「寝る」で日記に「HH:MM 就寝」を足す（時計の記録が届けば、そちらが使われる）",
+                "「寝る」で日記に「HH:MM 就寝」を追加します（スマートウォッチの記録が届いた場合はそちらが優先されます）",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedButton(onClick = { vm.finishNight(sleep = false, onDone = onClose) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("記録せずに終える") }

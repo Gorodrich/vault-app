@@ -24,7 +24,7 @@ def _one_line(v: str | None) -> str | None:
         return None
     v = " ".join(v.split())
     if not v:
-        raise ValueError("名前が空")
+        raise ValueError("名前が空です")
     return v
 
 
@@ -42,9 +42,9 @@ class Stay(BaseModel):
     @model_validator(mode="after")
     def check(self):
         if self.name is None and (self.lat is None or self.lon is None):
-            raise ValueError("name か lat・lon が要る")
+            raise ValueError("name または lat・lon が必要です")
         if self.end is not None and self.end < self.start:
-            raise ValueError("end が start より前")
+            raise ValueError("end が start より前です")
         return self
 
 
@@ -71,7 +71,7 @@ def put_stay(stay_id: StayId, body: Stay, ctx: Ctx = Depends(get_ctx)):
         name, named, candidates = old["name"], False, old["candidates"]
     elif not ctx.places.ready:
         # 名前を引けないまま受けると、座標を捨てて名前が分からなくなる。端末に残させて、後で送り直させる
-        raise HTTPException(503, "場所の名前の一覧がまだ置かれていない（places.db）")
+        raise HTTPException(503, "地名データベース（places.db）が配置されていません")
     else:
         (name, candidates), named = ctx.places.lookup(body.lat, body.lon, body.acc), False
     ctx.db.put_stay(stay_id, _iso(body.start), _iso(body.end), name, named, candidates)
@@ -82,5 +82,5 @@ def put_stay(stay_id: StayId, body: Stay, ctx: Ctx = Depends(get_ctx)):
 def rename_stay(stay_id: StayId, body: Rename, ctx: Ctx = Depends(get_ctx)):
     """名前を本人が直す。"""
     if not ctx.db.rename_stay(stay_id, body.name):
-        raise HTTPException(404, "その記録はない")
+        raise HTTPException(404, "記録が見つかりません")
     return ctx.db.stay(stay_id)

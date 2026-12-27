@@ -181,7 +181,7 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
                     if (!narrowed && fresh.isNotEmpty()) item(key = "plan") { PlanStrip(fresh, vm.today, onClick = { onNewChat(it.id, null) }) }
                     if (sections.isEmpty()) item(key = "none") {
                         Text(
-                            "当てはまる会話がない",
+                            "一致する会話がありません",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
                         )
@@ -220,16 +220,16 @@ private fun ListHead(vm: ChatListViewModel, canSearch: Boolean) {
         OutlinedTextField(
             value = vm.query,
             onValueChange = { vm.query = it },
-            placeholder = { Text("題・プロジェクトの名前で探す", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text("タイトル・プロジェクト名で検索", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
-            trailingIcon = { IconButton(onClick = vm::closeSearch) { Icon(AppIcons.Close, contentDescription = "検索をやめる") } },
+            trailingIcon = { IconButton(onClick = vm::closeSearch) { Icon(AppIcons.Close, contentDescription = "検索を閉じる") } },
             singleLine = true,
             shape = CircleShape,
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp).focusRequester(focus),
         )
     } else Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("相談", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
-        if (canSearch) IconButton(onClick = vm::openSearch) { Icon(AppIcons.Search, contentDescription = "探す") }
+        if (canSearch) IconButton(onClick = vm::openSearch) { Icon(AppIcons.Search, contentDescription = "検索") }
     }
     val chats = vm.chats.orEmpty()
     val filters = remember(chats) {
@@ -317,10 +317,10 @@ private fun hasPill(c: ChatView): Boolean = c.running || c.remoteUrl != null || 
 private fun ChatPill(c: ChatView) {
     val s = MaterialTheme.colorScheme
     when {
-        c.running -> StatusPill("返事を作成中", icon = AppIcons.Sync, container = s.primaryContainer, content = s.onPrimaryContainer)
+        c.running -> StatusPill("回答を生成中", icon = AppIcons.Sync, container = s.primaryContainer, content = s.onPrimaryContainer)
         c.remoteUrl != null -> StatusPill("Claude アプリで継続中", icon = AppIcons.OpenInNew, container = s.tertiaryContainer, content = s.onTertiaryContainer)
         c.status == "error" -> StatusPill("失敗", icon = AppIcons.Warning, container = s.errorContainer, content = s.onErrorContainer)
         c.status == "interrupted" -> StatusPill("途中で終了", icon = AppIcons.Warning, container = s.errorContainer, content = s.onErrorContainer)
-        c.status == "stopped" -> StatusPill("止めた")
+        c.status == "stopped" -> StatusPill("停止")
     }
 }

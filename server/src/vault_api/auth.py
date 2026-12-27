@@ -26,7 +26,7 @@ class AccessVerifier:
             return
         token = request.headers.get("Cf-Access-Jwt-Assertion")
         if not token:
-            raise HTTPException(403, "Cf-Access-Jwt-Assertion がない")
+            raise HTTPException(403, "Cf-Access-Jwt-Assertion がありません")
         try:
             key = self.client.get_signing_key_from_jwt(token)
             jwt.decode(
@@ -38,4 +38,4 @@ class AccessVerifier:
                 options={"require": ["exp", "iss", "aud"]},   # nbf は付いていれば PyJWT が確かめる
             )
         except jwt.PyJWTError as e:
-            raise HTTPException(403, f"Access の JWT が正しくない: {type(e).__name__}") from None
+            raise HTTPException(403, f"Access の JWT が無効です: {type(e).__name__}") from None

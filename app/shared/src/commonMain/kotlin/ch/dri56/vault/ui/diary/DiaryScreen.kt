@@ -166,8 +166,8 @@ class DiaryViewModel(
             when (val r = calendar.day(day).events) {
                 is CalResult.Ok -> { events[day] = r.value; calendarNote -= day }
                 CalResult.NotConnected -> { events -= day; calendarNote -= day }
-                CalResult.NeedsConsent -> calendarNote[day] = "予定を読めない（Google の許可が外れている。常時稼働機でつなぎ直す）"
-                is CalResult.Failed -> calendarNote[day] = "予定を読めない: ${r.message}"
+                CalResult.NeedsConsent -> calendarNote[day] = "予定を取得できませんでした（Google 連携が切れています。常時稼働機で再連携してください）"
+                is CalResult.Failed -> calendarNote[day] = "予定を取得できませんでした: ${r.message}"
             }
         }
         viewModelScope.launch {
@@ -186,15 +186,15 @@ class DiaryViewModel(
 
     /** 送って、結果を下に出す。通ったら（409 で今の形が分かったときも）その日を読み直す */
     private fun send(day: LocalDate, op: Op, okText: String) {
-        message = "送っています…"
+        message = "送信中…"
         viewModelScope.launch {
             val r = sender.submit(op).await()
             message = when (r) {
                 is ApiResult.Ok -> okText
                 is ApiResult.Failure ->
-                    if (r.retryable) "つながらないので送信待ちに入れた（つながったら送る）" else "送れなかった: ${r.message}"
-                ApiResult.NotConfigured -> "送信待ちに入れた（設定で接続を入れると送る）"
-                is ApiResult.Conflict -> "${r.message}。読み直した"
+                    if (r.retryable) "オフラインのため送信待ちに入れました（接続後に送信されます）" else "送信できませんでした: ${r.message}"
+                ApiResult.NotConfigured -> "送信待ちに入れました（設定で接続先を入力すると送信されます）"
+                is ApiResult.Conflict -> "${r.message}。再読み込みしました"
             }
             if (r is ApiResult.Ok || r is ApiResult.Conflict) load(day)
         }
@@ -203,32 +203,32 @@ class DiaryViewModel(
     fun editNote(day: LocalDate, n: DiaryNote, text: String) {
         val t = text.trim()
         if (t.isEmpty() || t == n.text) return
-        send(day, Op.EditNote(day, n.index, n.raw, t), if (n.processed) "直した（日記に反映し直される）" else "直した")
+        send(day, Op.EditNote(day, n.index, n.raw, t), if (n.processed) "編集しました（日記に再反映されます）" else "編集しました")
     }
 
     /** 反映前の一言だけ消せる（API も反映済みは 409 にする） */
     fun deleteNote(day: LocalDate, n: DiaryNote) {
-        send(day, Op.EditNote(day, n.index, n.raw, null), "消した")
+        send(day, Op.EditNote(day, n.index, n.raw, null), "削除しました")
     }
 
     /** 反映済みの一言は消さずに「訂正: 〜を消す」を足す（要件 2 の日記タブ） */
     fun addRemoval(day: LocalDate, n: DiaryNote) {
         val head = n.text.lineSequence().first().take(40)
-        send(day, Op.Note(day, "訂正: 「$head」を消す"), "「訂正: 〜を消す」を足した")
+        send(day, Op.Note(day, "訂正: 「$head」を消す"), "削除の訂正行を追加しました")
     }
 
     /** とどまった場所の名前を直す（つながっているときだけ） */
     fun renameStay(day: LocalDate, stay: StayView, name: String) {
         val t = name.trim()
         if (t.isEmpty() || (t == stay.name && stay.named)) return
-        message = "送っています…"
+        message = "送信中…"
         viewModelScope.launch {
             val known = stay.name != HOME_NAME && recorder.load().stays.any { it.id == stay.id }
             message = when (val r = recorder.rename(stay.id, t)) {
-                is ApiResult.Ok -> if (known) "直した。次からこの場所は「$t」にする" else "直した"
-                is ApiResult.Failure -> "直せなかった: ${r.message}"
-                is ApiResult.Conflict -> "直せなかった: ${r.message}"
-                ApiResult.NotConfigured -> "直せなかった: 接続が入っていない"
+                is ApiResult.Ok -> if (known) "変更しました。次回からこの場所は「$t」になります" else "変更しました"
+                is ApiResult.Failure -> "変更できませんでした: ${r.message}"
+                is ApiResult.Conflict -> "変更できませんでした: ${r.message}"
+                ApiResult.NotConfigured -> "変更できませんでした: 接続が未設定です"
             }
             load(day)
         }
@@ -240,7 +240,7 @@ class DiaryViewModel(
         if (text.isEmpty()) return
         note.clearText()
         val day = days.today()
-        send(day, Op.Note(day, text), "一言を足した")
+        send(day, Op.Note(day, text), "一言を追加しました")
     }
 
     /**
@@ -249,7 +249,7 @@ class DiaryViewModel(
      */
     fun setHabit(day: LocalDate, key: String, value: JsonElement, apply: (Habits) -> Habits) {
         (states[day] as? DiaryState.Loaded)?.let { states[day] = DiaryState.Loaded(it.diary.copy(habits = apply(it.diary.habits))) }
-        send(day, Op.Habits(day, mapOf(key to value)), "習慣の値を書いた")
+        send(day, Op.Habits(day, mapOf(key to value)), "習慣の記録を保存しました")
     }
 }
 
@@ -330,9 +330,9 @@ fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
                             picking = false
                         },
                         enabled = state.selectedDateMillis != null,
-                    ) { Text("この日を開く") }
+                    ) { Text("開く") }
                 },
-                dismissButton = { TextButton(onClick = { picking = false }) { Text("やめる") } },
+                dismissButton = { TextButton(onClick = { picking = false }) { Text("キャンセル") } },
             ) { DatePicker(state) }
         }
     }
@@ -342,7 +342,7 @@ fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
 private fun DiaryPage(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, state: DiaryState, onOpenTask: (String) -> Unit) {
     when (state) {
         DiaryState.Loading -> Text("読み込み中…", modifier = Modifier.padding(top = 8.dp))
-        DiaryState.NotConfigured -> Text("API につながっていない。今日タブの右上の設定で接続を入れる", modifier = Modifier.padding(top = 8.dp))
+        DiaryState.NotConfigured -> Text("API に未接続です。今日タブ右上の設定から接続先を入力してください", modifier = Modifier.padding(top = 8.dp))
         is DiaryState.Failed -> Column(Modifier.padding(top = 8.dp)) {
             Text(state.message)
             TextButton(onClick = { vm.load(day) }) { Text("再読み込み") }
@@ -385,7 +385,7 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d
                 vm.calendarNote[day]?.let { note -> item { Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp)) } }
                 item { Spacer(Modifier.height(12.dp)) }
                 if (items.isEmpty()) item {
-                    Text(if (d.exists) "まだ何もない" else "この日の日次ノートはない", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (d.exists) "まだ記録がありません" else "この日の日次ノートはありません", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 itemsIndexed(items) { i, item ->
                     val first = i == 0
@@ -430,7 +430,7 @@ private fun AiDiaryCard(summary: String, diary: String) {
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (open) "畳む" else "全文を読む", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(if (open) "折りたたむ" else "全文を読む", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Icon(if (open) AppIcons.ExpandLess else AppIcons.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             }
         }
@@ -479,7 +479,7 @@ private fun AutoRow(item: DiaryItem.Auto, first: Boolean, last: Boolean, onOpenT
         item.time ?: "--:--", 8.dp + half, MaterialTheme.colorScheme.outline, 3.dp, first, last,
         when {
             item.taskId != null -> Modifier.clickable(onClickLabel = "タスクの詳細を開く") { onOpenTask(item.taskId) }
-            item.stay != null -> Modifier.clickable(onClickLabel = "場所の名前を直す") { onNameStay(item.stay) }
+            item.stay != null -> Modifier.clickable(onClickLabel = "場所の名前を変更") { onNameStay(item.stay) }
             else -> Modifier
         },
     ) {
@@ -487,9 +487,9 @@ private fun AutoRow(item: DiaryItem.Auto, first: Boolean, last: Boolean, onOpenT
             val (icon, label) = when (item.kind) {
                 AutoKind.Wake -> AppIcons.Sunny to null
                 AutoKind.Bedtime -> AppIcons.DarkMode to null
-                AutoKind.Done -> AppIcons.Check to "済ませたタスク"
+                AutoKind.Done -> AppIcons.Check to "完了したタスク"
                 AutoKind.Event -> AppIcons.CalendarToday to "予定"
-                AutoKind.Stay -> AppIcons.LocationOn to "とどまった場所"
+                AutoKind.Stay -> AppIcons.LocationOn to "滞在場所"
             }
             // 端末の字が小さいと行の高さの半分が 9dp を割る。負の余白は例外で落ちるので 0 で止める
             Icon(icon, contentDescription = label, tint = muted, modifier = Modifier.padding(top = (half - 9.dp).coerceAtLeast(0.dp), end = 8.dp).size(18.dp))
@@ -503,7 +503,7 @@ private fun AutoRow(item: DiaryItem.Auto, first: Boolean, last: Boolean, onOpenT
 @Composable
 private fun NoteRow(n: DiaryNote, first: Boolean, last: Boolean, onLongClick: () -> Unit) {
     val density = LocalDensity.current
-    val press = Modifier.combinedClickable(onClick = {}, onLongClick = onLongClick, onLongClickLabel = "直す・消す")
+    val press = Modifier.combinedClickable(onClick = {}, onLongClick = onLongClick, onLongClickLabel = "編集・削除")
     if (isHabitFix(n)) {
         val style = MaterialTheme.typography.bodySmall
         TimelineRow(n.time.orEmpty(), 6.dp + with(density) { style.lineHeight.toDp() } / 2, MaterialTheme.colorScheme.outlineVariant, 3.dp, first, last, press) {
@@ -540,7 +540,7 @@ private fun StayNameDialog(stay: StayView, names: List<String>, onOk: (String) -
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(state = field, lineLimits = TextFieldLineLimits.SingleLine, modifier = Modifier.fillMaxWidth())
                 // 自宅の登録は変えない（StayLog.learned）
-                Text(if (stay.name == HOME_NAME) "この1回だけ直す（自宅の登録は変わらない）" else "直すと、次からもこの場所はこの名前になる", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                Text(if (stay.name == HOME_NAME) "今回のみ変更します（自宅の登録は変わりません）" else "変更すると、次回からもこの場所はこの名前で記録されます", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
                 if (names.isNotEmpty()) {
                     Text("候補", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 16.dp))
                     // 押すと上の欄に入る。次からの名前にもなるので、「直す」を押すまで決めない
@@ -550,8 +550,8 @@ private fun StayNameDialog(stay: StayView, names: List<String>, onOk: (String) -
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onOk(field.text.toString()) }, enabled = field.text.isNotBlank()) { Text("直す") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+        confirmButton = { TextButton(onClick = { onOk(field.text.toString()) }, enabled = field.text.isNotBlank()) { Text("変更") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )
 }
 
@@ -570,22 +570,22 @@ private fun NoteEditDialog(vm: DiaryViewModel, day: LocalDate, n: DiaryNote, onD
         text = {
             Column {
                 OutlinedTextField(state = field, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 8), modifier = Modifier.fillMaxWidth())
-                if (n.processed) Text("日記に反映済み。直すと反映し直される", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                if (n.processed) Text("日記に反映済みです。編集すると再反映されます", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
                 Row(Modifier.padding(top = 8.dp)) {
                     if (!n.processed) {
                         TextButton(onClick = {
                             if (confirmDelete) { vm.deleteNote(day, n); onDismiss() } else confirmDelete = true
-                        }) { Text(if (confirmDelete) "本当に消す" else "消す", color = MaterialTheme.colorScheme.error) }
+                        }) { Text(if (confirmDelete) "本当に削除" else "削除", color = MaterialTheme.colorScheme.error) }
                     } else {
-                        TextButton(onClick = { vm.addRemoval(day, n); onDismiss() }) { Text("「訂正: 〜を消す」を足す") }
+                        TextButton(onClick = { vm.addRemoval(day, n); onDismiss() }) { Text("削除の訂正を追加") }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { vm.editNote(day, n, field.text.toString()); onDismiss() }, enabled = field.text.isNotBlank()) { Text("直す") }
+            TextButton(onClick = { vm.editNote(day, n, field.text.toString()); onDismiss() }, enabled = field.text.isNotBlank()) { Text("保存") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )
 }
 
@@ -612,7 +612,7 @@ private fun HabitsCard(vm: DiaryViewModel, day: LocalDate, h: Habits, isToday: B
     val label = MaterialTheme.typography.labelLarge
     GroupCard {
         Row(
-            Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "畳む" else "開いて直す", onClick = onToggle).heightIn(min = 44.dp).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "折りたたむ" else "開いて編集", onClick = onToggle).heightIn(min = 44.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (open) {
@@ -687,7 +687,7 @@ private fun HabitsCard(vm: DiaryViewModel, day: LocalDate, h: Habits, isToday: B
     }
     editingTime?.let { key ->
         TimeEditDialog(
-            title = if (key == "wake") "起床の時刻を直す" else "就寝の時刻を直す",
+            title = if (key == "wake") "起床時刻を変更" else "就寝時刻を変更",
             initial = if (key == "wake") h.wake else h.bedtime,
             onSave = { t ->
                 vm.setHabit(day, key, t?.let { JsonPrimitive(it) } ?: JsonNull) { if (key == "wake") it.copy(wake = t) else it.copy(bedtime = t) }
@@ -703,7 +703,7 @@ private fun HabitsCard(vm: DiaryViewModel, day: LocalDate, h: Habits, isToday: B
 private fun TimeCell(label: String, value: String, modifier: Modifier, onEdit: (() -> Unit)?) {
     Column(
         modifier.clip(RoundedCornerShape(10.dp))
-            .then(if (onEdit != null) Modifier.clickable(onClickLabel = "${label}の時刻を直す", onClick = onEdit) else Modifier)
+            .then(if (onEdit != null) Modifier.clickable(onClickLabel = "${label}時刻を変更", onClick = onEdit) else Modifier)
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -742,13 +742,13 @@ private fun TimeEditDialog(title: String, initial: String?, onSave: (String?) ->
         text = {
             Column {
                 OutlinedTextField(state = field, placeholder = { Text("例 7:30") }, lineLimits = TextFieldLineLimits.SingleLine)
-                Text("日記の手動欄にも「訂正」の行が残り、時計の記録より優先される", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                Text("日記の手動欄にも「訂正」の行が追加され、スマートウォッチの記録より優先されます", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
                 if (initial != null) {
-                    TextButton(onClick = { onSave(null) }) { Text("消す", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { onSave(null) }) { Text("削除", color = MaterialTheme.colorScheme.error) }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { parsed?.let(onSave) }, enabled = parsed != null) { Text("直す") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+        confirmButton = { TextButton(onClick = { parsed?.let(onSave) }, enabled = parsed != null) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )
 }

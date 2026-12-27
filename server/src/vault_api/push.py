@@ -129,7 +129,7 @@ class Push:
                 k = json.loads(self.key_file.read_text(encoding="utf-8"))
                 project, email, private, kid = (k[n] for n in ("project_id", "client_email", "private_key", "private_key_id"))
             except (OSError, ValueError, KeyError, TypeError):
-                raise PushError("FCM の鍵のファイルが読めない") from None
+                raise PushError("FCM の鍵ファイルを読み込めませんでした") from None
             t = self._token
             if t and not renew and t[0] == kid and time.monotonic() < t[2]:
                 return project, t[1]
@@ -138,12 +138,12 @@ class Push:
                 signed = jwt.encode({"iss": email, "scope": SCOPE, "aud": TOKEN_URL, "iat": now, "exp": now + 3600},
                                     private, algorithm="RS256", headers={"kid": kid})
             except (ValueError, TypeError, jwt.PyJWTError):
-                raise PushError("FCM の鍵が使えない") from None
+                raise PushError("FCM の鍵が無効です") from None
             form = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": signed}).encode()
             status, raw = self._call(TOKEN_URL, {"Content-Type": "application/x-www-form-urlencoded"}, form)
             d = _json(raw)
             if status != 200 or "access_token" not in d:
-                raise PushError(f"FCM のトークンが取れない（{status} {d.get('error', '')}）", retry=status == 429 or status >= 500)
+                raise PushError(f"FCM トークンを取得できませんでした（{status} {d.get('error', '')}）", retry=status == 429 or status >= 500)
             self._token = (kid, d["access_token"], time.monotonic() + int(d.get("expires_in", 3600)) - 60)
             return project, d["access_token"]
 
@@ -151,4 +151,4 @@ class Push:
         try:
             return self.send("POST", url, headers, data)
         except OSError as e:
-            raise PushError(f"Google につながらない（{type(e).__name__}）", retry=True) from None
+            raise PushError(f"Google に接続できませんでした（{type(e).__name__}）", retry=True) from None

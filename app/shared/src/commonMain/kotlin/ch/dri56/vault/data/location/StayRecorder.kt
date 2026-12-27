@@ -201,7 +201,7 @@ class StayRecorder internal constructor(
                     }
                 }
                 is ApiResult.Conflict -> problem.value = r.message
-                ApiResult.NotConfigured -> { problem.value = "接続が入っていない"; return@withLock true }
+                ApiResult.NotConfigured -> { problem.value = "接続が未設定です"; return@withLock true }
             }
         }
         true

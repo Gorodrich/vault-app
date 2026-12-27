@@ -24,9 +24,9 @@ internal fun signInExpiry(s: ClaudeSignIn?, today: LocalDate): Expiry? {
     val range = if (first == last) monthDay(first) else "${monthDay(first)}〜${monthDay(last)}"
     val left = today.daysUntil(first)
     return when {
-        today > last -> Expiry("切れている", "$range に終了", warn = true)
-        left <= 0 -> Expiry("まもなく", "$range に切れる", warn = true)
-        else -> Expiry("あと $left 日", "$range に切れる", warn = left <= SIGN_IN_NOTICE_DAYS.max())
+        today > last -> Expiry("期限切れ", "$range に終了", warn = true)
+        left <= 0 -> Expiry("まもなく", "$range に期限切れ", warn = true)
+        else -> Expiry("あと $left 日", "$range に期限切れ", warn = left <= SIGN_IN_NOTICE_DAYS.max())
     }
 }
 
@@ -38,9 +38,9 @@ internal fun tokenExpiry(issuedOn: String, today: LocalDate): Expiry? {
     val left = today.daysUntil(end)
     val day = shortDate("$end", today)
     return when {
-        left < 0 -> Expiry("切れている", "$day に終了", warn = true)
-        left == 0 -> Expiry("今日まで", "$day に切れる", warn = true)
-        else -> Expiry("あと $left 日", "$day に切れる", warn = left <= TOKEN_NOTICE_DAYS.max())
+        left < 0 -> Expiry("期限切れ", "$day に終了", warn = true)
+        left == 0 -> Expiry("今日まで", "$day に期限切れ", warn = true)
+        else -> Expiry("あと $left 日", "$day に期限切れ", warn = left <= TOKEN_NOTICE_DAYS.max())
     }
 }
 

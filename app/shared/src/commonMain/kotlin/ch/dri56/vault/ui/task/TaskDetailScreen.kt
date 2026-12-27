@@ -110,10 +110,10 @@ class TaskDetailViewModel(
         busy = true
         viewModelScope.launch {
             message = when (val r = calendar.removeBlock(b.eventId)) {
-                is CalResult.Ok -> { block = null; "タイムラインから外した（帯に戻る）" }
-                CalResult.NeedsConsent -> "外せなかった: Google の許可が外れている（常時稼働機でつなぎ直す）"
-                CalResult.NotConnected -> "外せなかった: 専用カレンダーがない"
-                is CalResult.Failed -> "外せなかった: ${r.message}"
+                is CalResult.Ok -> { block = null; "タイムラインから外しました（「今日やる」に戻ります）" }
+                CalResult.NeedsConsent -> "外せませんでした: Google 連携が切れています（常時稼働機で再連携してください）"
+                CalResult.NotConnected -> "外せませんでした: 専用カレンダーがありません"
+                is CalResult.Failed -> "外せませんでした: ${r.message}"
             }
             busy = false
         }
@@ -125,7 +125,7 @@ class TaskDetailViewModel(
                 is ApiResult.Ok -> { task = r.value; loadError = null }
                 is ApiResult.Failure -> loadError = r.message
                 is ApiResult.Conflict -> loadError = r.message
-                ApiResult.NotConfigured -> loadError = "API につながっていない。設定で接続を入れる"
+                ApiResult.NotConfigured -> loadError = "API に未接続です。設定から接続先を入力してください"
             }
         }
     }
@@ -138,12 +138,12 @@ class TaskDetailViewModel(
         message = null
         viewModelScope.launch {
             message = when (val r = sender.submit(op).await()) {
-                is ApiResult.Ok -> "${op.label}: 済んだ"
-                is ApiResult.Conflict -> "${op.label}: ${r.message}" + (r.task?.let { "（今: ${statusLabel(it)}）" } ?: "")
+                is ApiResult.Ok -> "${op.label}: 完了しました"
+                is ApiResult.Conflict -> "${op.label}: ${r.message}" + (r.task?.let { "（現在: ${statusLabel(it)}）" } ?: "")
                 is ApiResult.Failure ->
-                    if (r.retryable) "${op.label}: つながらないので送信待ちに入れた（つながったら送る）。${r.message}"
+                    if (r.retryable) "${op.label}: オフラインのため送信待ちに入れました（接続後に送信されます）。${r.message}"
                     else "${op.label}: ${r.message}"
-                ApiResult.NotConfigured -> "${op.label}: 送信待ちに入れた（設定で接続を入れると送る）"
+                ApiResult.NotConfigured -> "${op.label}: 送信待ちに入れました（設定で接続先を入力すると送信されます）"
             }
             busy = false
             load()
@@ -223,9 +223,9 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
                 IconLine(
                     AppIcons.Schedule,
                     if (t.estimate != null && !t.estimate.user) "所要時間（Claude の見積もり）" else "所要時間",
-                    t.estimate?.let { (if (it.user) "" else "約") + durationText(it.minutes) } ?: "まだ決めていない",
+                    t.estimate?.let { (if (it.user) "" else "約") + durationText(it.minutes) } ?: "未設定",
                 ) {
-                    if (open) TextButton(onClick = { dialog = Dialog.Estimate }, enabled = !vm.busy) { Text(if (t.estimate == null) "決める" else "変える") }
+                    if (open) TextButton(onClick = { dialog = Dialog.Estimate }, enabled = !vm.busy) { Text(if (t.estimate == null) "設定" else "変える") }
                 }
             }
             vm.block?.let { b -> BlockCard(b, enabled = !vm.busy, onRemove = vm::removeBlock) }
@@ -241,11 +241,11 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         // 下の操作（親指の届くところ）。よく使うものを下に、補助をその上に置く
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            (if (vm.busy) "送っています…" else vm.message)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            (if (vm.busy) "送信中…" else vm.message)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             if (open) DockRow {
                 DockButton("期限を変える", AppIcons.CalendarToday, DockStyle.Outlined, !vm.busy) { dialog = Dialog.PickDue }
                 when {
-                    t.wait == null -> DockButton("待ちの印", AppIcons.Schedule, DockStyle.Outlined, !vm.busy) { dialog = Dialog.Wait }
+                    t.wait == null -> DockButton("待ちにする", AppIcons.Schedule, DockStyle.Outlined, !vm.busy) { dialog = Dialog.Wait }
                     // 待ちを外す候補があるときは、カードの「待ちを外す」だけにする
                     t.unwaitCandidate == null -> DockButton("待ちを外す", AppIcons.Schedule, DockStyle.Outlined, !vm.busy) { vm.run { Op.Unwait(it) } }
                 }
@@ -291,18 +291,18 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
     pastChats?.let { chats ->
         AlertDialog(
             onDismissRequest = { pastChats = null },
-            title = { Text("前の相談がある") },
+            title = { Text("以前の相談があります") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     chats.forEach { c ->
                         TextButton(onClick = { pastChats = null; onConsult(c.id) }) {
-                            Text("${shortTime(c.updatedAt)} の相談を開く" + if (c.running) "（返事を作っています）" else "")
+                            Text("${shortTime(c.updatedAt)} の相談を開く" + if (c.running) "（回答を生成中）" else "")
                         }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { pastChats = null; onConsult(null) }) { Text("新しく始める") } },
-            dismissButton = { TextButton(onClick = { pastChats = null }) { Text("やめる") } },
+            dismissButton = { TextButton(onClick = { pastChats = null }) { Text("キャンセル") } },
         )
     }
 }
@@ -321,12 +321,12 @@ private class Ask(
         val done = Ask("済みにする", "済みにする") { t, r -> Op.Action(t, "done", r) }
         /** 完了候補のあるタスクの済み（Discord の「承認」と同じく、既定の文は「候補の根拠どおり」） */
         val approve = Ask("完了候補を承認して済みにする", "承認する", initial = "候補の根拠どおり") { t, r -> Op.Action(t, "done", r) }
-        val reject = Ask("完了候補を却下する", "却下する", note = "未完了のまま残る。") { t, r -> Op.RejectCandidate(t, r) }
-        val cancel = Ask("取りやめにする", "取りやめにする", note = "後で「未完了に戻す」で戻せる。") { t, r -> Op.Action(t, "cancel", r) }
+        val reject = Ask("完了候補を却下する", "却下する", note = "未完了のまま残ります。") { t, r -> Op.RejectCandidate(t, r) }
+        val cancel = Ask("取りやめにする", "取りやめにする", note = "あとから「未完了に戻す」で元に戻せます。") { t, r -> Op.Action(t, "cancel", r) }
         val reopen = Ask("未完了に戻す", "戻す") { t, r -> Op.Action(t, "reopen", r) }
         val unsetDue = Ask(
-            "期限を外して寝かせる", "外す",
-            note = "台帳の「## 未完了」の末尾へ移り、元の期限が注記に残る。",
+            "期限を外す", "外す",
+            note = "台帳の「## 未完了」末尾へ移動し、元の期限が注記に残ります。",
         ) { t, r -> Op.Due(t, null, r) }
         fun due(d: LocalDate) = Ask("期限を $d にする", "変える") { t, r -> Op.Due(t, d, r) }
     }
@@ -591,14 +591,14 @@ private fun EstimateDialog(current: Int?, onOk: (Int?) -> Unit, onDismiss: () ->
                     listOf(15, 30, 45, 60, 90, 120).forEach { m -> OutlinedButton(onClick = { minutes = m }) { Text(durationText(m)) } }
                 }
                 Text(
-                    "決めた時間は Claude が書き換えない。今日のブロックの長さは変わらない",
+                    "設定した時間は Claude によって上書きされません（配置済みブロックの長さは変わりません）",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (current != null) TextButton(onClick = { onOk(null) }) { Text("外して Claude の見積もりに任せる") }
+                if (current != null) TextButton(onClick = { onOk(null) }) { Text("解除して Claude の見積もりに戻す") }
             }
         },
-        confirmButton = { TextButton(onClick = { onOk(minutes) }) { Text("決める") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+        confirmButton = { TextButton(onClick = { onOk(minutes) }) { Text("設定") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )
 }
 
@@ -608,17 +608,17 @@ private fun WaitDialog(onOk: (String) -> Unit, onDismiss: () -> Unit) {
     var what by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("待ちの印を付ける") },
+        title = { Text("待ちに設定") },
         text = {
             OutlinedTextField(
                 value = what,
                 onValueChange = { what = it },
-                label = { Text("相手・何を") },
+                label = { Text("相手・内容") },
                 supportingText = { Text("例: 田中さん・見積もりの返事") },
                 modifier = Modifier.fillMaxWidth(),
             )
         },
-        confirmButton = { TextButton(onClick = { onOk(what.trim()) }, enabled = what.isNotBlank()) { Text("付ける") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("やめる") } },
+        confirmButton = { TextButton(onClick = { onOk(what.trim()) }, enabled = what.isNotBlank()) { Text("設定") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
     )
 }

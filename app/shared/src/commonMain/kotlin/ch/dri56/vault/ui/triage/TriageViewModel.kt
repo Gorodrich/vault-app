@@ -138,10 +138,10 @@ class TriageViewModel(
             val dr = d?.await()
             val results = listOfNotNull(sr, cr, tr, dr)
             val err = results.filterIsInstance<ApiResult.Failure>().firstOrNull()?.message
-                ?: if (results.any { it is ApiResult.NotConfigured }) "API につながっていない。設定で接続を入れる" else null
+                ?: if (results.any { it is ApiResult.NotConfigured }) "API に未接続です。設定から接続先を入力してください" else null
             if (err != null || sr !is ApiResult.Ok || cr !is ApiResult.Ok ||
                 (night && (tr !is ApiResult.Ok || dr !is ApiResult.Ok))) {
-                loadError = err ?: "読み込めなかった"
+                loadError = err ?: "読み込めませんでした"
                 return@launch
             }
             summary = sr.value
@@ -226,7 +226,7 @@ class TriageViewModel(
                 }
                 is ApiResult.Failure -> { draftError = r.message; draft = DiaryDraft() }
                 is ApiResult.Conflict -> { draftError = r.message; draft = DiaryDraft() }
-                ApiResult.NotConfigured -> { draftError = "API につながっていない。設定で接続を入れる"; draft = DiaryDraft() }
+                ApiResult.NotConfigured -> { draftError = "API に未接続です。設定から接続先を入力してください"; draft = DiaryDraft() }
             }
         }
     }
@@ -470,7 +470,7 @@ class TriageViewModel(
             when (val r = result.await()) {
                 is ApiResult.Conflict -> {
                     conflicted += op.key
-                    notices += "${op.label}: ${r.message}" + (r.task?.let { "（今: ${statusLabel(it)}）" } ?: "")
+                    notices += "${op.label}: ${r.message}" + (r.task?.let { "（現在: ${statusLabel(it)}）" } ?: "")
                 }
                 is ApiResult.Failure -> if (r.retryable) queued++ else notices += "${op.label}: ${r.message}"
                 ApiResult.NotConfigured -> queued++

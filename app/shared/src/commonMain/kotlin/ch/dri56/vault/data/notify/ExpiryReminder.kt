@@ -109,13 +109,13 @@ class ExpiryReminder internal constructor(
         val fired = alarms.expiryFired().mapNotNull { (id, end) -> runCatching { id to LocalDate.parse(end) }.getOrNull() }.toMap()
         val claude = signInDates(settings.lastSignIn())?.let { (first, last) ->
             val range = if (first == last) md(first) else "${md(first)}〜${md(last)}"
-            expiryAlarms("sign-in", "Claude のログインがもうすぐ切れる", first, SIGN_IN_NOTICE_DAYS, fired, now) {
-                "${left(it)}（$range）。常時稼働機で /login する"
+            expiryAlarms("sign-in", "Claude ログインの期限が近づいています", first, SIGN_IN_NOTICE_DAYS, fired, now) {
+                "${left(it)}（$range）。常時稼働機で /login してください"
             }
         }
         val token = tokenEnd(settings.loadForm().tokenIssuedOn)?.let { end ->
-            expiryAlarms("token", "接続トークンがもうすぐ切れる", end, TOKEN_NOTICE_DAYS, fired, now) {
-                "${left(it)}（${md(end)}）。Cloudflare で更新し、設定の値と発行日を直す"
+            expiryAlarms("token", "接続トークンの期限が近づいています", end, TOKEN_NOTICE_DAYS, fired, now) {
+                "${left(it)}（${md(end)}）。Cloudflare で更新し、設定の値と発行日を変更してください"
             }
         }
         alarms.replaceExpiry(claude.orEmpty() + token.orEmpty())

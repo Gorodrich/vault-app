@@ -82,10 +82,10 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
             result = when (r) {
                 is ApiResult.Ok -> ShareResult("今日の一言にしました", true)
                 is ApiResult.Failure ->
-                    if (r.retryable) ShareResult("つながらないので、送信待ちに入れました。つながったら送ります", true, "あとで送ります")
-                    else ShareResult("送れなかった: ${r.message}", false)
-                is ApiResult.Conflict -> ShareResult("送れなかった: ${r.message}", false)
-                ApiResult.NotConfigured -> ShareResult("送信待ちに入れました。設定で接続を入れると送ります", true, "あとで送ります")
+                    if (r.retryable) ShareResult("オフラインのため送信待ちに入れました。接続後に送信します", true, "あとで送ります")
+                    else ShareResult("送信できませんでした: ${r.message}", false)
+                is ApiResult.Conflict -> ShareResult("送信できませんでした: ${r.message}", false)
+                ApiResult.NotConfigured -> ShareResult("送信待ちに入れました。設定で接続先を入力すると送信されます", true, "あとで送ります")
             }
             busy = false
         }
@@ -99,10 +99,10 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
         busy = true
         scope.launch {
             result = when (val r = container.api.inbox(file, inboxKey)) {
-                is ApiResult.Ok -> ShareResult("資料として置きました（${r.value.path}）", true)
-                is ApiResult.Failure -> ShareResult("置けなかった: ${r.message}", false)
-                is ApiResult.Conflict -> ShareResult("置けなかった: ${r.message}", false)
-                ApiResult.NotConfigured -> ShareResult("API につながっていない。設定で接続を入れる", false)
+                is ApiResult.Ok -> ShareResult("資料として保存しました（${r.value.path}）", true)
+                is ApiResult.Failure -> ShareResult("保存できませんでした: ${r.message}", false)
+                is ApiResult.Conflict -> ShareResult("保存できませんでした: ${r.message}", false)
+                ApiResult.NotConfigured -> ShareResult("API に未接続です。設定から接続先を入力してください", false)
             }
             busy = false
         }
@@ -145,7 +145,7 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
             val text = content.text
             val file = content.file
             if (text == null && file == null) {
-                if (content.error == null) Band("受け取れる中身がなかった", ok = false)
+                if (content.error == null) Band("共有できる内容がありませんでした", ok = false)
                 return@Column
             }
             Text(
@@ -157,32 +157,32 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
             Target(
                 AppIcons.Chat,
                 "相談する",
-                if (file != null) "添付して、文を足してから Claude に送る" else "Claude との相談に入れて、文を足してから送る",
+                if (file != null) "添付して、メッセージを添えて Claude に送信します" else "Claude との相談に読み込み、メッセージを添えて送信します",
                 enabled = !busy,
                 main = true,
                 onClick = onConsult,
             )
-            if (text != null) Target(AppIcons.EditNote, "一言にする", "今日の日記に時刻付きで残す", enabled = !busy) { note(text) }
+            if (text != null) Target(AppIcons.EditNote, "一言にする", "今日の日記に時刻付きで記録します", enabled = !busy) { note(text) }
             if (file != null) {
                 if (sizeWarned) Band(
-                    "PDF 以外で 5MB を超えています。置くと Obsidian Sync の容量（全体 1GB）を使い、1ファイルの上限（5MB）も超えるので、" +
-                        "同期されないかもしれません。Vault の git の履歴にも残ります。Claude に読ませるだけなら「相談する」が向いています。",
+                    "PDF 以外で 5MB を超えています。保存すると Obsidian Sync の容量（全体 1GB）を消費し、1ファイルの上限（5MB）も超えるため" +
+                        "同期されない可能性があります。Vault の git の履歴にも残ります。Claude に読ませるだけなら「相談する」が向いています。",
                     ok = false,
                 )
                 Target(
                     AppIcons.Folder,
-                    if (sizeWarned) "それでも資料として置く" else "資料として置く",
-                    "資料の置き場に入れ、後で Claude が整理する",
+                    if (sizeWarned) "それでも資料として保存" else "資料として保存",
+                    "資料フォルダに保存し、後で Claude が整理します",
                     enabled = !busy,
                 ) { inbox(file) }
             }
             if (busy) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("送っています…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("送信中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // 使えない送り先は、押せないボタンで並べずに1行で知らせる
             val hint = when {
-                file == null -> "「資料として置く」は、ファイルを共有したときに使えます"
+                file == null -> "「資料として保存」は、ファイルを共有したときに利用できます"
                 text == null -> "「一言にする」は、文字を共有したときに使えます"
                 else -> null
             }

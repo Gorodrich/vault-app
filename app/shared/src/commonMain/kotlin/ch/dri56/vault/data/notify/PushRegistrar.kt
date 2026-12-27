@@ -60,17 +60,17 @@ class PushRegistrar internal constructor(
             if (fid != null && settings.pushRegistered() && api.deleteDevice(fid) is ApiResult.Ok) settings.setPushRegistered(false)
             return@withLock null
         }
-        if (!platform.available) return@withLock "この版にはプッシュ通知の設定が入っていない"
-        if (fid == null) return@withLock "Google への登録を待っている。少したってから開き直すと届くようになる"
+        if (!platform.available) return@withLock "このバージョンにはプッシュ通知の設定が含まれていません"
+        if (fid == null) return@withLock "Google への登録待ちです。しばらくしてから開き直すと有効になります"
         val key = settings.pushKey() ?: platform.newKey().also { settings.savePushKey(it) }
         when (val r = api.putDevice(fid, platform.deviceName, key)) {
             is ApiResult.Ok -> {
                 settings.setPushRegistered(true)
-                if (r.value.push) null else "登録した。ただし常時稼働機に通知の鍵がないので、まだ届かない（手順は server/README.md）"
+                if (r.value.push) null else "登録しました。常時稼働機に通知用の鍵が未設定のため、まだ届きません（手順は server/README.md）"
             }
-            is ApiResult.Failure -> "通知の宛先を登録できない: ${r.message}"
-            is ApiResult.Conflict -> "通知の宛先を登録できない: ${r.message}"
-            ApiResult.NotConfigured -> "上の「接続」を入れて保存すると使える"
+            is ApiResult.Failure -> "通知先を登録できませんでした: ${r.message}"
+            is ApiResult.Conflict -> "通知先を登録できませんでした: ${r.message}"
+            ApiResult.NotConfigured -> "上の「接続」を設定して保存すると利用できます"
         }
     }
 }

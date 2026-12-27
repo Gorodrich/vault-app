@@ -101,7 +101,7 @@ class RemoteSessions:
         if chat_id in self.active:
             return self.active[chat_id]["url"]
         if chat_id in self.starting:
-            raise RemoteError("いま起動している")
+            raise RemoteError("すでに起動しています")
         self.starting.add(chat_id)
         try:
             await self._kill(chat_id)   # 前の残り（ないはず）
@@ -110,13 +110,13 @@ class RemoteSessions:
             code, out = await self._tmux("new-session", "-d", "-s", self._name(chat_id), "-x", "250", "-y", "50",
                                          "-c", str(self.settings.vault_dir), self._command(session_id, title))
             if code != 0:
-                raise RemoteError(f"tmux を起動できない: {out.strip()[-300:]}")
+                raise RemoteError(f"tmux を起動できませんでした: {out.strip()[-300:]}")
             screen = ""
             end = time.monotonic() + URL_WAIT
             while time.monotonic() < end:
                 await asyncio.sleep(0.5)
                 if not await self._alive(chat_id):
-                    raise RemoteError(f"claude がすぐ終わった: {screen.strip()[-500:]}")
+                    raise RemoteError(f"Claude がすぐに終了しました: {screen.strip()[-500:]}")
                 _, screen = await self._tmux("capture-pane", "-p", "-J", "-t", self._name(chat_id), "-S", "-200")
                 m = URL_RE.search(screen)
                 if m:
@@ -127,7 +127,7 @@ class RemoteSessions:
                     return m.group(0)
             await self._kill(chat_id)
             lines = [l for l in screen.splitlines() if l.strip()]
-            raise RemoteError(f"{URL_WAIT}秒待っても URL が出ない。画面: " + " / ".join(lines[-8:])[-500:])
+            raise RemoteError(f"{URL_WAIT}秒待っても URL が表示されませんでした。画面: " + " / ".join(lines[-8:])[-500:])
         finally:
             self.starting.discard(chat_id)
 
@@ -196,9 +196,9 @@ class RemoteSessions:
             if chat_id in self.ending:
                 continue
             if not await self._alive(chat_id):
-                await self.end(chat_id, "Claude が終わっていた")
+                await self.end(chat_id, "Claude が終了していました")
             elif now - self._last_activity(a) >= IDLE_LIMIT:
-                await self.end(chat_id, "1時間動きがなかった")
+                await self.end(chat_id, "1時間操作がありませんでした")
 
     async def _loop(self) -> None:
         checked = time.monotonic()

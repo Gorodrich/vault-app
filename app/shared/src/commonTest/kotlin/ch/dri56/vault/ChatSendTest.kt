@@ -114,7 +114,7 @@ class ChatSendTest {
         assertNull(vm.outgoing)
         assertEquals("これ見て", vm.input)
         assertEquals(listOf("a.txt"), vm.attachments.map { it.file.name })
-        assertEquals("送れなかった: つながらない", vm.error)
+        assertEquals("送信できませんでした: つながらない", vm.error)
         // 同じ文のまま送り直すと同じ鍵、書き足すと別の鍵
         api.reply = CompletableDeferred(ApiResult.Failure("つながらない", retryable = true))
         vm.send()

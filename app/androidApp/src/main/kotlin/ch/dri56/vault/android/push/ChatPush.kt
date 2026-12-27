@@ -54,8 +54,8 @@ object ChatNotifier {
 
     fun ensureChannel(context: Context) {
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "相談の返事", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "相談の返事ができた・途中で止まった"
+            NotificationChannel(CHANNEL, "相談の返信", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "相談の回答が完了・中断したとき"
             }
         )
     }
@@ -73,8 +73,8 @@ object ChatNotifier {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (chatId != null) intent.putExtra(AndroidBlockAlarms.EXTRA_OPEN, "chat").putExtra(AndroidBlockAlarms.EXTRA_ID, chatId)
         val body = when {
-            m?.optString("status") == "error" -> "返事を作れなかった" + if (text.isEmpty()) "" else ": $text"
-            text.isEmpty() -> "返事が届いた"
+            m?.optString("status") == "error" -> "回答を生成できませんでした" + if (text.isEmpty()) "" else ": $text"
+            text.isEmpty() -> "回答が届きました"
             else -> text
         }
         val n = NotificationCompat.Builder(context, CHANNEL)

@@ -44,11 +44,11 @@ def _trim(line: dict) -> dict:
             continue
         body = c.get("content")
         if isinstance(body, str) and len(body) > TOOL_RESULT_MAX:
-            c["content"] = body[:TOOL_RESULT_MAX] + f"\n…（{len(body) - TOOL_RESULT_MAX}字を省いた）"
+            c["content"] = body[:TOOL_RESULT_MAX] + f"\n…（ほか {len(body) - TOOL_RESULT_MAX} 文字を省略）"
         elif isinstance(body, list):
             for b in body:
                 if isinstance(b, dict) and isinstance(b.get("text"), str) and len(b["text"]) > TOOL_RESULT_MAX:
-                    b["text"] = b["text"][:TOOL_RESULT_MAX] + f"\n…（{len(b['text']) - TOOL_RESULT_MAX}字を省いた）"
+                    b["text"] = b["text"][:TOOL_RESULT_MAX] + f"\n…（ほか {len(b['text']) - TOOL_RESULT_MAX} 文字を省略）"
     line.pop("tool_use_result", None)   # 同じ中身の写し（大きいことがある）
     return line
 
@@ -66,7 +66,7 @@ class ChatRunner:
         self.on_end: Callable[[str, str, str | None], None] | None = None
         for c in db.chats():
             if c["status"] == "running":
-                self._append(c["id"], "end", {"status": "interrupted", "detail": "API が止まったので返事が途中で終わった"})
+                self._append(c["id"], "end", {"status": "interrupted", "detail": "API が停止したため回答が中断されました"})
                 db.update_chat(c["id"], status="interrupted")
 
     # ---------- 状態 ----------
@@ -155,9 +155,9 @@ class ChatRunner:
             if proc and proc.returncode is None:
                 log.warning("相談 %s の claude が %d秒で終わらないので SIGKILL を送る", chat_id, self.settings.chat_timeout)
                 proc.kill()
-            detail = f"{self.settings.chat_timeout // 60}分で終わらなかったので止めた"
+            detail = f"{self.settings.chat_timeout // 60}分以内に完了しなかったため停止しました"
         except asyncio.CancelledError:
-            status, detail = "interrupted", "API が止まった"
+            status, detail = "interrupted", "API が停止しました"
             raise
         except Exception as e:  # noqa: BLE001
             log.exception("相談の claude -p に失敗")
@@ -200,7 +200,7 @@ class ChatRunner:
         await proc.wait()
         err = (await err_task).decode(errors="replace").strip()
         if result is None:
-            return "error", f"claude が返事を終えずに止まった（exit {proc.returncode}）{(': ' + err[-500:]) if err else ''}"
+            return "error", f"Claude が回答を完了せず終了しました（exit {proc.returncode}）{(': ' + err[-500:]) if err else ''}"
         if result.get("is_error"):
             return "error", str(result.get("result") or result.get("subtype"))[:500]
         return "done", None

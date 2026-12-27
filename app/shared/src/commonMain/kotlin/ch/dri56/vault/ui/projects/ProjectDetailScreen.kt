@@ -81,7 +81,7 @@ class ProjectDetailViewModel(private val api: VaultApi, val name: String) : View
                 is ApiResult.Ok -> { project = r.value; error = null }
                 is ApiResult.Failure -> error = r.message
                 is ApiResult.Conflict -> error = r.message
-                ApiResult.NotConfigured -> error = "API につながっていない。設定で接続を入れる"
+                ApiResult.NotConfigured -> error = "API に未接続です。設定から接続先を入力してください"
             }
         }
     }
@@ -144,7 +144,7 @@ fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (Stri
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CardHead("現状", p.currentUpdated.takeIf { it.isNotBlank() }?.let { "${shortDate(it, today)} 更新" })
                     SelectionContainer {
-                        Text(plainNote(p.current).ifBlank { "（まだ書かれていない）" }, style = MaterialTheme.typography.bodyMedium)
+                        Text(plainNote(p.current).ifBlank { "（未記入）" }, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -189,7 +189,7 @@ private fun Facts(p: ProjectDetail, today: LocalDate) {
         p.deadline.takeIf { it.isNotBlank() }?.let {
             val late = isOverdue(it, today)
             FactChip(
-                "締め切り ${shortDate(it, today)}" + if (late) "（過ぎた）" else "",
+                "締め切り ${shortDate(it, today)}" + if (late) "（期限切れ）" else "",
                 AppIcons.CalendarToday,
                 container = if (late) colors.errorContainer else colors.card,
                 content = if (late) colors.onErrorContainer else colors.onSurface,

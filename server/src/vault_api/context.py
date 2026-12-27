@@ -64,14 +64,14 @@ def write_op(ctx: Ctx, request: Request, fn: Callable[[], tuple[int, object]], v
             hit = ctx.db.idem_get(key)
             if hit:
                 if hit[0] != scope:
-                    raise HTTPException(422, "同じ Idempotency-Key が別の操作に使われている")
+                    raise HTTPException(422, "同じ Idempotency-Key が別の操作に使われています")
                 return JSONResponse(hit[2], status_code=hit[1])
         if ctx.settings.read_only:
-            raise HTTPException(503, "書き込みは止めてある（VAULT_API_READ_ONLY）")
+            raise HTTPException(503, "現在読み取り専用です（VAULT_API_READ_ONLY）")
         try:
             status, body = fn()
         except TimeoutError:
-            raise HTTPException(503, "Vault のファイルのロックが取れない（ほかの書き込みの最中）。後で送り直す") from None
+            raise HTTPException(503, "他の書き込み処理中です。しばらくしてから再送信してください") from None
         if key:
             ctx.db.idem_put(key, scope, status, body)
         return JSONResponse(body, status_code=status)

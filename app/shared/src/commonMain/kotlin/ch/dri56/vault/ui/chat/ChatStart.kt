@@ -77,7 +77,7 @@ internal fun StartGuide(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
-        GuideHead(title, "ノートやタスクを見ながら返事します")
+        GuideHead(title, "ノートやタスクを参照して回答します")
         if (tasks.isNotEmpty()) {
             SectionLabel("今日やるタスクから話す")
             GroupCard {
@@ -94,7 +94,7 @@ internal fun StartGuide(
                 }
             }
         }
-        SectionLabel("よく頼むこと")
+        SectionLabel("よく使う質問")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PROMPTS.forEach { p -> SuggestionChip(onClick = { onPrompt(p) }, label = { Text(p.label) }) }
         }
@@ -105,7 +105,7 @@ internal fun StartGuide(
 @Composable
 internal fun TaskGuide(task: TaskView, today: LocalDate, onClear: (() -> Unit)?, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
-        GuideHead("このタスクについて話す", "書いて送ると、タスクの中身も一緒に伝わります")
+        GuideHead("このタスクについて話す", "送信すると、タスクの内容も一緒に共有されます")
         GroupCard {
             Row(
                 Modifier.padding(start = 16.dp, end = if (onClear == null) 16.dp else 4.dp, top = 12.dp, bottom = 12.dp),

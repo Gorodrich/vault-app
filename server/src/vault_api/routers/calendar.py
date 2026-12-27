@@ -113,7 +113,7 @@ class SpanBody(BaseModel):
         self.start, self.end = (t.replace(tzinfo=JST) if t.tzinfo is None else t.astimezone(JST)
                                 for t in (self.start, self.end))
         if not dt.timedelta(0) < self.end - self.start <= MAX_BLOCK:
-            raise ValueError("終わりは始まりより後で、24時間以内にする")
+            raise ValueError("終了は開始より後、24時間以内にしてください")
         return self
 
 
@@ -126,12 +126,12 @@ def post_block(day: dt.date, body: BlockBody, request: Request, ctx: Ctx = Depen
     """タスクを時間に置く。題は台帳のタスク名。"""
     lo, hi = window(day, ctx.settings.day_start_hour)
     if not lo <= body.start < hi:
-        raise HTTPException(422, "始まりがその活動日（朝4時から次の朝4時）の外")
+        raise HTTPException(422, "開始時刻がその活動日（朝4時〜翌朝4時）の範囲外です")
 
     def run():
         task, _ = ctx.vault.find_task(body.task_id)
         if task is None:
-            return 404, {"detail": f"🆔 {body.task_id} がない"}
+            return 404, {"detail": f"🆔 {body.task_id} が見つかりません"}
         return 201, {"block": ctx.calendar.place(task, body.start, body.end, request.headers.get("Idempotency-Key"))}
     return _write(ctx, request, run)
 

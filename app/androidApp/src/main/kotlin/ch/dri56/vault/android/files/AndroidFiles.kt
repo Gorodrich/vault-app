@@ -35,10 +35,10 @@ fun readUri(context: Context, uri: Uri, mimeHint: String? = null): Result<Picked
             val n = input.read(buf)
             if (n < 0) break
             out.write(buf, 0, n)
-            if (out.size() > MAX_FILE_BYTES) error("大きすぎる（${MAX_FILE_BYTES / 1024 / 1024}MB まで）")
+            if (out.size() > MAX_FILE_BYTES) error("ファイルサイズが大きすぎます（上限 ${MAX_FILE_BYTES / 1024 / 1024}MB）")
         }
         out.toByteArray()
-    } ?: error("開けない")
+    } ?: error("開けません")
     PickedFile(name, mime, bytes, if (mime.startsWith("image/")) thumbnail(bytes) else null)
 }
 
@@ -61,7 +61,7 @@ suspend fun readShare(context: Context, intent: Intent): SharedContent? {
     val uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
     if (uri == null) return SharedContent(joined, null)
     val file = withContext(Dispatchers.IO) { readUri(context, uri, intent.type) }
-    return SharedContent(joined, file.getOrNull(), file.exceptionOrNull()?.let { "ファイルを読めない（${it.message}）" })
+    return SharedContent(joined, file.getOrNull(), file.exceptionOrNull()?.let { "ファイルを読み込めませんでした（${it.message}）" })
 }
 
 /** 添付の 📎: システムのファイルを選ぶ画面（GET_CONTENT。許可は要らない） */
@@ -77,7 +77,7 @@ class AndroidFilePicker : FilePicker {
             }
             scope.launch {
                 val r = withContext(Dispatchers.IO) { readUri(context, uri) }
-                onPicked(r.getOrNull(), r.exceptionOrNull()?.let { "ファイルを読めない（${it.message}）" })
+                onPicked(r.getOrNull(), r.exceptionOrNull()?.let { "ファイルを読み込めませんでした（${it.message}）" })
             }
         }
         return { launcher.launch("*/*") }

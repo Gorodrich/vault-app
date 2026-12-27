@@ -435,12 +435,12 @@ class StayTest {
         )
         val rows = buildTimeline(d).map { it as DiaryItem.Auto }
         assertEquals(
-            listOf("null 自宅（前から続く〜09:00）", "08:00 起床", "17:07 試験駅〜22:00", "00:30 自宅"),
+            listOf("null 自宅（以前から継続〜09:00）", "08:00 起床", "17:07 試験駅〜22:00", "00:30 自宅"),
             rows.map { "${it.time} ${it.text}" },
         )
         assertEquals("b", rows[2].stay?.id)
         // ずっと同じ場所にいる日
         val all = buildTimeline(d.copy(date = "2026-12-23", habits = Habits(), stays = d.stays.takeLast(1)))
-        assertEquals("自宅（前から続く）", (all.single() as DiaryItem.Auto).text)
+        assertEquals("自宅（以前から継続）", (all.single() as DiaryItem.Auto).text)
     }
 }
