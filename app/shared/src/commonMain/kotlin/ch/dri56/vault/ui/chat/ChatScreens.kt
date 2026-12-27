@@ -327,7 +327,7 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
 
 /**
  * Claude アプリで続けている間の帯: 開き直す・アプリに戻す。続けている間はここから送れない。
- * 最後の動きから1時間で常時稼働機が自分で終える（そのときは、画面に戻ったときに帯が消える）
+ * 最後の動きから1時間で常時稼働機が自分で終える。向こうで話した分は、続けている間もここに増える
  */
 @Composable
 private fun RemoteBar(url: String?, busy: Boolean, onOpen: (String) -> Unit, onBack: () -> Unit) {
@@ -392,7 +392,7 @@ private fun AttachmentCard(name: String, note: String, thumb: ImageBitmap?, onRe
 @Composable
 private fun FileIcon(name: String) {
     Icon(
-        if (isImageName(name)) AppIcons.Image else AppIcons.Description,
+        if (isImageName(name) || name == IMAGE_LABEL) AppIcons.Image else AppIcons.Description,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.secondary,
         modifier = Modifier.size(24.dp),
@@ -452,7 +452,17 @@ private fun ChatItemView(item: ChatItem, thumbs: Thumbs, divided: Boolean = fals
                     item.files.forEach { SentFileView(it, thumbs) }
                 }
             }
-            item.at?.let { TimeText(it, Modifier.padding(top = 4.dp)) }
+            item.at?.let {
+                Row(Modifier.padding(top = 4.dp)) {
+                    if (item.viaClaude) Text(
+                        "Claude アプリから",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                    TimeText(it)
+                }
+            }
         }
         is ChatItem.Reply -> Column {
             MarkdownText(item.text)

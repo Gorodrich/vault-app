@@ -1,7 +1,11 @@
 """FastAPI のアプリを組み立てる。動かすときの入口は asgi.py、動かし方は server/README.md。"""
 from __future__ import annotations
 
+import asyncio
+import signal
+import threading
 from contextlib import asynccontextmanager
+from typing import Callable
 
 from fastapi import APIRouter, Depends, FastAPI
 
@@ -21,12 +25,31 @@ from .routers import calendar, chats, days, devices, diary, files, projects, sta
 from .vault import Vault
 
 
+def on_stop_signal(fn: Callable[[], None]) -> None:
+    """止める合図（SIGTERM・Ctrl+C）が来たら、uvicorn の処理に加えて fn を呼ぶ。uvicorn は開いている応答が閉じるのを
+    待ってから lifespan の後片付けに進むので、閉じないかもしれない配信は、ここで閉じる（4.55）。"""
+    if threading.current_thread() is not threading.main_thread():   # 試験（TestClient）は別のスレッドで動く
+        return
+    loop = asyncio.get_running_loop()
+
+    def chain(prev):
+        def handler(sig, frame):
+            loop.call_soon_threadsafe(fn)
+            prev(sig, frame)
+        return handler
+
+    for s in (signal.SIGTERM, signal.SIGINT):
+        prev = signal.getsignal(s)
+        if callable(prev):
+            signal.signal(s, chain(prev))
+
+
 def create_app(settings: config.Settings | None = None) -> FastAPI:
     settings = settings or config.load()
     db = Db(settings.state_dir / "vault-api.db")
     ctx = Ctx(settings=settings, vault=Vault(settings.vault_dir), db=db, chats=ChatRunner(settings, db),
               bot=BotQueue(settings.routine_dir))
-    ctx.remote = RemoteSessions(settings, db, ctx.chats._append)
+    ctx.remote = RemoteSessions(settings, db, ctx.chats._append, ctx.chats.wake)
     ctx.calendar = CalendarService(settings, ctx.vault, db, GoogleCalendar(settings.google_file))
     ctx.auto = AutoPlacer(settings, ctx.vault, db, ctx.bot, ctx.calendar)
     ctx.calendar.auto = ctx.auto.run
@@ -41,6 +64,7 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
     async def lifespan(_app):
         await ctx.remote.startup()
         ctx.calendar.startup()
+        on_stop_signal(ctx.chats.close_streams)
         yield
         ctx.calendar.shutdown()
         await ctx.remote.shutdown()

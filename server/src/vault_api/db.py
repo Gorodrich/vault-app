@@ -79,6 +79,12 @@ CREATE TABLE IF NOT EXISTS chat_events (
     at TEXT NOT NULL,
     PRIMARY KEY (chat_id, seq)
 );
+-- Claude アプリで続けている相談と、会話の記録を読んだ位置（終えたら消す。残っていれば API が急に止まった。4.55）
+CREATE TABLE IF NOT EXISTS remote_reads (
+    chat_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    pos INTEGER NOT NULL
+);
 -- 全部の端末で共通の設定（専用カレンダーの ID、予定を出すカレンダー。4.48）
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -279,6 +285,31 @@ class Db:
             self.conn.execute("INSERT INTO chat_events VALUES (?, ?, ?, ?, ?)",
                               (chat_id, last + 1, kind, json.dumps(data, ensure_ascii=False), now_iso()))
             return last + 1
+
+    def add_remote_events(self, chat_id: str, items: list[tuple[str, dict, str | None]], pos: int) -> None:
+        """会話の記録から読んだ分（kind, data, 時刻）と、次に読む位置を一緒に書く（途中で止まっても二重・抜けにならない）。"""
+        with self.lock:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                (last,) = self.conn.execute("SELECT COALESCE(MAX(seq), 0) FROM chat_events WHERE chat_id = ?",
+                                            (chat_id,)).fetchone()
+                self.conn.executemany("INSERT INTO chat_events VALUES (?, ?, ?, ?, ?)", [
+                    (chat_id, last + i, kind, json.dumps(data, ensure_ascii=False), at or now_iso())
+                    for i, (kind, data, at) in enumerate(items, 1)])
+                self.conn.execute("UPDATE remote_reads SET pos = ? WHERE chat_id = ?", (pos, chat_id))
+                self.conn.execute("COMMIT")
+            except BaseException:
+                self.conn.execute("ROLLBACK")
+                raise
+
+    def start_remote_read(self, chat_id: str, session_id: str, pos: int) -> None:
+        self._exec("INSERT OR REPLACE INTO remote_reads VALUES (?, ?, ?)", (chat_id, session_id, pos))
+
+    def remote_reads(self) -> dict[str, tuple[str, int]]:
+        return {c: (s, p) for c, s, p in self._exec("SELECT chat_id, session_id, pos FROM remote_reads")}
+
+    def end_remote_read(self, chat_id: str) -> None:
+        self._exec("DELETE FROM remote_reads WHERE chat_id = ?", (chat_id,))
 
     def last_previews(self) -> dict[str, dict]:
         """会話 → 最後の発言 {"last_role", "last_preview"}（文がまだなければ両方 null）。

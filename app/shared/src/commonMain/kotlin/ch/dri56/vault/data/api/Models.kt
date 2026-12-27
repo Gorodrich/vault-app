@@ -363,8 +363,8 @@ internal data class MessageBody(val text: String)
 
 /**
  * GET /v1/chats/{id}/events の1件。kind は SSE の event（user・claude・end・remote）、data は API が保存した中身
- * （user は {"text"}、claude は stream-json の1行そのまま、end は {"status","detail"}、
- * remote は Claude アプリで続けた印 {"state":"start","url"} か {"state":"end","reason"}）。
+ * （user は {"text"}。Claude アプリからの分は {"text","via","images"}、claude は stream-json の1行そのまま、end は {"status","detail"}、
+ * remote は Claude アプリで続けた印 {"state":"start","url"} か {"state":"end","reason","synced"}）。
  */
 data class ChatEvent(val seq: Int, val kind: String, val at: String, val data: kotlinx.serialization.json.JsonObject)
 

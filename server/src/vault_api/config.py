@@ -49,6 +49,8 @@ class Settings:
     chat_timeout: int = 30 * 60   # 1回の返事にかけてよい秒数（routine_bot のチャットと同じ）
     # 相談を Claude アプリで続けるときに使う tmux（remote.py）。試験では偽物にする
     tmux_cmd: tuple[str, ...] = ("tmux",)
+    # Claude Code の会話の記録（*/<session_id>.jsonl）。Claude アプリで話した分をここから読む（4.55）
+    claude_projects: Path = Path.home() / ".claude" / "projects"
 
     @property
     def uploads_dir(self) -> Path:

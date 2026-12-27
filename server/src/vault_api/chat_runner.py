@@ -61,6 +61,7 @@ class ChatRunner:
         self.turns: dict[str, asyncio.Task] = {}
         self.stopping: set[str] = set()
         self.signals: dict[str, asyncio.Event] = {}
+        self.closing = False    # API を止める合図が来た（Claude アプリで続けている間の配信を閉じる）
         # 返事が終わったら呼ぶ（会話の id, status, detail）。プッシュ通知を送る（push.py）
         self.on_end: Callable[[str, str, str | None], None] | None = None
         for c in db.chats():
@@ -81,10 +82,19 @@ class ChatRunner:
 
     def _append(self, chat_id: str, kind: str, data: dict) -> int:
         seq = self.db.add_chat_event(chat_id, kind, data)
+        self.wake(chat_id)
+        return seq
+
+    def wake(self, chat_id: str) -> None:
+        """待っている配信を起こす（出力を足した後に呼ぶ）。"""
         ev = self.signals.pop(chat_id, None)
         if ev:
             ev.set()
-        return seq
+
+    def close_streams(self) -> None:
+        self.closing = True
+        for chat_id in list(self.signals):
+            self.wake(chat_id)
 
     # ---------- 会話 ----------
     def create(self, title: str, task_id: str | None, project: str | None) -> str:

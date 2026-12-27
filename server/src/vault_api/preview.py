@@ -43,6 +43,7 @@ def event_preview(kind: str, data: dict) -> tuple[str, str] | None:
     """chat_events の1件から (誰か, 抜粋)。文のないもの（ツールの呼び出し・結果・サブエージェントの行など）は None"""
     if kind == "user":
         text = user_preview(data.get("text") or "")
+        text = text or ("画像" if data.get("images") else "")   # Claude アプリから画像だけを送った
         return ("user", text) if text else None
     if kind != "claude" or data.get("type") != "assistant" or data.get("parent_tool_use_id"):
         return None

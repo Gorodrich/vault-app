@@ -70,6 +70,27 @@ class ChatTest {
     }
 
     @Test
+    fun showsWhatWasSaidInTheClaudeApp() {
+        val events = listOf(
+            ev(1, "remote", """{"state": "start", "url": "https://claude.ai/code/session_x"}"""),
+            ev(2, "user", """{"text": "外から", "via": "claude_app", "images": 2}"""),
+            ev(3, "claude", """{"type": "assistant", "parent_tool_use_id": null, "message": {"role": "assistant", "content": [{"type": "text", "text": "答え"}]}}"""),
+            ev(4, "remote", """{"state": "end", "reason": "アプリに戻した", "synced": true}"""),
+            ev(5, "remote", """{"state": "end", "reason": "アプリに戻した"}"""),
+        )
+        assertEquals(
+            listOf(
+                ChatItem.Note("1", "ここから Claude アプリで続けた", NoteKind.ToClaude),
+                ChatItem.Mine("2", "外から", listOf(SentFile("画像"), SentFile("画像")), AT, viaClaude = true),
+                ChatItem.Reply("3-0", "答え", at = AT),
+                ChatItem.Note("4", "アプリに戻った（アプリに戻した）", NoteKind.FromClaude),
+                ChatItem.Note("5", "アプリに戻った（アプリに戻した）。Claude アプリで話した分はここに出ないが、Claude は覚えている", NoteKind.FromClaude),
+            ),
+            chatItems(events),
+        )
+    }
+
+    @Test
     fun readsChatList() {
         val r = json.decodeFromString<ChatsResponse>(
             """{"chats": [{"id": "3efa3c0a", "title": "近い期限", "task_id": "near01", "project": "テスト計画",

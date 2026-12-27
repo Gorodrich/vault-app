@@ -175,6 +175,7 @@ def settings(vault_dir: Path, tmp_path: Path) -> Settings:
     # tmux は偽物にする（常駐機で試験を流しても、動いている API の tmux を触らないように）
     return Settings(vault_dir=vault_dir, state_dir=tmp_path / "state", team_domain=None, aud=None,
                     auth_disabled=True, read_only=False, routine_dir=tmp_path / "routine-bot",
+                    claude_projects=tmp_path / "claude-projects",
                     tmux_cmd=(sys.executable, str(Path(__file__).with_name("fake_tmux.py")), str(tmp_path / "tmux")))
 
 

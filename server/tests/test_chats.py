@@ -283,5 +283,139 @@ def test_remote_watch_ends_idle_and_dead_windows(cc, chat_settings):
     assert ctx.remote.url(a["id"]) and ctx.remote.url(b["id"]) is None
     cc.portal.call(ctx.remote.check, ctx.remote.active[a["id"]]["since"] + 61 * 60)
     assert ctx.remote.url(a["id"]) is None
-    assert events(cc, a["id"])[-1]["data"]["data"] == {"state": "end", "reason": "1時間動きがなかった"}
-    assert events(cc, b["id"])[-1]["data"]["data"] == {"state": "end", "reason": "Claude が終わっていた"}
+    assert events(cc, a["id"])[-1]["data"]["data"] == {"state": "end", "reason": "1時間動きがなかった", "synced": True}
+    assert events(cc, b["id"])[-1]["data"]["data"] == {"state": "end", "reason": "Claude が終わっていた", "synced": True}
+
+
+# ---------- Claude アプリで話した分（transcript.py。requirements 4.55） ----------
+
+def _row(type_, content, **kw) -> dict:
+    return {"type": type_, "isSidechain": False, "timestamp": "2026-12-28T00:00:05.123Z",
+            "message": {"role": type_, "content": content}} | kw
+
+
+HUMAN = {"origin": {"kind": "human"}, "promptSource": "queued", "entrypoint": "cli"}
+IMAGE = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}
+
+
+def _t(text: str) -> list[dict]:
+    return [{"type": "text", "text": text}]
+
+
+def _write(path: Path, *rows, tail: str = "") -> None:
+    with path.open("a", encoding="utf-8", newline="") as f:
+        f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows) + tail)
+
+
+@pytest.fixture
+def away(cc, chat_settings):
+    """Claude アプリで続けている会話と、その記録のファイル（始める前の1行つき）"""
+    chat = cc.post("/v1/chats", json={"text": "続きは外で"}).json()["chat"]
+    events(cc, chat["id"])
+    sid = cc.get(f"/v1/chats/{chat['id']}").json()["chat"]["session_id"]
+    path = chat_settings.claude_projects / "-opt-vault" / f"{sid}.jsonl"
+    path.parent.mkdir(parents=True)
+    _write(path, _row("user", "前の発言", **HUMAN))
+    assert cc.post(f"/v1/chats/{chat['id']}/remote").status_code == 200
+    return chat["id"], path
+
+
+def _since_remote(ctx, chat_id) -> list[tuple[str, dict]]:
+    evs = [(e["kind"], e["data"]) for e in ctx.db.chat_events(chat_id)]
+    return evs[next(i for i, (k, _) in enumerate(evs) if k == "remote") + 1:]
+
+
+def test_convert_picks_only_the_conversation():
+    from vault_api.transcript import convert
+    assert convert(_row("user", "文字列", **HUMAN)) == ("user", {"text": "文字列", "via": "claude_app", "images": 0})
+    assert convert(_row("user", [IMAGE, IMAGE, *_t("見て")], **HUMAN))[1] == {"text": "見て", "via": "claude_app", "images": 2}
+    queued = {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt",
+                                                   "origin": {"kind": "human"}, "prompt": _t("作業中に送った")}}
+    assert convert(queued)[1]["text"] == "作業中に送った"
+    reply = convert(_row("assistant", [{"type": "thinking", "thinking": "考え"}, *_t("答え")], usage={}))
+    assert reply == ("claude", {"type": "assistant", "parent_tool_use_id": None,
+                                "message": {"role": "assistant", "content": _t("答え")}})
+    result = convert(_row("user", [{"type": "tool_result", "tool_use_id": "t1", "content": [IMAGE, *_t("あ" * 30_000)]}],
+                          toolUseResult={"big": 1}))[1]["message"]["content"][0]
+    assert result["content"][0] == {"type": "text", "text": "（画像）"} and len(result["content"][1]["text"]) < 20_100
+    assert convert(_row("user", "Stop hook feedback:\n[本文チェック] …", isMeta=True))[0] == "claude"
+    peer = {"type": "attachment", "attachment": {**queued["attachment"], "origin": {"kind": "peer"}, "isMeta": True}}
+    for hidden in (
+        _row("user", "スキルの本文", isMeta=True), _row("user", _t("[Image: …]"), **HUMAN, isMeta=True), peer,
+        _row("user", "ほかの Claude", origin={"kind": "peer"}, isMeta=True),
+        _row("user", "要約", isCompactSummary=True, isVisibleInTranscriptOnly=True),
+        _row("user", "<command-name>/compact</command-name>"), _row("user", _t("[Request interrupted by user]")),
+        _row("user", "<task-notification>", origin={"kind": "task-notification"}),
+        _row("assistant", _t("サブエージェント"), isSidechain=True), _row("assistant", [{"type": "thinking", "thinking": "x"}]),
+        {"type": "mode", "mode": "auto"}, {"type": "system", "subtype": "compact_boundary"}, {"type": "user", "message": None},
+        _row("user", None, **HUMAN), {},
+    ):
+        assert convert(hidden) is None, hidden
+
+
+def test_remote_talk_is_copied_once_and_in_order(cc, away):
+    chat_id, path = away
+    ctx = cc.app.state.ctx
+    _write(path, _row("user", _t("外から"), **HUMAN), tail='{"type": "assistant", "mess')      # 書いている途中の行
+    cc.portal.call(ctx.remote.read_all)
+    cc.portal.call(ctx.remote.read_all)
+    assert _since_remote(ctx, chat_id) == [("user", {"text": "外から", "via": "claude_app", "images": 0})]
+    assert ctx.db.chat_events(chat_id)[-1]["at"] == "2026-12-28T09:00:05+09:00"      # 行の時刻（日本時間）
+    assert cc.get("/v1/chats").json()["chats"][0]["last_preview"] == "外から"
+
+    _write(path, tail='age": {"content": [{"type": "text", "text": "外への答え"}]}}\nこわれた行\n')
+    _write(path, _row("user", [IMAGE], **HUMAN))
+    cc.delete(f"/v1/chats/{chat_id}/remote")                                         # 戻すときに残りを拾う
+    got = _since_remote(ctx, chat_id)
+    assert [k for k, _ in got] == ["user", "claude", "user", "remote"]
+    assert got[1][1]["message"]["content"] == _t("外への答え")
+    assert got[-1][1] == {"state": "end", "reason": "アプリに戻した", "synced": True}
+    assert ctx.db.remote_reads() == {}
+    seqs = [e["seq"] for e in ctx.db.chat_events(chat_id)]
+    assert seqs == list(range(1, len(seqs) + 1))
+    row = cc.get("/v1/chats").json()["chats"][0]
+    assert (row["last_role"], row["last_preview"]) == ("user", "画像")
+
+
+def _stream(cc, chat_id, after):
+    """配信を別のスレッドで受ける（TestClient は、配信が閉じるまで応答を返さない）"""
+    import threading
+    out: list = []
+    t = threading.Thread(target=lambda: out.extend(events(cc, chat_id, **{"Last-Event-ID": str(after)})), daemon=True)
+    t.start()
+    wait_until(lambda: chat_id in cc.app.state.ctx.chats.signals)
+    return t, out
+
+
+def test_stream_stays_open_while_away(cc, away):
+    chat_id, path = away
+    ctx = cc.app.state.ctx
+    t, out = _stream(cc, chat_id, ctx.db.chat_events(chat_id)[-1]["seq"])
+    _write(path, _row("assistant", _t("外への答え")))
+    t.join(1)
+    assert t.is_alive()
+    cc.delete(f"/v1/chats/{chat_id}/remote")
+    t.join(5)
+    assert not t.is_alive() and [e["event"] for e in out] == ["claude", "remote"]
+
+
+def test_stop_signal_closes_the_stream(cc, away):
+    chat_id, _ = away
+    ctx = cc.app.state.ctx
+    t, out = _stream(cc, chat_id, ctx.db.chat_events(chat_id)[-1]["seq"])
+    cc.portal.call(ctx.chats.close_streams)
+    t.join(5)
+    assert not t.is_alive() and out == []
+
+
+def test_restart_picks_up_what_was_left(cc, away, chat_settings):
+    chat_id, path = away
+    _write(path, _row("user", "止まる前", **HUMAN))
+    cc.portal.call(cc.app.state.ctx.remote.read_all)
+    cc.app.state.ctx.remote.active.clear()               # 後片付けなしで止まった
+    _write(path, _row("assistant", _t("止まる間際")))
+    with TestClient(create_app(chat_settings)) as again:
+        ctx = again.app.state.ctx
+        got = _since_remote(ctx, chat_id)
+        assert [k for k, _ in got] == ["user", "claude", "remote"] and got[-1][1]["reason"] == "API が止まった"
+        assert ctx.db.remote_reads() == {} and again.get(f"/v1/chats/{chat_id}").json()["chat"]["remote_url"] is None

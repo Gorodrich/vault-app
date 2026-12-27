@@ -2,7 +2,7 @@
 
 - 発言を送ると、返事は API が作り続け、出力は SQLite にたまる。アプリは `GET /chats/{id}/events`（SSE）で受ける。
 - SSE は、Last-Event-ID（または ?after=）の次から、たまっている分を送り、返事を作っている間は続きを待って送る。
-  返事が終わって送り切ったら閉じる。空のコメント（`: ping`）は FastAPI が15秒ごとに送る（Cloudflare の125秒に当たらない）。
+  返事が終わって送り切ったら閉じる。Claude アプリで続けている間も開けておき、向こうで話した分を送る（4.55）。空のコメント（`: ping`）は FastAPI が15秒ごとに送る（Cloudflare の125秒に当たらない）。
 """
 from __future__ import annotations
 
@@ -135,13 +135,14 @@ async def end_remote(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
 @router.get("/{chat_id}/events", response_class=EventSourceResponse)
 async def events(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx),
                  last_event_id: Annotated[str | None, Header()] = None, after: int = 0):
-    """出力の列。event は user（本人の発言）・claude（stream-json の1行）・end（返事の終わり。status と detail）・
+    """出力の列。event は user（本人の発言。Claude アプリからの分は via が claude_app、images が画像の数）・claude（stream-json の1行）・end（返事の終わり。status と detail）・
     remote（Claude アプリで続けた印。state が start なら url、end なら reason）。
     data は {"seq", "at", "data"}。id は会話ごとの連番。"""
     seq = int(last_event_id) if last_event_id and last_event_id.isdigit() else after
     runner = ctx.chats
     while True:
-        was_running = runner.running(c["id"])   # 終わりの印は、動いている印を消す前に足される
+        # 終わりの印は、動いている・続けている印を消す前に足される
+        was_open = runner.running(c["id"]) or (ctx.remote.url(c["id"]) is not None and not runner.closing)
         wake = runner.signal(c["id"])
         items = ctx.db.chat_events(c["id"], seq)
         for e in items:
@@ -149,6 +150,6 @@ async def events(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx),
             yield ServerSentEvent(id=str(seq), event=e["kind"], data={"seq": seq, "at": e["at"], "data": e["data"]})
         if items:
             continue
-        if not was_running:
+        if not was_open:
             return
         await wake.wait()

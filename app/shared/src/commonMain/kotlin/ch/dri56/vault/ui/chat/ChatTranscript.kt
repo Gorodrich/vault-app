@@ -6,7 +6,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 
 /** ツールの種類（行の左のアイコンを決める） */
 enum class ToolKind { Read, Edit, Search, Command, Skill, Agent, Web, Todo, Other }
@@ -30,8 +32,14 @@ internal fun sentFile(path: String): SentFile {
 sealed interface ChatItem {
     val key: String
 
-    /** 本人の発言。files は添付（文だけなら空。添付だけなら text が空） */
-    data class Mine(override val key: String, val text: String, val files: List<SentFile> = emptyList(), val at: String? = null) : ChatItem
+    /** 本人の発言。files は添付（文だけなら空。添付だけなら text が空）。viaClaude は Claude アプリから送ったもの */
+    data class Mine(
+        override val key: String,
+        val text: String,
+        val files: List<SentFile> = emptyList(),
+        val at: String? = null,
+        val viaClaude: Boolean = false,
+    ) : ChatItem
 
     /** Claude の本文。at は返事の最後の本文にだけ入る（下に時刻とコピーを出す。途中の本文は null） */
     data class Reply(override val key: String, val text: String, val at: String? = null) : ChatItem
@@ -90,7 +98,7 @@ fun chatItems(events: List<ChatEvent>): List<ChatItem> {
             if (e.kind != "claude") closeReply(replyAt)
             val before = size
             when (e.kind) {
-                "user" -> add(mineItem("${e.seq}", e.data.str("text").orEmpty(), e.at))
+                "user" -> add(if (e.data.str("via") == "claude_app") claudeAppItem(e) else mineItem("${e.seq}", e.data.str("text").orEmpty(), e.at))
                 "claude" -> claudeLine(e.seq, e.data, results, this)
                 "end" -> endNote(e)?.let(::add)
                 "remote" -> add(remoteNote(e))
@@ -113,6 +121,15 @@ internal fun mineItem(key: String, sent: String, at: String? = null): ChatItem.M
     return ChatItem.Mine(key, text, paths.map(::sentFile), at)
 }
 
+/** Claude アプリから送った画像の札（名前は分からない） */
+internal const val IMAGE_LABEL = "画像"
+
+/** Claude アプリから送った発言。画像は、あったことだけを出す（API は数だけを持つ） */
+private fun claudeAppItem(e: ChatEvent): ChatItem.Mine {
+    val images = (e.data["images"] as? JsonPrimitive)?.intOrNull ?: 0
+    return ChatItem.Mine("${e.seq}", e.data.str("text").orEmpty(), List(images) { SentFile(IMAGE_LABEL) }, e.at, viaClaude = true)
+}
+
 /**
  * 続いたツールの呼び出しを1つにまとめる（本文が作業の行に埋もれないように）。
  * 書き換え（差分のあるもの）は何を変えたかを見せたいので、まとめずに残す。1件だけのものもそのまま。
@@ -130,10 +147,14 @@ fun groupTools(items: List<ChatItem>): List<ChatItem> = buildList {
     flush()
 }
 
-/** Claude アプリで続けた印。Claude アプリで話した分はここには出ない（API は -p の出力だけを持っている） */
+/** Claude アプリで続けた印。向こうで話した分は、この2つの印の間に並ぶ。synced がないもの（2026-12-28 より前）は、話した分を持っていない */
 private fun remoteNote(e: ChatEvent): ChatItem.Note =
     if (e.data.str("state") == "start") ChatItem.Note("${e.seq}", "ここから Claude アプリで続けた", NoteKind.ToClaude)
-    else ChatItem.Note("${e.seq}", "アプリに戻った（${e.data.str("reason") ?: "終えた"}）。Claude アプリで話した分も Claude は覚えている", NoteKind.FromClaude)
+    else {
+        val synced = (e.data["synced"] as? JsonPrimitive)?.booleanOrNull == true
+        val missing = if (synced) "" else "。Claude アプリで話した分はここに出ないが、Claude は覚えている"
+        ChatItem.Note("${e.seq}", "アプリに戻った（${e.data.str("reason") ?: "終えた"}）$missing", NoteKind.FromClaude)
+    }
 
 private fun isMain(line: JsonObject): Boolean = line["parent_tool_use_id"].let { it == null || it is JsonNull }
 
