@@ -1,11 +1,13 @@
 package ch.dri56.vault.data.location
 
+import ch.dri56.vault.data.JST
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.StayBody
 import ch.dri56.vault.data.api.StayView
 import ch.dri56.vault.platform.Fix
 import ch.dri56.vault.platform.LocationPlatform
 import ch.dri56.vault.platform.OutboxScheduler
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
 
 /** 記録の置き場所（中身は暗号化して置く。SettingsRepository） */
@@ -27,6 +30,9 @@ interface StayApi {
     suspend fun putStay(id: String, body: StayBody, key: String): ApiResult<StayView>
     suspend fun renameStay(id: String, name: String, key: String): ApiResult<StayView>
 }
+
+/** これだけ知らせがなければ、登録し直す（登録が消えていても気づけないため） */
+private const val QUIET_MS = 2L * 60 * 60_000
 
 /** とどまった場所を記録して API に送る（要件 4.52）。登録してある場所は、名前だけを送る */
 class StayRecorder internal constructor(
@@ -62,36 +68,78 @@ class StayRecorder internal constructor(
         new
     }
 
+    /** 記録の様子に1行足す（記録していなければ足さない） */
+    suspend fun note(text: String) {
+        change { if (it.on) it.noted(now(), text) else it }
+    }
+
+    /** 位置で決めたことを、記録の様子に残す。座標は書かない */
+    private fun StayLog.told(what: String, old: StayLog, fix: Fix?): StayLog {
+        if (!old.on) return this
+        val seen = fix?.let {
+            val far = old.distance(it)?.let { d -> "今の場所から${d.roundToInt()}m・" }.orEmpty()
+            "${far}誤差${it.acc.roundToInt()}m・${(now() - it.at) / 60_000}分前の位置"
+        } ?: "位置が取れなかった"
+        val done = buildString {
+            if (old.current != null && stays.any { it.id == old.current?.id && it.end != null }) append(" → 離れた")
+            if (current != null && current?.id != old.current?.id) append(" → とどまっている")
+        }
+        return noted(now(), "$what: $seen$done" + platform.trouble()?.let { "（$it）" }.orEmpty())
+    }
+
+    /** 起動のときは重ねて呼ばれるので、記録の様子には続いた分を1行にする */
+    private fun StayLog.registered(): StayLog {
+        val text = "知らせを登録し直した"
+        val again = events.lastOrNull()?.let { it.text == text && now() - it.at < 60_000 } == true
+        return copy(heardAt = now()).let { if (again) it else it.noted(now(), text) }
+    }
+
     /** アプリの起動・端末の再起動・更新の後。記録していれば、知らせの登録をやり直す */
     suspend fun resume() {
-        val s = change { it.renaming() }
+        val s = change { it.renaming().let { l -> if (l.on) l.registered() else l } }
         if (s.on) platform.start()
         if (s.stays.any { !it.sent }) scheduler.scheduleWhenOnline()
     }
 
     /** 止まった。true なら、10分後に位置を取って [arrived] を呼ぶ */
-    suspend fun still(at: Long): Boolean = change { if (it.on) it.still(at) else it }.needsArrivalCheck
+    suspend fun still(at: Long): Boolean = change { if (it.on) it.still(at).heard("止まった", at) else it }.needsArrivalCheck
 
     /** 動いた。true なら、しばらくして位置を取って [checkedAfterMove] を呼ぶ */
-    suspend fun moved(at: Long): Boolean = change { if (it.on) it.moved(at) else it }.let { it.on && it.current != null }
+    suspend fun moved(at: Long): Boolean = change { if (it.on) it.moved(at).heard("動いた", at) else it }.let { it.on && it.current != null }
+
+    private fun StayLog.heard(what: String, at: Long): StayLog {
+        val t = Instant.fromEpochMilliseconds(at).toLocalDateTime(JST).time
+        return copy(heardAt = now()).noted(now(), "知らせ: $what（${t.toString().take(5)}）")
+    }
+
+    /** 15分ごとの確認。[fix] が null なら位置が取れなかった */
+    @OptIn(ExperimentalUuidApi::class)
+    suspend fun checked(fix: Fix?) {
+        val s = change { old -> (if (fix == null) old else old.checked(fix, now(), Uuid.random().toString())).told("確認", old, fix) }
+        if (s.on && now() - s.heardAt > QUIET_MS) {
+            change { it.copy(heardAt = now()).noted(now(), "知らせが長くないので、登録し直した") }
+            platform.start()
+        }
+        send()
+    }
 
     @OptIn(ExperimentalUuidApi::class)
     /** false なら、止まる前の位置だったので決められない（取り直して、また呼ぶ） */
     suspend fun arrived(fix: Fix): Boolean {
-        val s = change { it.arrived(fix, now(), Uuid.random().toString()) }
+        val s = change { it.arrived(fix, now(), Uuid.random().toString()).told("止まって10分", it, fix) }
         send()
         return !s.needsArrivalCheck
     }
 
     /** true なら、まだ離れたと決まっていないので、もう一度しばらくして呼ぶ。[fix] が null なら位置が取れなかった */
     suspend fun checkedAfterMove(fix: Fix?): Boolean {
-        val s = change { if (fix == null) it else it.checkedAfterMove(fix) }
+        val s = change { (if (fix == null) it else it.checkedAfterMove(fix)).told("動いて20分", it, fix) }
         send()
         return s.on && s.movedAt != null
     }
 
     suspend fun turn(on: Boolean) {
-        val s = change { it.turned(on, now()) }
+        val s = change { it.turned(on, now()).copy(heardAt = now()) }
         if (s.on) platform.start() else platform.stop()
         send()
     }

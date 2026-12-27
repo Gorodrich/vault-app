@@ -7,6 +7,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,12 +16,15 @@ import androidx.compose.runtime.Composable
 import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import ch.dri56.vault.android.VaultApplication
+import ch.dri56.vault.data.location.ROUGH
 import ch.dri56.vault.data.location.STAY_MS
 import ch.dri56.vault.platform.Fix
 import ch.dri56.vault.platform.LocationPlatform
@@ -41,7 +46,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * とどまった場所の記録（要件 4.52）の端末の側。位置をずっと取り続けず、
- * 「止まった・動いた」の知らせ（Activity Recognition の Transition API）を受けたときだけ、WorkManager で少し待ってから1回取る。
+ * 「止まった・動いた」の知らせ（Activity Recognition の Transition API）を受けたときに、WorkManager で少し待ってから1回取る。
+ * 知らせが来ないことがあるので、15分ごと（WorkManager の最短）にも1回確かめる。
  * 13T の試験（experiments/probe）で、アプリを閉じていても動くことを確かめた組み合わせ。
  */
 class AndroidLocation(private val context: Context) : LocationPlatform {
@@ -53,6 +59,12 @@ class AndroidLocation(private val context: Context) : LocationPlatform {
         Manifest.permission.ACCESS_BACKGROUND_LOCATION,
         Manifest.permission.ACTIVITY_RECOGNITION,
     )
+
+    override fun trouble(): String? = when {
+        !context.getSystemService(LocationManager::class.java).isLocationEnabled -> "端末の位置情報がオフ"
+        context.getSystemService(PowerManager::class.java).isPowerSaveMode -> "バッテリーセーバーがオン"
+        else -> null
+    }
 
     @Composable
     override fun rememberPermission(background: Boolean, onResult: (Boolean) -> Unit): () -> Unit {
@@ -97,6 +109,11 @@ class AndroidLocation(private val context: Context) : LocationPlatform {
             ActivityTransition.Builder().setActivityType(DetectedActivity.STILL).setActivityTransition(it).build()
         }
         ActivityRecognition.getClient(context).requestActivityTransitionUpdates(ActivityTransitionRequest(transitions), pending())
+            .addOnFailureListener { e ->
+                val stays = (context.applicationContext as VaultApplication).container.stays
+                CoroutineScope(Dispatchers.Default).launch { stays.note("知らせを登録できなかった: ${e.message}") }
+            }
+        StayWorker.everyQuarter(context)
     }
 
     @SuppressLint("MissingPermission")
@@ -148,13 +165,22 @@ class StayReceiver : BroadcastReceiver() {
 class StayWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val container = (applicationContext as VaultApplication).container
+        if (inputData.getBoolean(KEY_CHECK, false)) {
+            // 電池を使う取り方は、ふだんの取り方で取れないか、判定に使えないほど粗いときだけ
+            val seen = container.location.current(precise = false, maxAgeMs = STAY_MS)?.takeIf { it.acc <= ROUGH }
+                ?: container.location.current(precise = true, maxAgeMs = STAY_MS)
+            container.stays.checked(seen)
+            return Result.success()
+        }
         val moved = inputData.getBoolean(KEY_MOVED, false)
         // ふだんは電池を使わない取り方で足りる（13T の屋内で誤差10〜20m）。粗いときだけ取り直す。
         // 裏で新しく取れるのは1時間に数回だけ（公式「Background location limits」。13T でも最大約10分前の位置が返った）なので、
         // 止まってから・動き始めてからの位置なら、前に取ったものでも使う（使えるかは、取った時刻を見て StayLog が決める）
-        val rough = container.location.current(precise = false, maxAgeMs = if (moved) MOVED_MS else STAY_MS)
+        val rough = container.location.current(precise = false, maxAgeMs = if (moved) JUST_NOW_MS else STAY_MS)
         val fix = if (rough != null && rough.acc <= GOOD_ENOUGH_M) rough
         else listOfNotNull(container.location.current(precise = true, maxAgeMs = FRESH_MS), rough).minByOrNull { it.acc }
+            // 離れたかどうかは新しい位置で見る。取れないときだけ、前のもの（そのときまで居たことは分かる）
+            ?: if (moved) container.location.current(precise = false, maxAgeMs = MOVED_MS) else null
         if (fix == null && runAttemptCount < MAX_RETRIES) return Result.retry()
         if (moved) {
             // 自分が動いている間は KEEP では入らないので、後ろにつなぐ
@@ -168,10 +194,13 @@ class StayWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     companion object {
         private const val STILL = "stay-still"
         private const val MOVED = "stay-moved"
+        private const val CHECK = "stay-check"
         private const val KEY_MOVED = "moved"
+        private const val KEY_CHECK = "check"
         private const val GOOD_ENOUGH_M = 50.0
         private const val MAX_RETRIES = 5
         private const val FRESH_MS = 60_000L
+        private const val JUST_NOW_MS = 5L * 60_000
         private const val MOVED_MS = 20L * 60_000
 
         private fun request(moved: Boolean, delayMs: Long) = OneTimeWorkRequestBuilder<StayWorker>()
@@ -189,6 +218,12 @@ class StayWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             WorkManager.getInstance(context).enqueueUniqueWork(MOVED, policy, request(true, MOVED_MS))
         }
 
+        /** もう予約してあれば、そのまま */
+        fun everyQuarter(context: Context) {
+            val request = PeriodicWorkRequestBuilder<StayWorker>(15, TimeUnit.MINUTES).setInputData(workDataOf(KEY_CHECK to true)).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(CHECK, ExistingPeriodicWorkPolicy.KEEP, request)
+        }
+
         fun cancelStill(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork(STILL)
         }
@@ -196,6 +231,7 @@ class StayWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         fun cancelAll(context: Context) {
             cancelStill(context)
             WorkManager.getInstance(context).cancelUniqueWork(MOVED)
+            WorkManager.getInstance(context).cancelUniqueWork(CHECK)
         }
     }
 }

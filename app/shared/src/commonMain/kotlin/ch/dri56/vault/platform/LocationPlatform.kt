@@ -20,7 +20,10 @@ interface LocationPlatform {
     /** 現在地を1回取る。取れなければ null。[precise] は電池を使ってもよく取る。[maxAgeMs] より前に取った位置は使わない */
     suspend fun current(precise: Boolean, maxAgeMs: Long): Fix?
 
-    /** 止まった・動いたの知らせを受け始める（何度呼んでもよい） */
+    /** 記録が抜けるおそれのある端末の状態（位置情報がオフ・バッテリーセーバーがオン）。なければ null */
+    fun trouble(): String?
+
+    /** 止まった・動いたの知らせと、15分ごとの確認を始める（何度呼んでもよい） */
     fun start()
 
     fun stop()

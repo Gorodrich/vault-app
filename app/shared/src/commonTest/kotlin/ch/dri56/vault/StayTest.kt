@@ -63,10 +63,12 @@ private class FakeStays : StayStore, StayApi, LocationPlatform, OutboxScheduler 
     }
 
     override fun allowed() = true
+    override fun trouble(): String? = null
     @Composable
     override fun rememberPermission(background: Boolean, onResult: (Boolean) -> Unit): () -> Unit = {}
     override suspend fun current(precise: Boolean, maxAgeMs: Long): Fix? = null
-    override fun start() { started = true }
+    var starts = 0
+    override fun start() { started = true; starts++ }
     override fun stop() { started = false }
     override fun scheduleWhenOnline() { scheduled++ }
 
@@ -79,6 +81,12 @@ private class FakeStays : StayStore, StayApi, LocationPlatform, OutboxScheduler 
     suspend fun stop(r: StayRecorder, t: Int, fix: Fix) {
         now = t * MIN
         if (r.still(now)) { now += 10 * MIN; r.arrived(fix.now()) }
+    }
+
+    /** [t] 分の定期の確認 */
+    suspend fun check(r: StayRecorder, t: Int, fix: Fix?) {
+        now = t * MIN
+        r.checked(fix?.now())
     }
 
     /** [t] 分に動き始め、20分後に位置を取る */
@@ -201,6 +209,112 @@ class StayTest {
         // 動き始めた後の位置なら、そのときまでは居たと分かる
         assertTrue(r.checkedAfterMove(at(5000, t = 140 * MIN)))
         assertEquals(140 * MIN, r.load().movedAt)
+    }
+
+    /** 知らせが一度も来なくても、15分ごとの確認で始まりと終わりが決まる */
+    @Test
+    fun checksFindStaysWithoutNotices() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.check(r, 0, at(5000))
+        f.check(r, 5, at(5000))
+        assertTrue(f.sent.isEmpty())
+        f.check(r, 15, at(5020))
+        assertEquals(listOf(Triple(0, null, "試験駅")), f.times())
+        f.check(r, 30, at(5000))
+        // 位置が1回飛んだだけでは区切らない
+        f.check(r, 45, at(9000))
+        f.check(r, 60, at(5000))
+        assertEquals(1, f.times().size)
+        // 粗い位置・取れなかったとき・古い位置では決めない
+        f.check(r, 75, at(9000, acc = 900.0))
+        f.check(r, 80, null)
+        f.check(r, 85, at(9000, t = 50 * MIN))
+        assertNull(r.load().passing)
+        // 移動中は始めない。離れた時刻は、最後に居るのを確かめた時刻
+        f.check(r, 90, at(7000))
+        f.check(r, 105, at(12000))
+        f.check(r, 120, at(20000))
+        assertEquals(listOf(Triple(0, 60, "試験駅")), f.times())
+        f.check(r, 135, at(20000))
+        assertEquals(Triple(120, null, "試験駅"), f.times().last())
+    }
+
+    /** 動いた知らせだけ抜けても、次の場所の止まった知らせを受けられる */
+    @Test
+    fun lostMoveNoticeDoesNotBlockTheNextStop() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.stop(r, 0, at(5000))
+        f.check(r, 30, at(5000))
+        f.check(r, 45, at(8000))
+        f.check(r, 60, at(12000))
+        f.stop(r, 65, at(15000))
+        assertEquals(listOf(Triple(0, 30, "試験駅"), Triple(65, null, "試験駅")), f.times())
+        // 知らせと確認の両方で見ても、二重にならない
+        f.check(r, 90, at(15010))
+        assertEquals(2, f.times().size)
+        // 動いた知らせがあれば、確認1回で終わり、その時刻になる
+        r.moved(100 * MIN)
+        f.check(r, 106, at(19000))
+        assertEquals(100, f.times().last().second)
+    }
+
+    /** 確認で先に見ていれば、始まりはそのとき。ずっと前に通っただけなら、止まったとき */
+    @Test
+    fun arrivalUsesAnEarlierCheckOnlyIfRecent() = runTest {
+        for ((seen, start) in listOf(85 to 85, 10 to 90)) {
+            val f = FakeStays()
+            val r = f.recorder()
+            r.setHome(at(0))
+            r.turn(true)
+            f.check(r, seen, at(5000))
+            f.stop(r, 90, at(5000))
+            assertEquals(listOf(Triple(start, null, "試験駅")), f.times())
+        }
+    }
+
+    /** 次の店で止まる前に取った位置では、まだ前の場所にいるとしない */
+    @Test
+    fun positionBeforeStoppingDoesNotContinueTheStay() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        r.setHome(at(0))
+        r.turn(true)
+        f.stop(r, 0, at(5000))
+        r.moved(100 * MIN)
+        r.still(110 * MIN)
+        f.now = 120 * MIN
+        assertTrue(r.checkedAfterMove(at(5000, t = 103 * MIN)))
+        assertEquals(103 * MIN, r.load().movedAt)
+        f.now = 121 * MIN
+        r.arrived(at(5600, t = 120 * MIN))
+        assertEquals(listOf(Triple(0, 103, "試験駅"), Triple(110, null, "試験駅")), f.times())
+    }
+
+    @Test
+    fun quietNoticesAreRegisteredAgainAndLogged() = runTest {
+        val f = FakeStays()
+        val r = f.recorder()
+        f.check(r, 0, at(5000))
+        assertTrue(r.load().events.isEmpty())   // 記録していなければ何も残さない
+        r.setHome(at(0))
+        r.turn(true)
+        f.check(r, 60, at(5000))
+        assertEquals(1, f.starts)
+        f.check(r, 130, null)
+        assertEquals(2, f.starts)
+        f.check(r, 145, at(5000))
+        assertEquals(2, f.starts)
+        val lines = r.load().events.map { it.text }
+        assertTrue("確認: 位置が取れなかった" in lines)
+        assertEquals("確認: 誤差15m・0分前の位置 → とどまっている", lines.last())
+        repeat(500) { r.note("$it") }
+        assertEquals(400, r.load().events.size)
     }
 
     @Test

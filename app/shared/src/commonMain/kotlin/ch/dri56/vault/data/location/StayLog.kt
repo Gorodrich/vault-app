@@ -25,6 +25,14 @@ data class Stay(
     val sent: Boolean = false,
 )
 
+/** 今の場所の外で見た位置。同じところでもう一度見たら、そこにとどまっているとみなす */
+@Serializable
+data class Seen(val lat: Double, val lon: Double, val acc: Double, val at: Long)
+
+/** 記録の様子の1行（抜けたときに原因を調べるため）。座標は入れない。端末の外に送らない */
+@Serializable
+data class StayEvent(val at: Long, val text: String)
+
 const val HOME_NAME = "自宅"
 
 /** 自宅とみなす距離（m。これに位置の誤差を足す）。住所を出さないことを優先して、広めに取る */
@@ -44,6 +52,17 @@ private const val AWAY_MS = 60L * 60_000
 /** 止まってから、ここまで動かなければ「とどまった」とする */
 const val STAY_MS = 10L * 60_000
 
+/** 定期の確認で、これより粗い位置は使わない（m） */
+const val ROUGH = 200.0
+
+/** 動いた知らせがないときは、外にいる位置をこれだけ空けて2回見てから離れたとする（位置の飛び1回で区切らない） */
+private const val TWICE_MS = 5L * 60_000
+
+/** 止まった知らせを、定期の確認で見つけた場所の始まりに使ってよい差 */
+private const val STILL_NEAR_MS = 20L * 60_000
+
+private const val KEEP_EVENTS = 400
+
 /** API の名前の付け方を変えたら増やす。1: 町名と駅を並べる・候補を残す（2026-12-24） */
 internal const val NAMING = 1
 
@@ -55,6 +74,8 @@ internal fun metres(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Dou
  *
  * 止まった（[still]）→ 10分たっても止まっていれば位置を取る（[arrived]）→ 動いた（[moved]）→ 20分たってまだ離れていれば終わりにする（[checkedAfterMove]）。
  * 手に取っただけ・近くを歩いただけのときは続きとして扱う。離れた時刻は、動き始めた時刻にする。
+ *
+ * 知らせは来ないことがある（2026-12-26 に4時間半抜けた）ので、15分ごとの確認（[checked]）でも始め・終わりを決める。
  */
 @Serializable
 data class StayLog(
@@ -71,6 +92,12 @@ data class StayLog(
     val seenAt: Long? = null,
     /** 名前の付け方の版（[NAMING]）。古ければ [renaming] で前の記録も引き直してもらう */
     val naming: Int = 0,
+    /** 今の場所の外で最初に見た位置 */
+    val passing: Seen? = null,
+    /** 止まった・動いたの知らせを最後に受けた（登録し直した）時刻 */
+    val heardAt: Long = 0,
+    /** 記録の様子。古い順 */
+    val events: List<StayEvent> = emptyList(),
 ) {
     val home: Place? get() = places.firstOrNull { it.home }
     val current: Stay? get() = stays.lastOrNull()?.takeIf { it.end == null }
@@ -88,19 +115,58 @@ data class StayLog(
         if (!on || !still || fix.at < (stillAt ?: 0L) - 60_000) return this   // 止まる前の位置では、着いた場所が分からない
         // 動き始めてから長くたっていれば、戻ってきたところ（途中で離れたことを確かめられなかった）
         val away = movedAt != null && (stillAt ?: now) - movedAt > AWAY_MS
-        if (current?.isAt(fix) == true && !away) return copy(movedAt = null, seenAt = now)
-        val closed = closed()
-        val from = maxOf(stillAt ?: (now - STAY_MS), closed.stays.lastOrNull()?.end ?: 0L)
-        val stay = Stay(id, from, null, fix.lat, fix.lon, fix.acc, nameOf(fix.lat, fix.lon, fix.acc))
-        return closed.copy(stays = closed.stays.filter { it.start > now - KEEP_MS } + stay, movedAt = null, seenAt = now)
+        if (current?.isAt(fix) == true && !away) return copy(movedAt = null, seenAt = now, passing = null)
+        val since = stillAt ?: (now - STAY_MS)
+        // 定期の確認で先に見ていれば、そのときにはもう着いていた（ずっと前に通っただけのものは使わない）
+        val seen = passing?.takeIf { it.isNear(fix) && since - it.at <= AWAY_MS }?.at ?: since
+        return closed().started(fix, minOf(since, seen), now, id)
     }
+
+    /**
+     * 15分ごとの確認。知らせが来なくても、同じ場所を10分以上空けて2回見たら始まり、外にいれば終わりにする。
+     * 位置は何分か前のものが返ることがあるので、時刻はいつも [Fix.at] で見る。
+     */
+    fun checked(fix: Fix, now: Long, id: String): StayLog {
+        if (!on || fix.acc > ROUGH) return this
+        val c = current ?: return settling(fix, now, id)
+        if (fix.at <= maxOf(seenAt ?: c.start, movedAt ?: 0L)) return this   // もう分かっていることより前の位置
+        if (c.isAt(fix)) {
+            // 長く確かめられなかった後なら、戻ってきたところ（arrived と同じ）
+            if (movedAt != null && fix.at - movedAt > AWAY_MS) return closed().copy(passing = null).settling(fix, now, id)
+            return copy(movedAt = if (movedAt == null || stoppedBy(fix)) null else fix.at, seenAt = fix.at, passing = null)
+        }
+        if (movedAt == null) {
+            if (passing == null) return copy(passing = fix.seen())
+            if (fix.at - passing.at < TWICE_MS) return this
+        }
+        val left = closed()
+        // 動いた知らせが抜けていたら、前の場所で止まった時刻が残っている。次の知らせを受けられるよう消す
+        val stale = left.stillAt != null && left.stillAt <= (left.stays.last().end ?: 0L)
+        return (if (stale) left.copy(still = false, stillAt = null) else left).settling(fix, now, id)
+    }
+
+    /** 今の場所がないとき。前に見た位置と同じところに10分以上いれば、始める */
+    private fun settling(fix: Fix, now: Long, id: String): StayLog {
+        val p = passing?.takeIf { it.isNear(fix) } ?: return copy(passing = fix.seen())
+        if (fix.at - p.at < STAY_MS) return this
+        val from = stillAt?.takeIf { still && it < p.at && p.at - it <= STILL_NEAR_MS } ?: p.at
+        return started(fix, from, now, id).copy(seenAt = fix.at)
+    }
+
+    private fun started(fix: Fix, from: Long, now: Long, id: String): StayLog {
+        val stay = Stay(id, maxOf(from, stays.lastOrNull()?.end ?: 0L), null, fix.lat, fix.lon, fix.acc, nameOf(fix.lat, fix.lon, fix.acc))
+        return copy(stays = stays.filter { it.start > now - KEEP_MS } + stay, movedAt = null, seenAt = now, passing = null)
+    }
+
+    /** その位置を取ったとき、もう止まっていたか。止まる前の位置では、今もそこにいるとは言えない */
+    private fun stoppedBy(fix: Fix) = still && fix.at >= (stillAt ?: 0L)
 
     /** 動き始めてしばらくたった。離れていれば終わりにする。近くにいてまだ動いているなら、位置を取った時刻から数え直す */
     fun checkedAfterMove(fix: Fix): StayLog {
         val c = current ?: return this
         if (movedAt == null || fix.at <= movedAt) return this   // 動き始める前の位置では何も分からない
-        if (!c.isAt(fix)) return closed()
-        return copy(movedAt = if (still) null else fix.at, seenAt = fix.at)
+        if (!c.isAt(fix)) return closed().copy(passing = if (fix.acc <= ROUGH) fix.seen() else null)
+        return copy(movedAt = if (stoppedBy(fix)) null else fix.at, seenAt = fix.at, passing = null)
     }
 
     /** 今の場所を終わりにする */
@@ -113,7 +179,7 @@ data class StayLog(
     /** 記録を始める・やめる。やめたら、今の場所は今で終わりにする */
     fun turned(on: Boolean, now: Long): StayLog = when {
         on -> if (home == null) this else copy(on = true)
-        else -> copy(seenAt = now).closed().copy(on = false, still = false, stillAt = null)
+        else -> copy(seenAt = now).closed().copy(on = false, still = false, stillAt = null, passing = null)
     }
 
     /** ここを自宅にする。離れた場所に登録し直したときは、前の自宅の座標も送らないよう、名前を変えて残す */
@@ -153,6 +219,15 @@ data class StayLog(
     }
 
     private fun nameOf(lat: Double, lon: Double, acc: Double): String? = placeOf(lat, lon, acc)?.name
+
+    fun noted(at: Long, text: String): StayLog = copy(events = (events + StayEvent(at, text)).takeLast(KEEP_EVENTS))
+
+    /** 今の場所からの距離（m）。今の場所がなければ null */
+    internal fun distance(fix: Fix): Double? = current?.let { metres(it.lat, it.lon, fix.lat, fix.lon) }
+
+    private fun Fix.seen() = Seen(lat, lon, acc, at)
+
+    private fun Seen.isNear(fix: Fix) = metres(lat, lon, fix.lat, fix.lon) <= SAME_RADIUS + maxOf(acc, fix.acc)
 
     private fun Stay.isAt(fix: Fix) = metres(lat, lon, fix.lat, fix.lon) <= SAME_RADIUS + maxOf(acc, fix.acc)
 }

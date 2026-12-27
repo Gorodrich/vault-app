@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
@@ -89,6 +90,9 @@ import ch.dri56.vault.data.calendar.CalResult
 import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.location.HOME_NAME
 import ch.dri56.vault.data.location.StayRecorder
+import ch.dri56.vault.ui.settings.Notice
+import ch.dri56.vault.ui.settings.NoticeBand
+import ch.dri56.vault.ui.settings.stayTrouble
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.ui.MarkdownText
@@ -253,8 +257,11 @@ class DiaryViewModel(
 @Composable
 fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
     val vm = viewModel { DiaryViewModel(container.api, container.sender, container.days, container.calendar, container.stays) }
+    val stays by container.stays.log.collectAsState()
+    var trouble by remember { mutableStateOf<String?>(null) }
     LifecycleResumeEffect(Unit) {
         vm.onResume()
+        trouble = container.location.trouble()
         onPauseOrDispose { }
     }
     // 活動日が変わったら（朝4時をまたいで開き直したら）作り直す
@@ -286,6 +293,9 @@ fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
                 IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }, enabled = pager.currentPage < DAYS_BACK) {
                     Icon(AppIcons.ChevronRight, contentDescription = "次の日")
                 }
+            }
+            trouble?.takeIf { stays?.on == true && shown == today }?.let {
+                NoticeBand(Notice(stayTrouble(it), ok = false), Modifier.padding(top = 8.dp))
             }
             HorizontalPager(pager, pageSpacing = 16.dp, modifier = Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 0) { page ->
                 val day = dayOf(page)
