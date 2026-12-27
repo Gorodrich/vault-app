@@ -142,5 +142,8 @@ install -m 600 ~/.config/fcm-probe/service-account.json ~/.config/vault-api/fcm.
 
 地図のデータは © OpenStreetMap contributors（[ODbL](https://www.openstreetmap.org/copyright)）。
 
+## 日記の材料
+夜の締めで日記を頼まれると、その日のとどまった場所と予定を `~/.local/state/vault-api/diary/YYYY-MM-DD.md` に書く（30日で消す）。Vault の `status.py --diary` が読む。書けなくても日記の頼みは通り、理由は `journalctl -u vault-api` に出る。
+
 ## 書き込みを有効にする
 `~/.config/vault-api/env` の `VAULT_API_READ_ONLY=1` を `0` にして `sudo systemctl restart vault-api`。`/v1/status` の `read_only` が `false` になる。止めるときは `1` に戻して再起動する。

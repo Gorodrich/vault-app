@@ -18,6 +18,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
+from .. import diary_material
 from ..config import JST
 from ..bot_queue import REQ_RE
 from ..context import Ctx, get_ctx, write_op
@@ -273,6 +274,7 @@ def post_diary_draft(day: dt.date, request: Request, body: DraftBody | None = No
 
     def run():
         iso = at.isoformat(timespec="seconds")
+        diary_material.write(ctx, day, at)   # Bot が動かす前に置く
         ctx.bot.diary(day.isoformat(), req, iso)
         ctx.db.add_diary_draft(req, day.isoformat(), iso)
         return 202, _draft_json(ctx, {"req": req, "at": iso})
