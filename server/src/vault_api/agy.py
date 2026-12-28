@@ -103,6 +103,10 @@ class AgyConverter:
         if step not in self._tools and (params or done):
             self._tools.add(step)
             raw = info.get("name") or body.get("tool_name") or "tool"
+            if raw == "call_mcp_tool" and params.get("ToolName"):   # claude の MCP のツールの名前の形にする
+                raw = f"mcp__{params.get('ServerName') or 'mcp'}__{params['ToolName']}"
+                args = params.get("Arguments")
+                params = args if isinstance(args, dict) else {}
             name, keys = TOOLS.get(raw, (raw, {}))
             out.append(self._line("assistant", {"type": "tool_use", "id": use_id, "name": name,
                                                 "input": {keys.get(k, k): v for k, v in params.items()}}))

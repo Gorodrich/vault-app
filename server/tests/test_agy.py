@@ -152,6 +152,11 @@ def test_edit_search_and_subagent():
     assert step(1, "DONE", "tool", **edit) == [{"type": "tool_result", "tool_use_id": "agy-1-1", "content": "", "is_error": False}]
     web = {"tool_name": "search_web", "tool_info": {"name": "search_web", "parameters": {"query": "q"}}}
     assert (use := step(2, "ACTIVE", "tool", **web)[0])["name"] == "WebSearch" and use["input"] == {"query": "q"}
+    mcp = {"tool_name": "call_mcp_tool", "tool_info": {"name": "call_mcp_tool", "parameters": {
+        "ServerName": "calendar", "ToolName": "list_events", "Arguments": {"pageSize": 5}}}}
+    use = step(6, "ACTIVE", "tool", **mcp)[0]
+    assert (use["name"], use["input"]) == ("mcp__calendar__list_events", {"pageSize": 5})
+    assert step(6, "DONE", "tool", **mcp) == [{"type": "tool_result", "tool_use_id": "agy-1-6", "content": "", "is_error": False}]
     sub = {"tool_name": "invoke_subagent", "subagent_info": {"subagents": [
         {"type_name": "research", "role": "File Reader", "initial_prompt": "読んで"}]}}
     use = step(3, "ACTIVE", "subagent", **sub)[0]
