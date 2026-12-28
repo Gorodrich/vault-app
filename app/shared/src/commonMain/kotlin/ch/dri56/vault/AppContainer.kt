@@ -90,6 +90,9 @@ class AppContainer internal constructor(
         scope.launch { push.registered(fid) }
     }
 
+    /** ブロックが変わった知らせを受けて、開始の通知の予約を合わせる。WorkManager の作業から呼ぶ。つながらなければ false */
+    suspend fun refreshBlockAlarms(): Boolean = reminder.refresh { calendar.day(days.refresh(), forAlarms = true).blocks }
+
     /** 送信待ちを送る。WorkManager の作業（androidApp/work/）から呼ぶ。全部送れたら true、つながらなければ false */
     suspend fun sendOutbox(): Boolean {
         val sent = sender.drain()

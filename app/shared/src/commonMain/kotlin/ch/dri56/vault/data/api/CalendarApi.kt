@@ -9,7 +9,8 @@ interface CalendarApi {
     suspend fun calendarSettings(): ApiResult<CalendarSettingsResponse>
     suspend fun putCalendarSelection(ids: List<String>, key: String): ApiResult<Unit>
     suspend fun ensureOwnCalendar(key: String): ApiResult<OwnCalendarResponse>
-    suspend fun dayCalendar(date: LocalDate): ApiResult<DayCalendarResponse>
+    /** [forAlarms]: 読んだブロックで開始の通知を予約し直す。API はこの端末に伝わったものとして覚える（要件 4.56） */
+    suspend fun dayCalendar(date: LocalDate, forAlarms: Boolean = false): ApiResult<DayCalendarResponse>
     suspend fun postBlock(date: LocalDate, body: BlockBody, key: String): ApiResult<BlockResponse>
     suspend fun patchBlock(eventId: String, body: SpanBody, key: String): ApiResult<BlockResponse>
     suspend fun deleteBlock(eventId: String, key: String): ApiResult<Unit>
@@ -64,6 +65,8 @@ data class BlockJson(
     val title: String,
     val start: String,
     val end: String,
+    /** タスクが済み・取りやめ */
+    val done: Boolean = false,
 )
 
 @Serializable

@@ -102,7 +102,7 @@ def block_json(e: dict) -> dict | None:
     if e.get("status") == "cancelled" or s is None or end is None:
         return None
     return {"event_id": e["id"], "task_id": _private(e).get(TASK_KEY), "title": _plain_title(e) or UNTITLED,
-            "start": iso(s), "end": iso(end)}
+            "start": iso(s), "end": iso(end), "done": _private(e).get(STATE_KEY) in MARKS}
 
 
 def decoration(title: str, state: str | None) -> dict:
@@ -124,6 +124,7 @@ class CalendarService:
         self._last_error: dict[str, str] = {}
         self.watch: asyncio.Task | None = None
         self.auto: Callable[[], object] | None = None   # 朝の提案の時間割りを置く（autoplace.AutoPlacer.run）
+        self.notify: Callable[[], object] | None = None   # ブロックが変わったことを端末に知らせる（block_push.BlockPush.run）
 
     # ---------- カレンダー ----------
     def calendars(self, refresh: bool = False) -> list[dict]:
@@ -320,6 +321,7 @@ class CalendarService:
             n = await self._turn("sync", "完了をカレンダーに反映できませんでした", self.sync)
             if n:
                 log.info("ブロック %d 件を台帳の状態に合わせた", n)
+            await self._turn("notify", "作業ブロックの変更を端末に知らせられませんでした", self.notify)
             await asyncio.sleep(SYNC_SECONDS)
 
     async def _turn(self, name: str, what: str, fn: Callable[[], object] | None):

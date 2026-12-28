@@ -6,9 +6,9 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Callable
+from typing import Annotated, Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from ..calendar_service import OWN_NAME, OwnAmbiguous, OwnMissing, window
@@ -98,10 +98,14 @@ def post_own(request: Request, ctx: Ctx = Depends(get_ctx)):
 
 
 @router.get("/days/{day}/calendar")
-def get_day(day: dt.date, ctx: Ctx = Depends(get_ctx)):
-    """活動日の予定（選んだカレンダー）と、作業ブロック（専用カレンダー）。"""
-    return {"date": day.isoformat(), "events": _read(lambda: ctx.calendar.events(day)),
+def get_day(day: dt.date, ctx: Ctx = Depends(get_ctx), x_vault_device: Annotated[str | None, Header()] = None):
+    """活動日の予定（選んだカレンダー）と、作業ブロック（専用カレンダー）。
+    X-Vault-Device（FID）は、読んだブロックで開始の通知を予約し直す端末が付ける（4.56）。"""
+    out = {"date": day.isoformat(), "events": _read(lambda: ctx.calendar.events(day)),
             "blocks": _read(lambda: ctx.calendar.blocks(day))}
+    if x_vault_device and out["blocks"]["state"] == "ok" and day == ctx.settings.current_day():
+        ctx.block_push.seen(x_vault_device, out["blocks"]["items"])
+    return out
 
 
 class SpanBody(BaseModel):

@@ -105,7 +105,7 @@ class CalendarTest {
         override suspend fun calendarSettings() = ApiResult.Ok(CalendarSettingsResponse("ok"))
         override suspend fun putCalendarSelection(ids: List<String>, key: String) = reply("select $ids", key, Unit)
         override suspend fun ensureOwnCalendar(key: String) = reply("own", key, OwnCalendarResponse("Vault", false))
-        override suspend fun dayCalendar(date: LocalDate) =
+        override suspend fun dayCalendar(date: LocalDate, forAlarms: Boolean) =
             ApiResult.Ok(DayCalendarResponse(date.toString(), EventsPart("ok"), BlocksPart("ok")))
         override suspend fun postBlock(date: LocalDate, body: BlockBody, key: String): ApiResult<BlockResponse> {
             this.body = body

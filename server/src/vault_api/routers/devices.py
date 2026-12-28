@@ -18,6 +18,8 @@ Fid = Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{10,200}$")]
 class Device(BaseModel):
     name: str = Field(min_length=1, max_length=100)   # 機種の名前（ログで見分けるため）
     key: str                                          # 通知の中身を包む AES の鍵（32バイトの base64）。端末が作る
+    chat: bool = True                                 # 相談の返事を知らせるか（前の版のアプリは送らない）
+    blocks: bool = False                              # 作業ブロックが変わったことを知らせるか（4.56）
 
 
 @router.put("/{fid}")
@@ -29,11 +31,14 @@ def put_device(fid: Fid, body: Device, ctx: Ctx = Depends(get_ctx)):
         ok = False
     if not ok:
         raise HTTPException(422, "key は32バイトの base64 で指定してください")
-    ctx.db.put_device(fid, body.name, body.key)
+    ctx.db.put_device(fid, body.name, body.key, body.chat, body.blocks)
+    if not body.blocks:
+        ctx.block_push.forget(fid)
     return {"push": ctx.push is not None and ctx.push.ready}
 
 
 @router.delete("/{fid}")
 def delete_device(fid: Fid, ctx: Ctx = Depends(get_ctx)):
     ctx.db.delete_device(fid)
+    ctx.block_push.forget(fid)
     return {}

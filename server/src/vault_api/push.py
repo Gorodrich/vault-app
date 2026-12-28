@@ -87,12 +87,22 @@ class Push:
         except Exception:  # noqa: BLE001
             log.exception("相談の通知を送れない")
 
+    # ---------- 作業ブロック（4.56） ----------
+    def send_blocks(self, device: dict, urgent: bool) -> None:
+        """「ブロックが変わった」とだけ知らせる（中身は端末が API から読む）。失敗は PushError。
+        届くまでに次が来たら1つにまとまればよいので collapse_key を付け、1日で捨てる。"""
+        self._send_one(device["fid"], {"kind": "blocks"} | ({"urgent": "1"} if urgent else {}),
+                       {"priority": "high" if urgent else "normal", "collapse_key": "blocks", "ttl": "86400s"})
+
     # ---------- 送る ----------
     def send_all(self, payload: dict) -> None:
+        """相談の返事を、受け取る端末の全部に送る。"""
         for d in self.db.devices():
+            if not d["chat"]:
+                continue
             for wait in (*RETRY_AFTER, None):
                 try:
-                    self._send_one(d["fid"], seal(d["key"], payload))
+                    self._send_one(d["fid"], {"box": seal(d["key"], payload)}, {"priority": "high"})
                     log.info("通知を送った（%s）", d["name"])
                 except PushError as e:
                     if e.gone:
@@ -105,9 +115,9 @@ class Push:
                         log.warning("通知を送れない（%s）: %s", d["name"], e)
                 break
 
-    def _send_one(self, fid: str, box: str) -> None:
-        # 通知として必ず出すので high。TTL は既定（4週間）のまま: つながらない間は捨てずに、後で届くようにする（6.7）
-        body = json.dumps({"message": {"fid": fid, "data": {"box": box}, "android": {"priority": "high"}}}).encode()
+    def _send_one(self, fid: str, data: dict[str, str], android: dict[str, str]) -> None:
+        # 相談は通知として必ず出すので high。TTL は既定（4週間）のまま: つながらない間は捨てずに、後で届くようにする（6.7）
+        body = json.dumps({"message": {"fid": fid, "data": data, "android": android}}).encode()
         for attempt in range(2):
             project, token = self._access_token(renew=attempt > 0)
             status, raw = self._call(f"https://fcm.googleapis.com/v1/projects/{project}/messages:send",

@@ -95,7 +95,9 @@ CREATE TABLE IF NOT EXISTS devices (
     fid TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     key TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    chat INTEGER NOT NULL DEFAULT 1,     -- 相談の返事を知らせるか
+    blocks INTEGER NOT NULL DEFAULT 0    -- 作業ブロックが変わったことを知らせるか（4.56）
 );
 -- とどまった場所（4.52）。座標は残さない。end_at が NULL ならまだいる。named は名前を本人が付けたか（1）、一覧から引いたか（0）
 CREATE TABLE IF NOT EXISTS stays (
@@ -124,6 +126,10 @@ class Db:
         self.conn.executescript(SCHEMA)
         if "candidates" not in {r[1] for r in self.conn.execute("PRAGMA table_info(stays)")}:   # 2026-12-24 より前の表
             self.conn.execute("ALTER TABLE stays ADD COLUMN candidates TEXT NOT NULL DEFAULT '[]'")
+        have = {r[1] for r in self.conn.execute("PRAGMA table_info(devices)")}
+        for col, default in (("chat", 1), ("blocks", 0)):   # 2026-12-28 より前の表
+            if col not in have:
+                self.conn.execute(f"ALTER TABLE devices ADD COLUMN {col} INTEGER NOT NULL DEFAULT {default}")
         self.lock = threading.Lock()
         # 会話 → (見たところまでの連番, 最後の発言)。一覧のたびに出力を読み直さないため
         self._last: dict[str, tuple[int, dict]] = {}
@@ -160,16 +166,17 @@ class Db:
             self._exec("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
 
     # ---------- プッシュ通知の宛先 ----------
-    def put_device(self, fid: str, name: str, key: str) -> None:
-        self._exec("INSERT INTO devices VALUES (?, ?, ?, ?) ON CONFLICT (fid) DO UPDATE SET "
-                   "name = excluded.name, key = excluded.key, updated_at = excluded.updated_at", (fid, name, key, now_iso()))
+    def put_device(self, fid: str, name: str, key: str, chat: bool = True, blocks: bool = False) -> None:
+        self._exec("INSERT INTO devices (fid, name, key, updated_at, chat, blocks) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fid) DO UPDATE SET "
+                   "name = excluded.name, key = excluded.key, updated_at = excluded.updated_at, "
+                   "chat = excluded.chat, blocks = excluded.blocks", (fid, name, key, now_iso(), int(chat), int(blocks)))
 
     def delete_device(self, fid: str) -> None:
         self._exec("DELETE FROM devices WHERE fid = ?", (fid,))
 
     def devices(self) -> list[dict]:
-        rows = self._exec("SELECT fid, name, key FROM devices ORDER BY rowid")
-        return [{"fid": f, "name": n, "key": k} for f, n, k in rows]
+        rows = self._exec("SELECT fid, name, key, chat, blocks FROM devices ORDER BY rowid")
+        return [{"fid": f, "name": n, "key": k, "chat": bool(c), "blocks": bool(b)} for f, n, k, c, b in rows]
 
     # ---------- とどまった場所 ----------
     @staticmethod

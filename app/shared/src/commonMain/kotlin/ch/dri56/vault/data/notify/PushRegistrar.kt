@@ -1,6 +1,7 @@
 package ch.dri56.vault.data.notify
 
 import ch.dri56.vault.data.api.ApiResult
+import ch.dri56.vault.data.api.DeviceBody
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.platform.BlockAlarms
@@ -11,7 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * 相談の返事のプッシュ通知（要件 4.51）の宛先を、API に登録・解除する。
+ * プッシュ通知（相談の返事: 要件 4.51、作業ブロックの変更: 4.56）の宛先を、API に登録・解除する。
  * 登録するのは、設定がオンで、端末の通知が許可されているときだけ（出せない端末に送ると、FCM に優先度を下げられる）。
  */
 class PushRegistrar internal constructor(
@@ -54,7 +55,9 @@ class PushRegistrar internal constructor(
 
     /** 設定・許可に合わせて登録か解除をする。うまくいかなければ、設定の画面に出す文を返す */
     internal suspend fun sync(): String? = lock.withLock {
-        val wanted = settings.chatNotify.first() && alarms.notificationsAllowed()
+        val chat = settings.chatNotify.first()
+        val blocks = settings.blockNotify.first()
+        val wanted = (chat || blocks) && alarms.notificationsAllowed()
         val fid = settings.pushFid()
         if (!wanted) {
             if (fid != null && settings.pushRegistered() && api.deleteDevice(fid) is ApiResult.Ok) settings.setPushRegistered(false)
@@ -63,7 +66,7 @@ class PushRegistrar internal constructor(
         if (!platform.available) return@withLock "このバージョンにはプッシュ通知の設定が含まれていません"
         if (fid == null) return@withLock "Google への登録待ちです。しばらくしてから開き直すと有効になります"
         val key = settings.pushKey() ?: platform.newKey().also { settings.savePushKey(it) }
-        when (val r = api.putDevice(fid, platform.deviceName, key)) {
+        when (val r = api.putDevice(fid, DeviceBody(platform.deviceName, key, chat, blocks))) {
             is ApiResult.Ok -> {
                 settings.setPushRegistered(true)
                 if (r.value.push) null else "登録しました。常時稼働機に通知用の鍵が未設定のため、まだ届きません（手順は server/README.md）"

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from . import triage
 from .autoplace import AutoPlacer
+from .block_push import BlockPush
 from .bot_queue import BotQueue
 from .calendar_service import CalendarService
 from .chat_runner import ChatRunner
@@ -31,6 +32,7 @@ class Ctx:
     remote: RemoteSessions | None = None
     calendar: CalendarService | None = None
     push: Push | None = None
+    block_push: BlockPush | None = None
     auto: AutoPlacer | None = None
     places: Places = Places(None)
 

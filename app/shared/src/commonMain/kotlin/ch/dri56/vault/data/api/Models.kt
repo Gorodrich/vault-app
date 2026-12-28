@@ -46,7 +46,7 @@ data class ApiStatus(
 
 /** PUT /v1/devices/{fid}（プッシュ通知の宛先）。key は通知の中身を包む鍵 */
 @Serializable
-data class DeviceBody(val name: String, val key: String)
+data class DeviceBody(val name: String, val key: String, val chat: Boolean, val blocks: Boolean)
 
 /** push は、常時稼働機に FCM の鍵があって送れる状態か */
 @Serializable

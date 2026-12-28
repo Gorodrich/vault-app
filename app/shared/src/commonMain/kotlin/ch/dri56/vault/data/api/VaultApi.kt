@@ -99,8 +99,8 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
     suspend fun status(): ApiResult<ApiStatus> = get("/v1/status")
 
     /** PUT /v1/devices/{fid}（プッシュ通知の宛先を登録する。同じものを何度送ってもよい） */
-    suspend fun putDevice(fid: String, name: String, key: String): ApiResult<DeviceResponse> =
-        write(HttpMethod.Put, "/v1/devices/$fid", DeviceBody(name, key), fid)
+    suspend fun putDevice(fid: String, body: DeviceBody): ApiResult<DeviceResponse> =
+        write(HttpMethod.Put, "/v1/devices/$fid", body, fid)
 
     /** DELETE /v1/devices/{fid} */
     suspend fun deleteDevice(fid: String): ApiResult<Unit> = write<Unit?, Unit>(HttpMethod.Delete, "/v1/devices/$fid", null, fid)
@@ -182,7 +182,10 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
         write<Unit?, OwnCalendarResponse>(HttpMethod.Post, "/v1/calendar/own", null, key)
 
     /** GET /v1/days/{date}/calendar（予定とブロック） */
-    override suspend fun dayCalendar(date: LocalDate): ApiResult<DayCalendarResponse> = get("/v1/days/$date/calendar")
+    override suspend fun dayCalendar(date: LocalDate, forAlarms: Boolean): ApiResult<DayCalendarResponse> {
+        val fid = if (forAlarms && settings.blockNotify.first()) settings.pushFid() else null
+        return get("/v1/days/$date/calendar", fid)
+    }
 
     /** POST /v1/days/{date}/blocks（タスクを時間に置く） */
     override suspend fun postBlock(date: LocalDate, body: BlockBody, key: String): ApiResult<BlockResponse> =
@@ -350,10 +353,13 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
         }
     }
 
-    private suspend inline fun <reified T> get(path: String): ApiResult<T> {
+    private suspend inline fun <reified T> get(path: String, device: String? = null): ApiResult<T> {
         val conn = settings.connection.first() ?: return ApiResult.NotConfigured
         return call {
-            client.get(conn.baseUrl + path) { access(conn) }
+            client.get(conn.baseUrl + path) {
+                access(conn)
+                if (device != null) header("X-Vault-Device", device)
+            }
         }
     }
 

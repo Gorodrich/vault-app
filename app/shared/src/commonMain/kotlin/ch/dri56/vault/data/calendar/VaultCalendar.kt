@@ -37,6 +37,8 @@ data class Block(
     val title: String,
     val start: LocalDateTime,
     val end: LocalDateTime,
+    /** 読んだときに、タスクが済み・取りやめだった */
+    val done: Boolean = false,
 )
 
 sealed interface CalResult<out T> {
@@ -57,7 +59,7 @@ private fun rfc3339(t: LocalDateTime): String = t.toInstant(JST).toString()
 
 internal fun EventJson.toEvent() = CalEvent(calendarId, title, allDay, start?.let(::time), end?.let(::time), fromBefore, location)
 
-internal fun BlockJson.toBlock() = Block(eventId, taskId, title, time(start), time(end))
+internal fun BlockJson.toBlock() = Block(eventId, taskId, title, time(start), time(end), done)
 
 private fun <T> part(state: String, message: String?, items: () -> List<T>): CalResult<List<T>> = when (state) {
     "ok" -> runCatching { items() }.fold({ CalResult.Ok(it) }, { CalResult.Failed("応答を読み込めませんでした（${it.message}）") })
@@ -93,9 +95,10 @@ class VaultCalendar internal constructor(
         if (api.putCalendarSelection(ids.sorted(), newKey()) is ApiResult.Ok) clearLegacy()
     }
 
-    suspend fun day(day: LocalDate): DayCalendar {
+    /** [forAlarms] は、読んだブロックで開始の通知を予約し直すとき（要件 4.56） */
+    suspend fun day(day: LocalDate, forAlarms: Boolean = false): DayCalendar {
         moveLegacy()
-        return when (val r = api.dayCalendar(day)) {
+        return when (val r = api.dayCalendar(day, forAlarms)) {
             is ApiResult.Ok -> r.value.toDay()
             else -> r.toFailure().let { DayCalendar(it, it) }
         }

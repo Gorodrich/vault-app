@@ -1,7 +1,9 @@
 package ch.dri56.vault
 
 import ch.dri56.vault.data.JST
+import ch.dri56.vault.data.api.BlockJson
 import ch.dri56.vault.data.calendar.Block
+import ch.dri56.vault.data.calendar.toBlock
 import ch.dri56.vault.data.notify.alarmsFor
 import ch.dri56.vault.data.notify.parseHm
 import kotlin.test.Test
@@ -24,6 +26,14 @@ class BlockReminderTest {
         assertEquals(listOf("ok", "free"), got.map { it.id })
         assertEquals("16:00〜17:00 の作業ブロック", got[0].text)
         assertEquals(LocalDateTime(2026, 12, 21, 16, 0).toInstant(JST).toEpochMilliseconds(), got[0].atMillis)
+    }
+
+    /** API の done（済み・取りやめ）は読める。前の版の API は送らない */
+    @Test
+    fun blockCarriesDone() {
+        val j = BlockJson("e", "t1", "題", "2026-12-21T14:00:00+09:00", "2026-12-21T15:00:00+09:00")
+        assertEquals(false, j.toBlock().done)
+        assertEquals(true, j.copy(done = true).toBlock().done)
     }
 
     @Test

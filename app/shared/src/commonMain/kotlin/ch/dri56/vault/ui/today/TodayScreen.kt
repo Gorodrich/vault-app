@@ -233,7 +233,7 @@ class TodayViewModel(
     /** 今日の予定とブロックを読む。[quiet] なら（1分ごとの取り直し）、読めなかったときは前のまま残す */
     private suspend fun loadCalendar(d: LocalDate, quiet: Boolean) {
         val before = writes
-        val r = calendar.day(d)
+        val r = calendar.day(d, forAlarms = true)
         if (d != day) return
         if (!quiet || r.events is CalResult.Ok) events = r.events
         if (writing == 0 && writes == before && (!quiet || r.blocks is CalResult.Ok)) blocks = r.blocks

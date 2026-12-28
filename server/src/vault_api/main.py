@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, FastAPI
 from . import config
 from .autoplace import AutoPlacer
 from .auth import AccessVerifier
+from .block_push import BlockPush
 from .bot_queue import BotQueue
 from .calendar_service import CalendarService
 from .chat_runner import ChatRunner
@@ -55,6 +56,8 @@ def create_app(settings: config.Settings | None = None) -> FastAPI:
     ctx.calendar.auto = ctx.auto.run
     ctx.places = Places(settings.places_file)
     ctx.push = Push(settings.fcm_file, db)
+    ctx.block_push = BlockPush(settings, db, ctx.calendar, ctx.push)
+    ctx.calendar.notify = ctx.block_push.run
     ctx.chats.on_end = ctx.push.chat_ended
     ctx.db.purge()
     files.purge_uploads(settings.uploads_dir)

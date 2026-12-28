@@ -11,6 +11,7 @@ import androidx.core.app.NotificationManagerCompat
 import ch.dri56.vault.android.MainActivity
 import ch.dri56.vault.android.VaultApplication
 import ch.dri56.vault.android.notify.AndroidBlockAlarms
+import ch.dri56.vault.android.work.BlockSyncWorker
 import ch.dri56.vault.platform.PushPlatform
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -43,7 +44,11 @@ class VaultMessagingService : FirebaseMessagingService() {
         (application as VaultApplication).container.pushRegistered(installationId)
     }
 
-    override fun onMessageReceived(message: RemoteMessage) = ChatNotifier.receive(this, message.data["box"])
+    override fun onMessageReceived(message: RemoteMessage) {
+        // 画面には何も出さず、裏でブロックを読み直す（要件 4.56）
+        if (message.data["kind"] == "blocks") BlockSyncWorker.enqueue(this, urgent = message.data["urgent"] == "1")
+        else ChatNotifier.receive(this, message.data["box"])
+    }
 }
 
 /** 相談の返事の通知。会話ごとに1つで、新しい返事が前の通知を置き換える */

@@ -424,13 +424,18 @@ class NotifySettingsViewModel(
         }
     }
 
-    /** 通知の許可が取れた後で呼ぶ。予約は次に今日タブを開いたときに入る */
+    /** 通知の許可が取れた後で呼ぶ。登録すると API がすぐ知らせてきて予約が入る（要件 4.56）。登録できなければ、今日タブを開いたときに入る */
     fun setBlock(on: Boolean) {
         blockOn = on
         viewModelScope.launch {
             settings.setBlockNotify(on)
             if (!on) reminder.clear()
-            message = if (on) "オンにしました。今日タブを開くと、以降の作業ブロック開始時に通知が予約されます" else null
+            val problem = push.sync()
+            message = when {
+                !on -> null
+                problem == null -> "オンにしました"
+                else -> "オンにしました。今日タブを開くと、以降の作業ブロック開始時に通知が予約されます（アプリを閉じている間の変更は反映されません: $problem）"
+            }
         }
     }
 }
