@@ -24,4 +24,25 @@ cd "$work/src/app"
 rm -rf desktopApp/build/compose/binaries/main/deb   # 前の版の .deb を拾わないように
 sed -i 's/\r$//' gradlew
 sh ./gradlew -q :desktopApp:packageDeb
-cp desktopApp/build/compose/binaries/main/deb/*.deb "$out/"
+
+# jpackage は .deb にまとめるとき、アイコンを Java の標準のものに置き換えてしまう。StartupWMClass も書けない。
+# どちらもアプリ一覧や Dock のアイコンに要るので、できた .deb を開いて直す（要件 4.58）。
+fixed="$work/deb"
+rm -rf "$fixed"
+for deb in desktopApp/build/compose/binaries/main/deb/*.deb; do
+  dpkg-deb -R "$deb" "$fixed"
+  lib="$fixed/opt/vault-app/lib"
+  entry="$lib/vault-app-Vault.desktop"
+  # 名前が変わっていたら、直したつもりで配らないように止める
+  if [ ! -f "$lib/Vault.png" ] || ! grep -qx 'Icon=/opt/vault-app/lib/Vault.png' "$entry"; then
+    echo ".deb の中のアイコンか .desktop の場所が変わっている" >&2
+    exit 1
+  fi
+  cp desktopApp/icon/vault.png "$lib/Vault.png"
+  chmod 644 "$lib/Vault.png"
+  sed -i '/^StartupWMClass=/d' "$entry"
+  [ -z "$(tail -c1 "$entry")" ] || echo >> "$entry"
+  echo 'StartupWMClass=ch-dri56-vault-desktop-MainKt' >> "$entry"   # Main.kt の nameWindowsAfterMain と同じ名前
+  dpkg-deb --root-owner-group -b "$fixed" "$out/$(basename "$deb")" >/dev/null
+  rm -rf "$fixed"
+done

@@ -7,7 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.configureSwingGlobalsForCompose
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
@@ -31,6 +33,7 @@ import ch.dri56.vault.createAppContainer
 import ch.dri56.vault.platform.SharedContent
 import ch.dri56.vault.ui.share.ShareSheet
 import java.awt.Dimension
+import java.awt.Toolkit
 import java.io.File
 import kotlin.system.exitProcess
 import kotlinx.coroutines.channels.BufferOverflow
@@ -39,7 +42,21 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import org.jetbrains.skia.Image
 
 /** Windows・Linux の入口（要件 4.58） */
-fun main() = start(dataDir())
+fun main() {
+    if (isLinux) nameWindowsAfterMain()
+    start(dataDir())
+}
+
+/**
+ * Linux のデスクトップは、ウィンドウの名前（WM_CLASS）と .desktop の StartupWMClass を照らしてアイコンを選ぶ。
+ * AWT は最初に使われたスレッドの一番下のクラスを名前にするので、ここで使い始めて ch-dri56-vault-desktop-MainKt にする
+ * （別のスレッドからだと java-lang-Thread になる）。このファイルかパッケージの名前を変えたら scripts/build-deb.sh も直す。
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+private fun nameWindowsAfterMain() {
+    configureSwingGlobalsForCompose()   // 画面の倍率は、AWT を使い始める前に決めておく必要がある
+    Toolkit.getDefaultToolkit()
+}
 
 /** [ready] は、ウィンドウを出す前に呼ぶ（試験で接続先を入れるため） */
 internal fun start(dir: File, ready: (AppContainer) -> Unit = {}) {
