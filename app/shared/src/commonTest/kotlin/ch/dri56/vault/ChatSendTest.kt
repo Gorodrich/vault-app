@@ -52,16 +52,18 @@ class ChatSendTest {
         var reply = CompletableDeferred<ApiResult<ChatView>>()
         val sent = mutableListOf<Pair<String, String>>()   // 文 と Idempotency-Key
         val tasks = mutableListOf<String?>()
+        val agents = mutableListOf<String>()
         val stream = Channel<ChatEvent>(Channel.UNLIMITED)
         var now = view(running = false)
         var stopped = true
 
-        override suspend fun newChat(text: String, taskId: String?, key: String): ApiResult<ChatView> {
+        override suspend fun newChat(text: String, taskId: String?, agent: String, key: String): ApiResult<ChatView> {
             sent += text to key
             tasks += taskId
+            agents += agent
             return reply.await()
         }
-        override suspend fun sendChatMessage(id: String, text: String, key: String) = newChat(text, null, key)
+        override suspend fun sendChatMessage(id: String, text: String, key: String) = newChat(text, null, "", key)
         override suspend fun chat(id: String) = ApiResult.Ok(now)
         override fun chatEvents(id: String, after: Int): Flow<ChatEvent> = stream.consumeAsFlow()
         override suspend fun stopChat(id: String, key: String) = ApiResult.Ok(StopResponse(stopped = stopped, chat = now))
@@ -170,6 +172,41 @@ class ChatSendTest {
         testScheduler.advanceUntilIdle()
         assertEquals(listOf(null, "quiz03"), api.tasks)
         assertNotEquals(api.sent[0].second, api.sent[1].second)
+    }
+
+    @Test
+    fun agentIsRememberedAndFixedAfterSending() = runTest(dispatcher) {
+        val api = FakeApi()
+        val saved = mutableListOf<String>()
+        val vm = ChatViewModel(api, null, null, loadAgent = { "gemini" }, saveAgent = { saved += it })
+        testScheduler.advanceUntilIdle()
+        assertTrue(vm.gemini)   // 前の選択
+        vm.input = "相談"
+        vm.send()
+        api.reply.complete(ApiResult.Failure("つながらない", retryable = true))
+        testScheduler.advanceUntilIdle()
+        // 相手を替えたら、同じ文でも別の頼みとして送る
+        vm.chooseAgent(gemini = false)
+        api.reply = CompletableDeferred(ApiResult.Ok(view(running = true)))
+        vm.send()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("gemini", "claude"), api.agents)
+        assertNotEquals(api.sent[0].second, api.sent[1].second)
+        vm.chooseAgent(gemini = true)   // 送った後は変えられない
+        testScheduler.advanceUntilIdle()
+        assertFalse(vm.gemini)
+        assertEquals(listOf("claude"), saved)
+    }
+
+    @Test
+    fun geminiChatDoesNotContinueInClaude() = runTest(dispatcher) {
+        val done = view(running = false).copy(sessionId = "s1")
+        for (agent in listOf("claude", "gemini")) {
+            val api = FakeApi().apply { now = done.copy(agent = agent); stream.close() }
+            val vm = ChatViewModel(api, "c1", null)
+            testScheduler.advanceUntilIdle()
+            assertEquals(agent == "claude", vm.canContinueInClaude)
+        }
     }
 
     @Test

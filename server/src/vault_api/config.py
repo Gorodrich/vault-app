@@ -46,11 +46,19 @@ class Settings:
     # 相談（requirements 2節の相談タブ）で動かす claude のコマンド。試験では偽物（python のスクリプト）にする
     claude_cmd: tuple[str, ...] = ("claude",)
     chat_model: str = "opus"
+    # 相談で Gemini を選んだときに動かすコマンド（4.60）。None なら Vault の agy_vault.sh（書き込みを制限する柵が付く。
+    # agy を直接呼ばない）。試験では偽物にする
+    agy_cmd: tuple[str, ...] | None = None
+    agy_model: str = "gemini-4-neon-high"
     chat_timeout: int = 30 * 60   # 1回の返事にかけてよい秒数（routine_bot のチャットと同じ）
     # 相談を Claude アプリで続けるときに使う tmux（remote.py）。試験では偽物にする
     tmux_cmd: tuple[str, ...] = ("tmux",)
     # Claude Code の会話の記録（*/<session_id>.jsonl）。Claude アプリで話した分をここから読む（4.55）
     claude_projects: Path = Path.home() / ".claude" / "projects"
+
+    @property
+    def agy_command(self) -> tuple[str, ...]:
+        return self.agy_cmd or ("bash", str(self.vault_dir / "90_システム" / "scripts" / "agy_vault.sh"))
 
     @property
     def uploads_dir(self) -> Path:
@@ -125,7 +133,7 @@ class Settings:
 
 
 def day_prompt(settings: Settings) -> str:
-    """相談の claude への指示に足す、今の活動日。0時を過ぎてから済みにしたタスクの ✅ が翌日の日付になるのを防ぐ。"""
+    """相談の claude・agy への指示に足す、今の活動日。0時を過ぎてから済みにしたタスクの ✅ が翌日の日付になるのを防ぐ。"""
     return (f"いまの活動日は {settings.current_day().isoformat()}（寝るまでは、0時を過ぎても前の日のまま数える）。"
             "本人が今済ませたと言ったタスクの完了日・取りやめの日には、暦の今日ではなくこの日付を使う。"
             "本人が別の日を言ったときはその日にする。"
@@ -151,5 +159,6 @@ def load() -> Settings:
         places_file=Path(os.environ.get("VAULT_API_PLACES", str(state_dir / "places.db"))),
         # systemd の PATH に頼らず、routine_bot と同じ場所の claude を使う（requirements 5節）
         claude_cmd=(os.environ.get("VAULT_API_CLAUDE", str(home / ".local" / "bin" / "claude")),),
-        chat_model=os.environ.get("VAULT_API_CHAT_MODEL", "opus"),
+        chat_model=os.environ.get("VAULT_API_CHAT_MODEL") or "opus",
+        agy_model=os.environ.get("VAULT_API_AGY_MODEL") or "gemini-4-neon-high",
     )

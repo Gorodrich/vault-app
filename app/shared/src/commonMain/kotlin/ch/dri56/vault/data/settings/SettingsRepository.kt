@@ -71,9 +71,17 @@ class SettingsRepository internal constructor(
         val signInText = stringPreferencesKey("claude_sign_in_text")
         val signInUntil = stringPreferencesKey("claude_sign_in_until")
         val staysEnc = stringPreferencesKey("stays_enc")
+        val chatAgent = stringPreferencesKey("chat_agent")
         val updateCheckedAt = longPreferencesKey("update_checked_at")
         val updateFound = stringPreferencesKey("update_found")
         val updateHidden = stringPreferencesKey("update_hidden")
+    }
+
+    /** 新しい相談で前に選んだ相手（要件 4.60）。まだ選んでいなければ null */
+    suspend fun chatAgent(): String? = store.data.first()[Keys.chatAgent]
+
+    suspend fun saveChatAgent(agent: String) {
+        store.edit { p -> p[Keys.chatAgent] = agent }
     }
 
     /** アプリの更新（要件 4.59）: 最後に見に行った時刻（ミリ秒）と、そのときの GitHub の応答 */

@@ -18,6 +18,7 @@ import ch.dri56.vault.ui.chat.diffHead
 import ch.dri56.vault.ui.chat.groupTools
 import ch.dri56.vault.ui.chat.splitAttachments
 import ch.dri56.vault.ui.chat.withAttachments
+import ch.dri56.vault.ui.chat.withoutFileLinks
 import ch.dri56.vault.ui.share.needsSizeWarning
 import ch.dri56.vault.data.api.UploadResult
 import kotlin.test.assertNull
@@ -199,5 +200,21 @@ class ChatTest {
         assertTrue(!needsSizeWarning("写真.jpg", "image/jpeg", 4 * mb))
         assertTrue(!needsSizeWarning("論文.pdf", "application/octet-stream", 30 * mb))   // PDF は Sync に乗らない
         assertTrue(!needsSizeWarning("論文", "application/pdf", 30 * mb))
+    }
+
+    /** Gemini の書き込みには書いた中身がない（要件 4.60）。空の差分を開いて見せない */
+    @Test
+    fun writeWithoutContentHasNoDiff() {
+        fun line(name: String) = """{"type":"assistant","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"agy-1-2","name":"$name","input":{"file_path":"/opt/vault/a.md"}}]}}"""
+        for ((name, label) in listOf("Write" to "a.md を書いた…", "Edit" to "a.md を書き換えた…")) {
+            val tool = chatItems(listOf(ChatEvent(1, "claude", "", Json.parseToJsonElement(line(name)).jsonObject))).single() as ChatItem.Tool
+            assertEquals(label, tool.label)
+            assertNull(tool.diff)
+        }
+    }
+
+    @Test
+    fun fileLinksBecomePlainText() {
+        assertEquals("見本B.md と [公式](https://a.b/c)", withoutFileLinks("[見本B.md](file:///opt/vault/10_メモ/見本B.md#L3) と [公式](https://a.b/c)"))
     }
 }

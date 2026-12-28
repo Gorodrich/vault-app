@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -92,6 +93,7 @@ import ch.dri56.vault.ui.parts.sendOnCtrlEnter
 import ch.dri56.vault.ui.share.sizeLabel
 import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.ui.parts.BackTopBar
+import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.parts.isTabletWindow
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.added
@@ -108,7 +110,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
     val vm = viewModel {
         // 共有から来たときは、受け取ったものをここで引き取る（共有の受け口には残さない）
         val share = if (fromShare) container.pendingShare.value.also { container.pendingShare.value = null } else null
-        ChatViewModel(container.api, chatId, taskId, share).also { if (draft != null) it.input = draft }
+        ChatViewModel(container.api, chatId, taskId, share, container.settings::chatAgent, container.settings::saveChatAgent).also { if (draft != null) it.input = draft }
     }
     val onPicked = remember(vm) {
         { file: PickedFile?, err: String? -> if (file != null) vm.attach(file) else if (err != null) vm.reportError(err) }
@@ -177,8 +179,9 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         ChatTopBar(
             title = vm.chat?.title ?: if (vm.taskMode) "タスクの相談" else "新しい相談",
             onBack = onBack,
-            // まだ会話がないうちは、することがないので ⋮ を出さない
-            menu = vm.chat != null,
+            gemini = vm.gemini && !vm.fresh,
+            // まだ会話がないうちと、Gemini の会話では、することがないので ⋮ を出さない
+            menu = vm.chat != null && !vm.gemini,
             canContinueInClaude = vm.canContinueInClaude,
             onContinueInClaude = { vm.continueInClaude(uri::openUri) },
         )
@@ -255,30 +258,31 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
 private fun NewChatGuide(container: AppContainer, vm: ChatViewModel, routeTask: String?, onPrompt: () -> Unit) {
     val start = viewModel(key = "start") { ChatStartViewModel(container.api, container.days, routeTask) }
     val task = start.task
-    val inner = Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-    when {
-        task != null -> TaskGuide(
-            task,
-            start.today,
-            onClear = if (routeTask != null) null else ({ start.task = null; vm.chooseTask(null) }),
-            modifier = inner,
-        )
-        routeTask == null -> StartGuide(
-            title = "何から相談しますか？",
-            tasks = start.plan,
-            today = start.today,
-            onTask = { start.task = it; vm.chooseTask(it.id) },
-            onPrompt = { vm.input = withPrompt(vm.input, it); onPrompt() },
-            modifier = inner,
-        )
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+        when {
+            task != null -> TaskGuide(
+                task,
+                start.today,
+                onClear = if (routeTask != null) null else ({ start.task = null; vm.chooseTask(null) }),
+            )
+            routeTask == null -> StartGuide(
+                title = "何から相談しますか？",
+                tasks = start.plan,
+                today = start.today,
+                onTask = { start.task = it; vm.chooseTask(it.id) },
+                onPrompt = { vm.input = withPrompt(vm.input, it); onPrompt() },
+                gemini = vm.gemini,
+            )
+        }
     }
 }
 
 /** 上の段: 戻る・題・⋮（たまに使う操作はここに入れ、題の幅を空ける） */
 @Composable
-private fun ChatTopBar(title: String, onBack: (() -> Unit)?, menu: Boolean, canContinueInClaude: Boolean, onContinueInClaude: () -> Unit) {
+private fun ChatTopBar(title: String, onBack: (() -> Unit)?, gemini: Boolean, menu: Boolean, canContinueInClaude: Boolean, onContinueInClaude: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     BackTopBar(title, onBack) {
+        if (gemini) StatusPill("Gemini", Modifier.padding(end = if (menu) 0.dp else 12.dp))
         if (menu) Box {
             IconButton(onClick = { open = true }) { Icon(AppIcons.MoreVert, contentDescription = "その他の操作") }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -297,59 +301,118 @@ private fun ChatTopBar(title: String, onBack: (() -> Unit)?, menu: Boolean, canC
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
-/** 入力欄: 丸い1つの枠に、添付・文・送る。返事を作っている間は、送るが「止める」に変わる */
+/**
+ * 入力欄: 丸い1つの枠に、添付・文・送る。返事を作っている間は、送るが「止める」に変わる。
+ * 新しい相談では、書き始めると2段になり、下の段で相手（Claude・Gemini）を選べる（要件 4.60）
+ */
 @Composable
 private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Unit, onPaste: () -> Boolean, onSend: () -> Unit) {
     val clear = Color.Transparent
     // 例や送れなかった文が外から入ったときは、続きを書けるようにカーソルを文の終わりに置く
     var field by remember { mutableStateOf(TextFieldValue(vm.input, TextRange(vm.input.length))) }
     val shown = if (field.text == vm.input) field else TextFieldValue(vm.input, TextRange(vm.input.length))
+    var focused by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    // 書きかけがあれば、キーボードを閉じても誰に送るかが見えるように開いておく
+    val open = vm.fresh && (focused || choosing || vm.input.isNotBlank() || vm.attachments.isNotEmpty())
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(28.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 2.dp,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).readable(),
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).readable().onFocusChanged { focused = it.hasFocus },
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            IconButton(onClick = onPick, enabled = !vm.uploading, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp)) {
-                Icon(AppIcons.AttachFile, contentDescription = "添付")
+        Column {
+            Row(verticalAlignment = Alignment.Bottom) {
+                if (!open) AttachButton(vm, onPick)
+                TextField(
+                    value = shown,
+                    onValueChange = { field = it; vm.input = it.text },
+                    placeholder = {
+                        Text(
+                            when {
+                                vm.remoteUrl != null -> "Claude アプリで継続中は送信できません"
+                                vm.running -> "回答の完了後に送信できます"
+                                vm.fresh -> "${if (vm.gemini) "Gemini" else "Claude"} に相談する"
+                                else -> "メッセージを入力$SEND_HINT"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    maxLines = 6,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = clear,
+                        unfocusedContainerColor = clear,
+                        focusedIndicatorColor = clear,
+                        unfocusedIndicatorColor = clear,
+                    ),
+                    modifier = Modifier.weight(1f).focusRequester(focus).sendOnCtrlEnter { if (vm.canSend) onSend() }.pasteFiles(onPaste).escLeavesField(),
+                )
+                if (!open) SendButton(vm, onSend)
             }
-            TextField(
-                value = shown,
-                onValueChange = { field = it; vm.input = it.text },
-                placeholder = {
-                    Text(
-                        when {
-                            vm.remoteUrl != null -> "Claude アプリで継続中は送信できません"
-                            vm.running -> "回答の完了後に送信できます"
-                            else -> "メッセージを入力$SEND_HINT"
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            if (open) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                AttachButton(vm, onPick)
+                AgentPicker(vm.gemini, choosing, onOpen = { choosing = true }) { gemini ->
+                    if (gemini != null) vm.chooseAgent(gemini)
+                    focus.requestFocus()   // 続けて書けるように、入力欄に戻す
+                    choosing = false
+                }
+                Spacer(Modifier.weight(1f))
+                SendButton(vm, onSend)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachButton(vm: ChatViewModel, onPick: () -> Unit) {
+    IconButton(onClick = onPick, enabled = !vm.uploading, modifier = Modifier.padding(4.dp)) {
+        Icon(AppIcons.AttachFile, contentDescription = "添付")
+    }
+}
+
+@Composable
+private fun SendButton(vm: ChatViewModel, onSend: () -> Unit) {
+    if (vm.running) FilledIconButton(
+        onClick = vm::stop,
+        enabled = !vm.stopping,
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.secondary,
+            contentColor = MaterialTheme.colorScheme.onSecondary,
+        ),
+        modifier = Modifier.padding(6.dp).size(44.dp),
+    ) { Icon(AppIcons.Stop, contentDescription = "生成を停止") }
+    else FilledIconButton(onClick = onSend, enabled = vm.canSend, modifier = Modifier.padding(6.dp).size(44.dp)) {
+        Icon(AppIcons.Send, contentDescription = "送信", modifier = Modifier.size(22.dp))
+    }
+}
+
+/** 新しい相談の相手。[onDone] には選んだもの（gemini か）を渡す。選ばずに閉じたら null */
+@Composable
+private fun AgentPicker(gemini: Boolean, open: Boolean, onOpen: () -> Unit, onDone: (gemini: Boolean?) -> Unit) {
+    Box {
+        Surface(onClick = onOpen, color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape) {
+            Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (gemini) "Gemini" else "Claude", style = MaterialTheme.typography.labelLarge)
+                Icon(AppIcons.ExpandMore, contentDescription = "相談の相手を選ぶ", modifier = Modifier.padding(start = 2.dp).size(18.dp))
+            }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { onDone(null) }) {
+            for (g in listOf(false, true)) DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(if (g) "Gemini" else "Claude")
+                        if (g) Text(
+                            "Gmail・カレンダーは使えません",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 },
-                maxLines = 6,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = clear,
-                    unfocusedContainerColor = clear,
-                    focusedIndicatorColor = clear,
-                    unfocusedIndicatorColor = clear,
-                ),
-                modifier = Modifier.weight(1f).focusRequester(focus).sendOnCtrlEnter { if (vm.canSend) onSend() }.pasteFiles(onPaste).escLeavesField(),
+                trailingIcon = if (g == gemini) ({ Icon(AppIcons.Check, contentDescription = "選択中") }) else null,
+                onClick = { onDone(g) },
             )
-            if (vm.running) FilledIconButton(
-                onClick = vm::stop,
-                enabled = !vm.stopping,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                ),
-                modifier = Modifier.padding(6.dp).size(44.dp),
-            ) { Icon(AppIcons.Stop, contentDescription = "生成を停止") }
-            else FilledIconButton(onClick = onSend, enabled = vm.canSend, modifier = Modifier.padding(6.dp).size(44.dp)) {
-                Icon(AppIcons.Send, contentDescription = "送信", modifier = Modifier.size(22.dp))
-            }
         }
     }
 }
@@ -605,7 +668,7 @@ private fun WorkRow(
 @Composable
 private fun ToolsView(g: ChatItem.Tools) {
     var open by rememberSaveable(g.key) { mutableStateOf(false) }
-    // 途中の失敗は Claude が立て直すことが多いので赤くしない（件数は出る。中の行は赤い）
+    // 途中の失敗は AI が立て直すことが多いので赤くしない（件数は出る。中の行は赤い）
     WorkRow(AppIcons.Build, g.label, open, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) { open = !open }
     if (open) g.tools.forEach { t ->
         key(t.key) {

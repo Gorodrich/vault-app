@@ -41,7 +41,7 @@ sealed interface ChatItem {
         val viaClaude: Boolean = false,
     ) : ChatItem
 
-    /** Claude の本文。at は返事の最後の本文にだけ入る（下に時刻とコピーを出す。途中の本文は null） */
+    /** 相手（Claude・Gemini）の本文。at は返事の最後の本文にだけ入る（下に時刻とコピーを出す。途中の本文は null） */
     data class Reply(override val key: String, val text: String, val at: String? = null) : ChatItem
 
     /**
@@ -184,7 +184,7 @@ private fun claudeLine(seq: Int, line: JsonObject, results: Map<String, Pair<Str
         "assistant" -> (content as? JsonArray)?.forEachIndexed { i, c ->
             val block = c as? JsonObject ?: return@forEachIndexed
             when (block.str("type")) {
-                "text" -> block.str("text")?.trim()?.takeIf { it.isNotEmpty() }?.let { out += ChatItem.Reply("$seq-$i", it) }
+                "text" -> block.str("text")?.trim()?.takeIf { it.isNotEmpty() }?.let { out += ChatItem.Reply("$seq-$i", withoutFileLinks(it)) }
                 "tool_use" -> {
                     val r = block.str("id")?.let { results[it] }
                     out += toolItem("$seq-$i", block.str("name") ?: "?", block["input"] as? JsonObject ?: JsonObject(emptyMap()), r)
@@ -204,6 +204,11 @@ private fun claudeLine(seq: Int, line: JsonObject, results: Map<String, Pair<Str
         }
     }
 }
+
+private val FILE_LINK = Regex("""\[([^\]\n]+)\]\(<?file://[^)\n]*\)""")
+
+/** 常時稼働機のファイルへのリンク（Gemini がよく書く）は端末では開けないので、文字だけにする */
+internal fun withoutFileLinks(text: String): String = FILE_LINK.replace(text) { it.groupValues[1] }
 
 internal fun toolSummary(input: JsonElement?): String {
     val obj = input as? JsonObject ?: return ""
@@ -279,12 +284,13 @@ internal fun toolItem(key: String, name: String, input: JsonObject, result: Pair
         else -> input.entries.joinToString("\n") { (k, v) -> "$k: ${(v as? JsonPrimitive)?.contentOrNull ?: v.toString()}" }
     }
     val diff = when (name) {
-        "Edit" -> lineDiff(input.text("old_string"), input.text("new_string"))
+        "Edit" -> if ("old_string" in input || "new_string" in input) lineDiff(input.text("old_string"), input.text("new_string")) else null
         "MultiEdit" -> (input["edits"] as? JsonArray).orEmpty().flatMapIndexed { i, e ->
             val o = e as? JsonObject ?: return@flatMapIndexed emptyList()
             (if (i > 0) listOf(DiffLine(DiffKind.Gap, "⋯")) else emptyList()) + lineDiff(o.text("old_string"), o.text("new_string"))
         }
-        "Write" -> lineDiff("", input.text("content"))
+        // Gemini の書き込みには、書いた中身も置き換えた文も入っていない
+        "Write" -> input.str("content")?.let { lineDiff("", it) }
         else -> null
     }
     return ChatItem.Tool(key, name, kind, label, detail, result?.first, result?.second == true, diff)

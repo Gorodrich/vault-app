@@ -208,8 +208,8 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
     override suspend fun chat(id: String): ApiResult<ChatView> = get<ChatResponse>("/v1/chats/$id").map { it.chat }
 
     /** POST /v1/chats（新しい会話を始める。返事は API が作り始める）。taskId はタスクの詳細の「相談する」から */
-    override suspend fun newChat(text: String, taskId: String?, key: String): ApiResult<ChatView> =
-        write<NewChatBody, ChatResponse>(HttpMethod.Post, "/v1/chats", NewChatBody(text, taskId), key).map { it.chat }
+    override suspend fun newChat(text: String, taskId: String?, agent: String, key: String): ApiResult<ChatView> =
+        write<NewChatBody, ChatResponse>(HttpMethod.Post, "/v1/chats", NewChatBody(text, taskId, agent), key).map { it.chat }
 
     /** POST /v1/chats/{id}/messages（続きを送る）。返事を作っている間は Conflict */
     override suspend fun sendChatMessage(id: String, text: String, key: String): ApiResult<ChatView> =
@@ -280,7 +280,7 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
         }
     }
 
-    /** POST /v1/uploads（相談の添付を常時稼働機に置く。返ったパスをメッセージに書いて Claude に読ませる） */
+    /** POST /v1/uploads（相談の添付を常時稼働機に置く。返ったパスをメッセージに書いて読ませる） */
     override suspend fun upload(file: ch.dri56.vault.platform.PickedFile): ApiResult<UploadResult> = sendFile("/v1/uploads", file, null)
 
     /** GET /v1/uploads/{日付}/{置き場}/thumb（送った画像の小さな絵。添付は30日で消える） */

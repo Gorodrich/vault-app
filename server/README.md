@@ -80,10 +80,12 @@ sudo systemctl restart vault-api
 
 API は Vault の task_cards.py・status.py を起動時に読み込む。Vault 側でこれらが変わったときも `vault-api` を再起動する。
 
-⚠ API を再起動すると、動いている相談の `claude -p` も止まる（返事は途中で終わり、次の起動で `interrupted` になる）。再起動の前に `/v1/status` の `chats_running` が 0 か確かめる（requirements 5節）。
+⚠ API を再起動すると、動いている相談の `claude -p`・agy も止まる（返事は途中で終わり、次の起動で `interrupted` になる）。再起動の前に `/v1/status` の `chats_running` が 0 か確かめる（requirements 5節）。
 
 ## 相談（claude -p）
 相談は `~/.local/bin/claude`（`VAULT_API_CLAUDE` で変えられる）を、Vault の中で `--permission-mode auto --model opus`（`VAULT_API_CHAT_MODEL`）で動かす。routine_bot のチャットと同じ claude のログインを使う。出力は `~/.local/state/vault-api/vault-api.db` の `chat_events` にたまる。添付は `~/.local/state/vault-api/uploads/` に置き（30日で消す）、claude に `--add-dir` で渡す。
+
+新しい相談で Gemini を選んだ会話は、Vault の `90_システム/scripts/agy_vault.sh`（書き込みを制限する柵つき）で agy を動かす。モデルは `VAULT_API_AGY_MODEL`（既定 `gemini-4-neon-high`）。agy のログインは、先に対話で済ませておく。`POST /v1/chats` に `"agent":"gemini"` を付けると試せる（省略すると claude）。
 
 トークンつきで試す（返事は SSE で流れ、終わると閉じる）:
 

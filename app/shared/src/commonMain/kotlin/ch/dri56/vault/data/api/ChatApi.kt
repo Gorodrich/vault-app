@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.Flow
 /** 1つの会話（チャット）の画面が使う API。画面の動きを、本物の API なしで試せるように VaultApi から分けた */
 interface ChatApi {
     suspend fun chat(id: String): ApiResult<ChatView>
-    suspend fun newChat(text: String, taskId: String?, key: String): ApiResult<ChatView>
+    suspend fun newChat(text: String, taskId: String?, agent: String, key: String): ApiResult<ChatView>
     suspend fun sendChatMessage(id: String, text: String, key: String): ApiResult<ChatView>
     suspend fun stopChat(id: String, key: String): ApiResult<StopResponse>
     suspend fun startRemote(id: String): ApiResult<RemoteResponse>

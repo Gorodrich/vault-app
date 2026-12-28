@@ -75,6 +75,7 @@ internal fun StartGuide(
     onTask: (TaskView) -> Unit,
     onPrompt: (Prompt) -> Unit,
     modifier: Modifier = Modifier,
+    gemini: Boolean = false,
 ) {
     Column(modifier.fillMaxWidth()) {
         GuideHead(title, "ノートやタスクを参照して回答します")
@@ -96,7 +97,7 @@ internal fun StartGuide(
         }
         SectionLabel("よく使う質問")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PROMPTS.forEach { p -> SuggestionChip(onClick = { onPrompt(p) }, label = { Text(p.label) }) }
+            PROMPTS.filter { !gemini || !it.needsCalendar }.forEach { p -> SuggestionChip(onClick = { onPrompt(p) }, label = { Text(p.label) }) }
         }
     }
 }

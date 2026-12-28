@@ -8,6 +8,8 @@
 - 止めるのは SIGINT（公式: ターンを終える）。10秒で終わらなければ SIGKILL。
 - API を止めると動いている claude も止まる（systemd がまとめて止める。requirements 5節）。起動のときに、
   動いていたことになっている会話を interrupted にする。
+- gemini の会話は、Vault の agy_vault.sh を発言ごとに動かす（4.60）。発言は標準入力に1行で渡して閉じ、続きは
+  `--conversation <ID>`。出力は agy.py で claude の形に直してためる。
 """
 from __future__ import annotations
 
@@ -17,8 +19,9 @@ import logging
 import os
 import signal
 import uuid
-from typing import Callable
+from typing import AsyncIterator, Callable, Coroutine
 
+from .agy import AgyConverter, user_line
 from .config import Settings, day_prompt
 from .db import Db
 
@@ -29,6 +32,12 @@ SYSTEM_PROMPT = (
     "このセッションは本人のスマホの Vault連携アプリの相談タブから使われている（本人のみ）。"
     "返答はアプリの画面に Markdown で表示される。"
     "選択肢で聞く画面（AskUserQuestion）や権限の確認は出せないので、確認が要るときは文章で聞いて止まる。")
+# agy には --append-system-prompt に当たるものがないので、発言の前に毎回付ける
+AGY_PROMPT = (
+    "（アプリからの説明。このセッションは本人のスマホ・PC の Vault連携アプリの相談タブから使われている（本人のみ）。"
+    "返答はアプリの画面に Markdown で表示される。"
+    "選択肢で聞く画面や権限の確認は出せないので、確認が要るときは文章で聞いて止まる。{day}）\n\n本人の発言:\n{text}")
+NAMES = {"claude": "Claude", "gemini": "Gemini"}
 STREAM_LIMIT = 64 * 1024 * 1024    # stream-json の1行の上限（routine_bot と同じ）
 TOOL_RESULT_MAX = 20_000           # ためるツールの結果の文字数の上限（大きなファイルを読んだ結果で SQLite と画面が重くならないように）
 STOP_GRACE = 10                    # SIGINT のあと、終わるのを待つ秒数
@@ -97,18 +106,22 @@ class ChatRunner:
             self.wake(chat_id)
 
     # ---------- 会話 ----------
-    def create(self, title: str, task_id: str | None, project: str | None) -> str:
+    def create(self, title: str, task_id: str | None, project: str | None, agent: str = "claude") -> str:
         chat_id = str(uuid.uuid4())
-        self.db.add_chat(chat_id, title, task_id, project)
+        self.db.add_chat(chat_id, title, task_id, project, agent)
         return chat_id
 
     def start_turn(self, chat_id: str, text: str, prompt: str | None = None) -> None:
-        """発言 text を記録し、claude に prompt（なければ text）を渡して返事を作り始める。動いていれば呼ばない。"""
+        """発言 text を記録し、会話の相手（claude・agy）に prompt（なければ text）を渡して返事を作り始める。動いていれば呼ばない。"""
         assert chat_id not in self.turns
-        self._append(chat_id, "user", {"text": text})
+        seq = self._append(chat_id, "user", {"text": text})
         self.db.update_chat(chat_id, status="running")
-        session_id = (self.db.chat(chat_id) or {}).get("session_id")
-        self.turns[chat_id] = asyncio.get_running_loop().create_task(self._turn(chat_id, prompt or text, session_id))
+        chat = self.db.chat(chat_id) or {}
+        if chat.get("agent") == "gemini":
+            run = self._run_agy(chat_id, prompt or text, chat.get("session_id"), f"agy-{seq}")
+        else:
+            run = self._run(chat_id, prompt or text, chat.get("session_id"))
+        self.turns[chat_id] = asyncio.get_running_loop().create_task(self._turn(chat_id, run))
 
     async def stop(self, chat_id: str) -> bool:
         proc = self.procs.get(chat_id)
@@ -125,7 +138,7 @@ class ChatRunner:
             await asyncio.wait_for(asyncio.shield(self.turns[chat_id]), STOP_GRACE)
         except (asyncio.TimeoutError, KeyError):
             if proc.returncode is None:
-                log.warning("相談 %s の claude が SIGINT から%d秒で止まらないので SIGKILL を送る", chat_id, STOP_GRACE)
+                log.warning("相談 %s の返事が SIGINT から%d秒で止まらないので SIGKILL を送る", chat_id, STOP_GRACE)
                 proc.kill()
         return True
 
@@ -136,7 +149,7 @@ class ChatRunner:
         for t in list(self.turns.values()):
             t.cancel()
 
-    # ---------- claude -p ----------
+    # ---------- 返事を作る ----------
     def _cmd(self, prompt: str, session_id: str | None) -> list[str]:
         cmd = [*self.settings.claude_cmd, "-p", "--permission-mode", "auto", "--model", self.settings.chat_model,
                "--append-system-prompt", SYSTEM_PROMPT + day_prompt(self.settings), "--output-format", "stream-json", "--verbose",
@@ -146,21 +159,21 @@ class ChatRunner:
             cmd += ["--resume", session_id]
         return cmd + ["--", prompt]
 
-    async def _turn(self, chat_id: str, prompt: str, session_id: str | None) -> None:
+    async def _turn(self, chat_id: str, run: Coroutine[None, None, tuple[str, str | None]]) -> None:
         status, detail = "error", None
         try:
-            status, detail = await asyncio.wait_for(self._run(chat_id, prompt, session_id), self.settings.chat_timeout)
+            status, detail = await asyncio.wait_for(run, self.settings.chat_timeout)
         except asyncio.TimeoutError:
             proc = self.procs.get(chat_id)
             if proc and proc.returncode is None:
-                log.warning("相談 %s の claude が %d秒で終わらないので SIGKILL を送る", chat_id, self.settings.chat_timeout)
+                log.warning("相談 %s の返事が %d秒で終わらないので SIGKILL を送る", chat_id, self.settings.chat_timeout)
                 proc.kill()
             detail = f"{self.settings.chat_timeout // 60}分以内に完了しなかったため停止しました"
         except asyncio.CancelledError:
             status, detail = "interrupted", "API が停止しました"
             raise
         except Exception as e:  # noqa: BLE001
-            log.exception("相談の claude -p に失敗")
+            log.exception("相談 %s の返事を作れなかった", chat_id)
             detail = f"{type(e).__name__}: {e}"
         finally:
             if chat_id in self.stopping:
@@ -173,6 +186,21 @@ class ChatRunner:
             if self.on_end:
                 self.on_end(chat_id, status, detail)
 
+    @staticmethod
+    async def _lines(proc: asyncio.subprocess.Process) -> AsyncIterator[dict]:
+        """標準出力の1行ごとの JSON（読めない行は飛ばす）。"""
+        async for raw in proc.stdout:
+            try:
+                line = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(line, dict):
+                yield line
+
+    @staticmethod
+    def _cut_off(agent: str, proc: asyncio.subprocess.Process, err: str) -> str:
+        return f"{NAMES[agent]} が回答を完了せず終了しました（exit {proc.returncode}）{(': ' + err[-500:]) if err else ''}"
+
     async def _run(self, chat_id: str, prompt: str, session_id: str | None) -> tuple[str, str | None]:
         env = {**os.environ, "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}   # routine_bot のチャットと同じ
         proc = await asyncio.create_subprocess_exec(
@@ -181,15 +209,7 @@ class ChatRunner:
         self.procs[chat_id] = proc
         err_task = asyncio.create_task(proc.stderr.read())   # 読まずにおくとパイプが詰まって claude が止まる
         result = None
-        async for raw in proc.stdout:
-            if not raw.strip():
-                continue
-            try:
-                line = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(line, dict):
-                continue
+        async for line in self._lines(proc):
             sid = line.get("session_id")
             if sid and sid != session_id:
                 session_id = sid
@@ -200,7 +220,47 @@ class ChatRunner:
         await proc.wait()
         err = (await err_task).decode(errors="replace").strip()
         if result is None:
-            return "error", f"Claude が回答を完了せず終了しました（exit {proc.returncode}）{(': ' + err[-500:]) if err else ''}"
+            return "error", self._cut_off("claude", proc, err)
         if result.get("is_error"):
             return "error", str(result.get("result") or result.get("subtype"))[:500]
+        return "done", None
+
+    # ---------- agy（Gemini） ----------
+    def _agy_cmd(self, conversation_id: str | None) -> list[str]:
+        cmd = [*self.settings.agy_command, "--model", self.settings.agy_model,
+               "--input-format", "stream-json", "--output-format", "stream-json"]
+        return cmd + ["--conversation", conversation_id] if conversation_id else cmd
+
+    async def _run_agy(self, chat_id: str, prompt: str, conversation_id: str | None, prefix: str) -> tuple[str, str | None]:
+        proc = await asyncio.create_subprocess_exec(
+            *self._agy_cmd(conversation_id), cwd=self.settings.vault_dir, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=STREAM_LIMIT)
+        self.procs[chat_id] = proc
+        err_task = asyncio.create_task(proc.stderr.read())
+        # 書き終わりを待たずに閉じる（残りは裏で流れる。すぐに落ちたときの理由は標準エラーと終わり方で分かる）
+        proc.stdin.write(user_line(AGY_PROMPT.format(day=day_prompt(self.settings), text=prompt)))
+        proc.stdin.close()
+        conv = AgyConverter(prefix)
+        async for line in self._lines(proc):
+            items = conv.feed(line)
+            if conv.conversation_id and conv.conversation_id != conversation_id:
+                conversation_id = conv.conversation_id
+                self.db.update_chat(chat_id, session_id=conversation_id)
+            for item in items:
+                self._append(chat_id, "claude", _trim(item))
+        for item in conv.flush():       # 止めたときは result が来ない
+            self._append(chat_id, "claude", item)
+        await proc.wait()
+        err = (await err_task).decode(errors="replace").strip()
+        result = conv.result
+        if result is None:
+            return "error", self._cut_off("gemini", proc, err)
+        if result.get("status") != "SUCCESS":
+            return "error", str(result.get("error") or result.get("status") or err)[-500:]
+        denied = result.get("denied_actions")
+        if denied:      # 許可のない操作を断られると、そこで終わる。status は SUCCESS・exit は 0 のまま
+            names = [str(d.get("display_name") or d.get("action")) for d in denied if isinstance(d, dict)]
+            return "error", f"許可のない操作（{'・'.join(dict.fromkeys(names)) or '不明'}）で止まりました"
+        if not str(result.get("response") or "").strip():       # denied_actions は公式の一覧にないので、これも見る
+            return "error", "Gemini の回答が空でした" + (f": {err[-500:]}" if err else "")
         return "done", None

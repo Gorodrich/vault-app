@@ -336,7 +336,14 @@ data class ChatView(
     /** 最後の発言が誰のものか（user・assistant）と、その抜粋。一覧にだけ入る（古い API なら null） */
     @SerialName("last_role") val lastRole: String? = null,
     @SerialName("last_preview") val lastPreview: String? = null,
-)
+    /** 相談の相手（[AGENT_CLAUDE]・[AGENT_GEMINI]）。作るときに決まり、変わらない（要件 4.60）。古い API なら claude */
+    val agent: String = AGENT_CLAUDE,
+) {
+    val isGemini: Boolean get() = agent == AGENT_GEMINI
+}
+
+const val AGENT_CLAUDE = "claude"
+const val AGENT_GEMINI = "gemini"
 
 @Serializable
 data class ChatsResponse(val chats: List<ChatView>)
@@ -356,14 +363,14 @@ data class RemoteResponse(val url: String, val chat: ChatView)
 data class EndRemoteResponse(val ended: Boolean, val chat: ChatView)
 
 @Serializable
-internal data class NewChatBody(val text: String, @SerialName("task_id") val taskId: String? = null)
+internal data class NewChatBody(val text: String, @SerialName("task_id") val taskId: String?, val agent: String)
 
 @Serializable
 internal data class MessageBody(val text: String)
 
 /**
  * GET /v1/chats/{id}/events の1件。kind は SSE の event（user・claude・end・remote）、data は API が保存した中身
- * （user は {"text"}。Claude アプリからの分は {"text","via","images"}、claude は stream-json の1行そのまま、end は {"status","detail"}、
+ * （user は {"text"}。Claude アプリからの分は {"text","via","images"}、claude は stream-json の1行そのまま（gemini の会話も API がこの形に直す）、end は {"status","detail"}、
  * remote は Claude アプリで続けた印 {"state":"start","url"} か {"state":"end","reason","synced"}）。
  */
 data class ChatEvent(val seq: Int, val kind: String, val at: String, val data: kotlinx.serialization.json.JsonObject)

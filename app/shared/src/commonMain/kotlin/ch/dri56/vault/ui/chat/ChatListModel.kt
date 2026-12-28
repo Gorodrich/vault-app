@@ -81,11 +81,11 @@ internal fun tasksWithoutChat(plan: List<TaskView>, chats: List<ChatView>): List
     return plan.filter { it.id !in talked }
 }
 
-/** 頼むことの例: 札の字と、入力欄に入れる文 */
-internal data class Prompt(val label: String, val text: String)
+/** 頼むことの例: 札の字と、入力欄に入れる文。[needsCalendar] は、カレンダーを読めない Gemini には出さない */
+internal data class Prompt(val label: String, val text: String, val needsCalendar: Boolean = false)
 
 internal val PROMPTS = listOf(
-    Prompt("今日の予定を整理する", "今日の予定とタスクを見て、進める順番を一緒に整理してほしい"),
+    Prompt("今日の予定を整理する", "今日の予定とタスクを見て、進める順番を一緒に整理してほしい", needsCalendar = true),
     Prompt("期限切れのタスクを片付ける", "期限切れのタスクを見て、それぞれどう片付けるか一緒に考えてほしい"),
     Prompt("ノートの要点をまとめる", "次のことについて、ノートから要点をまとめてほしい: "),
 )

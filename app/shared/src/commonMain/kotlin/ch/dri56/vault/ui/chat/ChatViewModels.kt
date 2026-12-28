@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import ch.dri56.vault.data.api.AGENT_CLAUDE
+import ch.dri56.vault.data.api.AGENT_GEMINI
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.ChatApi
 import ch.dri56.vault.data.api.ChatEvent
@@ -43,7 +45,7 @@ private const val ATTACH_ONLY = "添付を見てほしい。"
 /** 送る前の添付（常時稼働機に置いたもの）と、画像のときの小さな絵 */
 class Attachment(val file: UploadResult, val thumb: ImageBitmap?)
 
-/** 発言に添付のパスを書き足す（Claude はパスを Read で読む。決定済み）。画面では splitAttachments で分ける */
+/** 発言に添付のパスを書き足す（相手はパスのファイルを読む。決定済み）。画面では splitAttachments で分ける */
 internal fun withAttachments(text: String, files: List<UploadResult>): String {
     if (files.isEmpty()) return text
     val head = text.ifEmpty { ATTACH_ONLY }
@@ -73,6 +75,9 @@ class ChatViewModel(
     taskId: String?,
     /** 共有の受け口の「相談する」から来たとき: 文字は入力欄に入れ、ファイルは添付にする */
     share: SharedContent? = null,
+    /** 新しい相談の相手: 前に選んだものを読む・選んだものを覚える（要件 4.60） */
+    private val loadAgent: suspend () -> String? = { null },
+    private val saveAgent: suspend (String) -> Unit = {},
 ) : ViewModel() {
     var chat by mutableStateOf<ChatView?>(null)
         private set
@@ -80,6 +85,17 @@ class ChatViewModel(
     /** 新しい相談を、どのタスクの相談として始めるか */
     var taskId by mutableStateOf(taskId)
         private set
+
+    /** 新しい相談を誰と始めるか。null なら、まだ選んでいない（前の選択もない） */
+    private var chosenAgent by mutableStateOf<String?>(null)
+    val gemini: Boolean get() = (chat?.agent ?: chosenAgent) == AGENT_GEMINI
+
+    fun chooseAgent(gemini: Boolean) {
+        if (!fresh) return
+        val agent = if (gemini) AGENT_GEMINI else AGENT_CLAUDE
+        chosenAgent = agent
+        viewModelScope.launch { saveAgent(agent) }
+    }
     val events = mutableStateListOf<ChatEvent>()
     var error by mutableStateOf<String?>(null)
         private set
@@ -109,7 +125,7 @@ class ChatViewModel(
     val uploading: Boolean get() = uploadsLeft > 0
 
     /** 送り直すときに同じ Idempotency-Key を使う（応答だけが届かなかったとき、同じ発言が2回入らないように） */
-    private var pending: Pair<Pair<String, String?>, String>? = null
+    private var pending: Pair<Triple<String, String?, String>, String>? = null
     private var stream: Job? = null
 
     /** 送った発言（添付のパスつき）。API の出力の列に載って届くまで、先に画面に出しておく */
@@ -136,6 +152,10 @@ class ChatViewModel(
             sh.text?.let { input = it }
             sh.file?.let(::attach)
             sh.error?.let { error = it }
+        }
+        if (chatId == null) viewModelScope.launch {
+            val last = loadAgent()
+            if (chosenAgent == null && fresh) chosenAgent = last
         }
         chatId?.let { id ->
             viewModelScope.launch {
@@ -222,7 +242,7 @@ class ChatViewModel(
         private set
 
     /** 「Claude で続ける」を出せるか: 一度返事が来ていて（会話がある）、返事を作っていない */
-    val canContinueInClaude: Boolean get() = chat?.sessionId != null && !running && remoteUrl == null && !remoteBusy
+    val canContinueInClaude: Boolean get() = chat?.sessionId != null && !gemini && !running && remoteUrl == null && !remoteBusy
 
     val canSend: Boolean get() = !sending && !running && !uploading && remoteUrl == null && !remoteBusy &&
         (input.isNotBlank() || attachments.isNotEmpty())
@@ -264,7 +284,8 @@ class ChatViewModel(
         val draft = input
         val files = attachments.toList()
         val text = withAttachments(draft.trim(), files.map { it.file })
-        val body = text to taskId
+        val agent = if (gemini) AGENT_GEMINI else AGENT_CLAUDE
+        val body = Triple(text, taskId, agent)
         val key = pending?.takeIf { it.first == body }?.second ?: newKey()
         pending = body to key
         // 届くのを待たずに画面に出し、入力欄を空ける。送れなかったら restoreDraft で戻す
@@ -277,7 +298,7 @@ class ChatViewModel(
         sending = true
         viewModelScope.launch {
             val id = chatId
-            val r = if (id == null) api.newChat(text, taskId, key) else api.sendChatMessage(id, text, key)
+            val r = if (id == null) api.newChat(text, taskId, agent, key) else api.sendChatMessage(id, text, key)
             sending = false
             when (r) {
                 is ApiResult.Ok -> {

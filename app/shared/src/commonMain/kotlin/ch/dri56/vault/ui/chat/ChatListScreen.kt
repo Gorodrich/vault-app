@@ -183,7 +183,7 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
                     if (chats.isEmpty()) {
                         item(key = "guide") {
                             StartGuide(
-                                title = "Claude に相談する",
+                                title = "何から相談しますか？",
                                 tasks = vm.plan,
                                 today = vm.today,
                                 onTask = { onNewChat(it.id, null) },
@@ -315,8 +315,9 @@ private fun ChatRow(l: ChatLine, selected: Boolean, onClick: () -> Unit) {
                     )
                 }
                 val pill = hasPill(c)
-                if (pill || c.project != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (pill || c.isGemini || c.project != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (pill) ChatPill(c)
+                    if (c.isGemini) StatusPill("Gemini")
                     c.project?.let { IconText(AppIcons.Folder, it, Modifier.weight(1f, fill = false)) }
                 }
             }

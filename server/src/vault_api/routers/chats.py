@@ -1,4 +1,4 @@
-"""相談（requirements 2節の相談タブ・3.2・3.3）。claude -p の起動と出力の保存は chat_runner.py。
+"""相談（requirements 2節の相談タブ・3.2・3.3）。claude -p・agy の起動と出力の保存は chat_runner.py。
 
 - 発言を送ると、返事は API が作り続け、出力は SQLite にたまる。アプリは `GET /chats/{id}/events`（SSE）で受ける。
 - SSE は、Last-Event-ID（または ?after=）の次から、たまっている分を送り、返事を作っている間は続きを待って送る。
@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -24,6 +24,7 @@ TITLE_MAX = 40
 class NewChat(BaseModel):
     text: str = Field(min_length=1, max_length=TEXT_MAX)
     task_id: str | None = None   # タスクの詳細の「相談する」から始めたとき
+    agent: Literal["claude", "gemini"] = "claude"   # 誰に相談するか。作った後は変えない（4.60）
 
 
 class Message(BaseModel):
@@ -76,7 +77,7 @@ async def new_chat(body: NewChat, request: Request, ctx: Ctx = Depends(get_ctx))
             if t is None:
                 return 404, {"detail": f"🆔 {body.task_id} が見つかりません"}
             title, prompt, project = ctx.vault.tc.title_of(t.body), task_prompt(ctx, body.text, t), t.project
-        chat_id = ctx.chats.create(title, body.task_id, project)
+        chat_id = ctx.chats.create(title, body.task_id, project, body.agent)
         ctx.chats.start_turn(chat_id, body.text, prompt)
         return 201, {"chat": _json(ctx, ctx.db.chat(chat_id))}
     return write_op(ctx, request, run, vault_lock=False)
@@ -112,6 +113,8 @@ async def start_remote(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
     もう続けていれば、その URL を返す。"""
     if ctx.settings.read_only:
         raise HTTPException(503, "現在読み取り専用です（VAULT_API_READ_ONLY）")
+    if c["agent"] != "claude":
+        raise HTTPException(409, "Gemini との相談は Claude アプリで続けられません")
     if ctx.chats.running(c["id"]):
         raise HTTPException(409, "回答を生成中です（完了してからご利用ください）")
     if not c.get("session_id"):
@@ -135,7 +138,7 @@ async def end_remote(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
 @router.get("/{chat_id}/events", response_class=EventSourceResponse)
 async def events(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx),
                  last_event_id: Annotated[str | None, Header()] = None, after: int = 0):
-    """出力の列。event は user（本人の発言。Claude アプリからの分は via が claude_app、images が画像の数）・claude（stream-json の1行）・end（返事の終わり。status と detail）・
+    """出力の列。event は user（本人の発言。Claude アプリからの分は via が claude_app、images が画像の数）・claude（stream-json の1行。gemini の会話もこの形）・end（返事の終わり。status と detail）・
     remote（Claude アプリで続けた印。state が start なら url、end なら reason）。
     data は {"seq", "at", "data"}。id は会話ごとの連番。"""
     seq = int(last_event_id) if last_event_id and last_event_id.isdigit() else after

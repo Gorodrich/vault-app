@@ -157,7 +157,7 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
             Target(
                 AppIcons.Chat,
                 "相談する",
-                if (file != null) "添付して、メッセージを添えて Claude に送信します" else "Claude との相談に読み込み、メッセージを添えて送信します",
+                if (file != null) "添付して、メッセージを添えて送信します" else "新しい相談に読み込み、メッセージを添えて送信します",
                 enabled = !busy,
                 main = true,
                 onClick = onConsult,
@@ -166,7 +166,7 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
             if (file != null) {
                 if (sizeWarned) Band(
                     "PDF 以外で 5MB を超えています。保存すると Obsidian Sync の容量（全体 1GB）を消費し、1ファイルの上限（5MB）も超えるため" +
-                        "同期されない可能性があります。Vault の git の履歴にも残ります。Claude に読ませるだけなら「相談する」が向いています。",
+                        "同期されない可能性があります。Vault の git の履歴にも残ります。読ませるだけなら「相談する」が向いています。",
                     ok = false,
                 )
                 Target(
