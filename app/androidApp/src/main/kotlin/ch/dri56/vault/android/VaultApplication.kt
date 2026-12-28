@@ -8,6 +8,7 @@ import ch.dri56.vault.android.notify.AndroidBlockAlarms
 import ch.dri56.vault.android.push.AndroidPushPlatform
 import ch.dri56.vault.android.push.ChatNotifier
 import ch.dri56.vault.android.secure.KeystoreSecretStore
+import ch.dri56.vault.android.update.AndroidUpdates
 import ch.dri56.vault.android.work.WorkManagerOutboxScheduler
 import ch.dri56.vault.createAppContainer
 
@@ -17,7 +18,7 @@ class VaultApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        container = createAppContainer(this, KeystoreSecretStore(), WorkManagerOutboxScheduler(this), AndroidFilePicker(), AndroidBlockAlarms(this), AndroidPushPlatform(this), AndroidLocation(this))
+        container = createAppContainer(this, KeystoreSecretStore(), WorkManagerOutboxScheduler(this), AndroidFilePicker(), AndroidBlockAlarms(this), AndroidPushPlatform(this), AndroidLocation(this), AndroidUpdates(this))
         AndroidBlockAlarms.ensureChannel(this)
         ChatNotifier.ensureChannel(this)
     }

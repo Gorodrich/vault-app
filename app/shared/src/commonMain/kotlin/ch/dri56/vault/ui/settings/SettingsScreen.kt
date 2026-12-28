@@ -82,6 +82,7 @@ import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.projects.FoldRow
 import ch.dri56.vault.ui.projects.InsetDivider
 import ch.dri56.vault.ui.theme.AppIcons
+import ch.dri56.vault.ui.update.UpdateSettings
 import kotlin.time.Clock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -752,7 +753,7 @@ private fun ShortcutList() {
     }
 }
 
-/** 設定（要件 2「設定」・4.43）: 接続・期限、Google カレンダー、通知の3枚のカード */
+/** 設定（要件 2「設定」・4.43）: 接続・期限、Google カレンダー、通知、アプリの更新などのカード */
 @Composable
 fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val vm = viewModel { ConnectionViewModel(container.settings, container.api, container.expiry, container.push) }
@@ -770,6 +771,7 @@ fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
                 CalendarSettings(container)
                 NotifySettings(container)
                 if (container.location.supported) StaySettings(container)
+                UpdateSettings(container.updater)
                 if (isDesktop) ShortcutList()
             }
             ScrollBar(scroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight())

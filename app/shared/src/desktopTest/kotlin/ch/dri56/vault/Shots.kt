@@ -46,7 +46,7 @@ class Shots {
         val dark = System.getenv("VAULT_SHOTS_NAME").orEmpty()
         val container = createAppContainer(
             Files.createTempDirectory("vault-shots").toFile(), Plain, object : OutboxScheduler { override fun scheduleWhenOnline() = Unit },
-            NoFiles, NoAlarms, NoPush, NoLocation,
+            NoFiles, NoAlarms, NoPush, NoLocation, FakeUpdates(),
         )
         runBlocking(Dispatchers.Main) {
             container.settings.saveConnection("http://127.0.0.1:8765", "demo", "demo", "2026-12-01")

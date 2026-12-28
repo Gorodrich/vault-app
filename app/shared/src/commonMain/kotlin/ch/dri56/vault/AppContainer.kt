@@ -17,7 +17,9 @@ import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.LocationPlatform
 import ch.dri56.vault.platform.OutboxScheduler
 import ch.dri56.vault.platform.PushPlatform
+import ch.dri56.vault.data.update.AppUpdater
 import ch.dri56.vault.platform.SharedContent
+import ch.dri56.vault.platform.UpdatePlatform
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +45,8 @@ class AppContainer internal constructor(
     pushPlatform: PushPlatform,
     /** 位置（とどまった場所の記録）。androidApp が渡す */
     val location: LocationPlatform,
+    /** アプリ内の更新（インストール）。androidApp・desktopApp が渡す */
+    updates: UpdatePlatform,
 ) {
     /** 夜の締めの声かけの通知から開いた。MainActivity が true にし、App が夜の締めを開いて false に戻す */
     val pendingOpenNight = MutableStateFlow(false)
@@ -85,6 +89,9 @@ class AppContainer internal constructor(
     /** アプリが生きている間ずっと動く（書き込みを送る） */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     internal val sender = OpSender(api, database.outboxDao(), outboxScheduler, scope)
+
+    /** アプリ内の更新（要件 4.59） */
+    val updater = AppUpdater(settings, updates, scope)
 
     /** FCM からインストール ID が届いた。androidApp の受け口から呼ぶ（待たせない） */
     fun pushRegistered(fid: String) {

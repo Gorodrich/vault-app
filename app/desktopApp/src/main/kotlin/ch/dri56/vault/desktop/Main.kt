@@ -51,7 +51,9 @@ internal fun start(dir: File, ready: (AppContainer) -> Unit = {}) {
     val alarms = DesktopAlarms(dir) { notices.tryEmit(it) }
     val files = DesktopFilePicker()
     val outbox = RetryOutboxScheduler()
-    val container = createAppContainer(dir, KeyFileSecretStore(dir), outbox, files, alarms, NoPush, NoLocation)
+    val restart = MutableSharedFlow<Unit>(replay = 1)
+    val updates = DesktopUpdates(dir) { restart.tryEmit(Unit) }
+    val container = createAppContainer(dir, KeyFileSecretStore(dir), outbox, files, alarms, NoPush, NoLocation, updates)
     outbox.send = container::sendOutbox
     ready(container)
     val commands = MutableSharedFlow<AppCommand>(extraBufferCapacity = 8)
@@ -78,6 +80,7 @@ internal fun start(dir: File, ready: (AppContainer) -> Unit = {}) {
         }
 
         LaunchedEffect(Unit) { alarms.run() }
+        LaunchedEffect(Unit) { restart.collect { quit() } }   // 更新で開き直す
         LaunchedEffect(Unit) {
             container.pollInsteadOfPush { id, title, text -> notices.tryEmit(Notice(title, text, Open.Chat, id)) }
         }

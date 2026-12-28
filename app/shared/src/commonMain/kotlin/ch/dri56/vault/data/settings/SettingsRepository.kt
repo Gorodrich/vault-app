@@ -6,6 +6,7 @@ import androidx.datastore.core.Storage
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import ch.dri56.vault.data.api.ClaudeSignIn
@@ -70,6 +71,28 @@ class SettingsRepository internal constructor(
         val signInText = stringPreferencesKey("claude_sign_in_text")
         val signInUntil = stringPreferencesKey("claude_sign_in_until")
         val staysEnc = stringPreferencesKey("stays_enc")
+        val updateCheckedAt = longPreferencesKey("update_checked_at")
+        val updateFound = stringPreferencesKey("update_found")
+        val updateHidden = stringPreferencesKey("update_hidden")
+    }
+
+    /** アプリの更新（要件 4.59）: 最後に見に行った時刻（ミリ秒）と、そのときの GitHub の応答 */
+    suspend fun updateCheckedAt(): Long? = store.data.first()[Keys.updateCheckedAt]
+
+    suspend fun updateFound(): String? = store.data.first()[Keys.updateFound]
+
+    suspend fun saveUpdate(json: String, at: Long) {
+        store.edit { p ->
+            p[Keys.updateFound] = json
+            p[Keys.updateCheckedAt] = at
+        }
+    }
+
+    /** 知らせを消した版 */
+    suspend fun updateHidden(): String? = store.data.first()[Keys.updateHidden]
+
+    suspend fun hideUpdate(version: String) {
+        store.edit { p -> p[Keys.updateHidden] = version }
     }
 
     /** 夜の締めの声かけ（要件 2・4.29）: オンか、時刻（HH:MM。既定 22:30） */

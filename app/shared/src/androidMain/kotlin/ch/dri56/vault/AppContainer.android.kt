@@ -10,6 +10,7 @@ import ch.dri56.vault.platform.LocationPlatform
 import ch.dri56.vault.platform.OutboxScheduler
 import ch.dri56.vault.platform.PushPlatform
 import ch.dri56.vault.platform.SecretStore
+import ch.dri56.vault.platform.UpdatePlatform
 
 /** 1つのアプリで1回だけ呼ぶ（DataStore は同じファイルに2つ作ると壊れる） */
 fun createAppContainer(
@@ -20,6 +21,7 @@ fun createAppContainer(
     blockAlarms: BlockAlarms,
     pushPlatform: PushPlatform,
     location: LocationPlatform,
+    updates: UpdatePlatform,
 ): AppContainer =
     AppContainer(
         database = createVaultDatabase(context),
@@ -29,4 +31,5 @@ fun createAppContainer(
         blockAlarms = blockAlarms,
         pushPlatform = pushPlatform,
         location = location,
+        updates = updates,
     )

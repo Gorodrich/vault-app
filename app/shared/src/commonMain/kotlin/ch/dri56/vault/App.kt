@@ -51,6 +51,7 @@ import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.VaultTheme
 import ch.dri56.vault.ui.today.TodayScreen
 import ch.dri56.vault.ui.triage.TriageScreen
+import ch.dri56.vault.ui.update.UpdateBar
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
@@ -124,6 +125,8 @@ fun App(container: AppContainer, fromShare: Boolean = false, commands: Flow<AppC
         LaunchedEffect(Unit) { container.expiry.sync() }
         // 相談の返事のプッシュ通知の宛先（前に登録できなかった分・許可が変わった分もここで合う）
         LaunchedEffect(Unit) { container.push.sync() }
+        // 新しい版が出ていないか（1日1回まで。要件 4.59）
+        LaunchedEffect(Unit) { container.updater.run() }
         LaunchedEffect(Unit) {
             container.stays.resume()
             container.stays.send()
@@ -166,6 +169,7 @@ fun App(container: AppContainer, fromShare: Boolean = false, commands: Flow<AppC
         // 全画面の流れ（朝の振り分け）・設定・詳細の画面では、下のタブを隠す
         val fullScreen = current.isFullScreen() || covered
         Scaffold(
+            topBar = { if (!fullScreen) UpdateBar(container.updater) },
             bottomBar = {
                 if (!fullScreen && !wide) NavigationBar {
                     tabs.forEach { tab ->

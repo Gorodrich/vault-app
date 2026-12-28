@@ -1,6 +1,6 @@
 #!/bin/sh
 # アプリのリリース（要件 4.30・4.58）: Android の APK、Windows の MSI、Linux の .deb を作り、GitHub Releases に v0.1.N として上げる。
-# 13T の Obtainium がこのリポジトリの Releases を見張り、新しい版を入れる。
+# アプリがこのリポジトリの最新のリリースを見て、アプリの中から更新する（要件 4.59）。拡張子で選ぶので、端末ごとに1つだけ置く。
 # 使い方（リポジトリの一番上で）: sh scripts/release-app.sh
 # 前提: 署名の鍵が ~/.vault-app-signing/（VAULT_SIGNING_DIR で変えられる）、gh にログイン済み。
 # .deb は WSL の中で作る（scripts/build-deb.sh）。WSL が使えないときは SKIP_DEB=1 で飛ばす。
