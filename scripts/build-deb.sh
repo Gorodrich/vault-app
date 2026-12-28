@@ -15,6 +15,22 @@ if [ ! -x "$JAVA_HOME/bin/java" ]; then
   exit 1
 fi
 export GRADLE_USER_HOME="$work/gradle"
+
+# アプリに入れる Java は JetBrains Runtime にする。標準の Java では、日本語の変換の候補がカーソルの位置に出ない（要件 4.61）。
+# 版を上げるときは、番号と SHA-512 を https://github.com/JetBrains/JetBrainsRuntime/releases のものに直す。
+jbr=jbrsdk-25.0.5.1-linux-x64-b635.117
+jbrsum=fa55f740a8d15d25bcb6953cc4bab75803f9ddc22436981232b074ef54277f1e9619635328a62595e467cbf1ee00b95d23f93cf49f6ffb1b00c68f99a16ac14a
+if [ ! -x "$work/$jbr/bin/jpackage" ]; then
+  curl -fsSL "https://cache-redirector.jetbrains.com/intellij-jbr/$jbr.tar.gz" -o "$work/$jbr.tar.gz"
+  echo "$jbrsum  $work/$jbr.tar.gz" | sha512sum -c --quiet
+  rm -rf "$work/$jbr.part"
+  mkdir -p "$work/$jbr.part"
+  tar -xzf "$work/$jbr.tar.gz" -C "$work/$jbr.part" --strip-components=1
+  mv "$work/$jbr.part" "$work/$jbr"   # 途中で止まったものを使わないように、できてから名前を付ける
+  rm "$work/$jbr.tar.gz"
+fi
+export VAULT_PACKAGE_JDK="$work/$jbr"
+
 mkdir -p "$work/src"
 # 鍵や、この PC だけの設定は写さない
 rsync -a --delete --exclude build/ --exclude .gradle/ --exclude .kotlin/ \
@@ -22,6 +38,8 @@ rsync -a --delete --exclude build/ --exclude .gradle/ --exclude .kotlin/ \
 rsync -a --delete "$src/.git" "$work/src/"   # 版の番号（コミットの数）に使う
 cd "$work/src/app"
 rm -rf desktopApp/build/compose/binaries/main/deb   # 前の版の .deb を拾わないように
+# 入れる Java を替えても、Gradle は前に作ったものを使い回すので、毎回作り直す
+rm -rf desktopApp/build/compose/tmp/main/runtime desktopApp/build/compose/binaries/main/app
 sed -i 's/\r$//' gradlew
 sh ./gradlew -q :desktopApp:packageDeb
 
@@ -32,6 +50,11 @@ rm -rf "$fixed"
 for deb in desktopApp/build/compose/binaries/main/deb/*.deb; do
   dpkg-deb -R "$deb" "$fixed"
   lib="$fixed/opt/vault-app/lib"
+  want=$(grep '^JAVA_VERSION=' "$VAULT_PACKAGE_JDK/release")
+  if ! grep -qxF "$want" "$lib/runtime/release"; then
+    echo ".deb の中の Java が JetBrains Runtime（$want）でない" >&2
+    exit 1
+  fi
   entry="$lib/vault-app-Vault.desktop"
   # 名前が変わっていたら、直したつもりで配らないように止める
   if [ ! -f "$lib/Vault.png" ] || ! grep -qx 'Icon=/opt/vault-app/lib/Vault.png' "$entry"; then

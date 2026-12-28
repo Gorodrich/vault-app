@@ -43,7 +43,10 @@ import org.jetbrains.skia.Image
 
 /** Windows・Linux の入口（要件 4.58） */
 fun main() {
-    if (isLinux) nameWindowsAfterMain()
+    if (isLinux) {
+        nameWindowsAfterMain()
+        followCaretWithCandidates()
+    }
     start(dataDir())
 }
 

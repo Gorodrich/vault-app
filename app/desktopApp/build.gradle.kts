@@ -26,6 +26,13 @@ compose.desktop {
     application {
         mainClass = "ch.dri56.vault.desktop.MainKt"
         jvmArgs("-Xmx512m")
+        if (System.getProperty("os.name") == "Linux") {
+            // 日本語入力（要件 4.61）: 変換中の文字を入力欄の中に出す方式を先に選ばせ、LinuxIme.kt に要る所を開ける
+            jvmArgs("-Djb.awt.newXimClient.preferBelowTheSpot=false")
+            for (p in listOf("sun.awt", "sun.awt.im", "sun.awt.X11")) jvmArgs("--add-opens=java.desktop/$p=ALL-UNNAMED")
+            // アプリに入れる Java。scripts/build-deb.sh が JetBrains Runtime を渡す
+            System.getenv("VAULT_PACKAGE_JDK")?.let { javaHome = it }
+        }
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Deb)
