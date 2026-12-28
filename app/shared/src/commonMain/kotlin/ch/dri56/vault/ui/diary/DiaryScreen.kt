@@ -91,6 +91,9 @@ import ch.dri56.vault.data.calendar.CalResult
 import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.location.HOME_NAME
 import ch.dri56.vault.data.location.StayRecorder
+import ch.dri56.vault.platform.ScrollBar
+import ch.dri56.vault.ui.parts.LocalRefresh
+import ch.dri56.vault.ui.parts.secondaryClick
 import ch.dri56.vault.ui.settings.Notice
 import ch.dri56.vault.ui.settings.NoticeBand
 import ch.dri56.vault.ui.settings.stayTrouble
@@ -261,7 +264,7 @@ fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
     val vm = viewModel { DiaryViewModel(container.api, container.sender, container.days, container.calendar, container.stays) }
     val stays by container.stays.log.collectAsState()
     var trouble by remember { mutableStateOf<String?>(null) }
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(LocalRefresh.current) {
         vm.onResume()
         trouble = container.location.trouble()
         onPauseOrDispose { }
@@ -406,7 +409,10 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d
             HabitsCard(vm, day, d.habits, isToday, habitsOpen, onToggle = { habitsOpen = !habitsOpen })
             if (diary.isNotEmpty()) AiDiaryCard(d.summary, diary, whole = true)
         }
-        records(Modifier.weight(3f).fillMaxHeight())
+        Box(Modifier.weight(3f).fillMaxHeight()) {
+            records(Modifier.fillMaxSize())
+            ScrollBar(list, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
+        }
     } else BoxWithConstraints(Modifier.fillMaxSize()) {
         // 習慣の値は上に固定する。開いたまま画面が狭くなっても（キーボード・大きな字）、下の列が隠れきらないようにする
         val habitsMax = maxHeight * 0.7f
@@ -522,7 +528,7 @@ private fun AutoRow(item: DiaryItem.Auto, first: Boolean, last: Boolean, onOpenT
 @Composable
 private fun NoteRow(n: DiaryNote, first: Boolean, last: Boolean, onLongClick: () -> Unit) {
     val density = LocalDensity.current
-    val press = Modifier.combinedClickable(onClick = {}, onLongClick = onLongClick, onLongClickLabel = "編集・削除")
+    val press = Modifier.secondaryClick(onClick = onLongClick).combinedClickable(onClick = {}, onLongClick = onLongClick, onLongClickLabel = "編集・削除")
     if (isHabitFix(n)) {
         val style = MaterialTheme.typography.bodySmall
         TimelineRow(n.time.orEmpty(), 6.dp + with(density) { style.lineHeight.toDp() } / 2, MaterialTheme.colorScheme.outlineVariant, 3.dp, first, last, press) {

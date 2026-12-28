@@ -1,8 +1,9 @@
 #!/bin/sh
-# アプリのリリース（要件 4.30）: リリースの APK を作り、GitHub Releases に v0.1.N として上げる。
+# アプリのリリース（要件 4.30・4.58）: Android の APK、Windows の MSI、Linux の .deb を作り、GitHub Releases に v0.1.N として上げる。
 # 13T の Obtainium がこのリポジトリの Releases を見張り、新しい版を入れる。
 # 使い方（リポジトリの一番上で）: sh scripts/release-app.sh
 # 前提: 署名の鍵が ~/.vault-app-signing/（VAULT_SIGNING_DIR で変えられる）、gh にログイン済み。
+# .deb は WSL の中で作る（scripts/build-deb.sh）。WSL が使えないときは SKIP_DEB=1 で飛ばす。
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -30,10 +31,19 @@ if gh release view "$tag" >/dev/null 2>&1; then
   exit 1
 fi
 
-(cd app && ./gradlew.bat -q :androidApp:assembleRelease)
+(cd app && ./gradlew.bat -q :androidApp:assembleRelease :desktopApp:packageMsi)
 apk="app/androidApp/build/outputs/apk/release/androidApp-release.apk"
 out="app/androidApp/build/outputs/apk/release/vault-$ver.apk"
 cp "$apk" "$out"
+set -- "$out" "app/desktopApp/build/compose/binaries/main/msi/Vault-$ver.msi"
+if [ -z "${SKIP_DEB:-}" ]; then
+  deb="app/desktopApp/build/deb"
+  rm -rf "$deb"
+  mkdir -p "$deb"
+  # Git Bash に /mnt/c/… を書き換えさせない
+  MSYS_NO_PATHCONV=1 wsl.exe -- sh scripts/build-deb.sh app/desktopApp/build/deb </dev/null
+  set -- "$@" "$deb"/*.deb
+fi
 
 # 前のリリースからのコミットの題を、リリースの説明にする
 prev=$(git describe --tags --abbrev=0 --match 'v0.1.*' 2>/dev/null || true)
@@ -44,5 +54,5 @@ else
 fi
 [ -n "$notes" ] || notes="（app/ の変更なし）"
 
-gh release create "$tag" "$out" --title "$ver" --notes "$notes" --target "$(git rev-parse HEAD)"
+gh release create "$tag" "$@" --title "$ver" --notes "$notes" --target "$(git rev-parse HEAD)"
 echo "上げた: $tag"

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -62,6 +63,7 @@ import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.data.sync.durationText
+import ch.dri56.vault.platform.ScrollBar
 import ch.dri56.vault.ui.chat.shortTime
 import ch.dri56.vault.ui.parts.BackTopBar
 import ch.dri56.vault.ui.parts.FactChip
@@ -192,51 +194,55 @@ fun TaskDetailScreen(container: AppContainer, id: String, onBack: () -> Unit, on
             }
             return@Column
         }
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Header(t, open, vm.today)
-            // AI の判断と待ち（あるときだけ）
-            t.candidate?.let { c ->
-                InsightCard("AI 完了候補（${shortDate(c.date, vm.today)}）", c.reason) {
-                    if (open) {
-                        Button(onClick = { ask = Ask.approve }, enabled = !vm.busy) { Text("承認して済みにする") }
-                        CardButton("却下", enabled = !vm.busy) { ask = Ask.reject }
+        val scroll = rememberScrollState()
+        Box(Modifier.weight(1f)) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Header(t, open, vm.today)
+                // AI の判断と待ち（あるときだけ）
+                t.candidate?.let { c ->
+                    InsightCard("AI 完了候補（${shortDate(c.date, vm.today)}）", c.reason) {
+                        if (open) {
+                            Button(onClick = { ask = Ask.approve }, enabled = !vm.busy) { Text("承認して済みにする") }
+                            CardButton("却下", enabled = !vm.busy) { ask = Ask.reject }
+                        }
                     }
                 }
-            }
-            t.unwaitCandidate?.let { c ->
-                InsightCard("待ちを外す候補（${shortDate(c.date, vm.today)}）", c.reason) {
-                    if (open) {
-                        CardButton("待ちを外す", enabled = !vm.busy) { vm.run { Op.Unwait(it) } }
-                        CardButton("まだ待つ", enabled = !vm.busy) { vm.run { Op.RejectUnwait(it) } }
+                t.unwaitCandidate?.let { c ->
+                    InsightCard("待ちを外す候補（${shortDate(c.date, vm.today)}）", c.reason) {
+                        if (open) {
+                            CardButton("待ちを外す", enabled = !vm.busy) { vm.run { Op.Unwait(it) } }
+                            CardButton("まだ待つ", enabled = !vm.busy) { vm.run { Op.RejectUnwait(it) } }
+                        }
                     }
                 }
-            }
-            t.wait?.let { w ->
-                GroupCard { IconLine(AppIcons.Schedule, "${shortDate(w.since, vm.today)} から待ち", w.what) }
-            }
-            val memo = remember(t.body, t.title, t.links) { taskMemo(t.body, t.title, t.links) }
-            MemoCard(memo)
-            if (open || t.estimate != null) GroupCard {
-                IconLine(
-                    AppIcons.Schedule,
-                    if (t.estimate != null && !t.estimate.user) "所要時間（Claude の見積もり）" else "所要時間",
-                    t.estimate?.let { (if (it.user) "" else "約") + durationText(it.minutes) } ?: "未設定",
-                ) {
-                    if (open) TextButton(onClick = { dialog = Dialog.Estimate }, enabled = !vm.busy) { Text(if (t.estimate == null) "設定" else "変える") }
+                t.wait?.let { w ->
+                    GroupCard { IconLine(AppIcons.Schedule, "${shortDate(w.since, vm.today)} から待ち", w.what) }
                 }
-            }
-            vm.block?.let { b -> BlockCard(b, enabled = !vm.busy, onRemove = vm::removeBlock) }
-            if (t.links.isNotEmpty()) GroupCard {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CardTitle("関連するノート")
-                    t.links.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                val memo = remember(t.body, t.title, t.links) { taskMemo(t.body, t.title, t.links) }
+                MemoCard(memo)
+                if (open || t.estimate != null) GroupCard {
+                    IconLine(
+                        AppIcons.Schedule,
+                        if (t.estimate != null && !t.estimate.user) "所要時間（Claude の見積もり）" else "所要時間",
+                        t.estimate?.let { (if (it.user) "" else "約") + durationText(it.minutes) } ?: "未設定",
+                    ) {
+                        if (open) TextButton(onClick = { dialog = Dialog.Estimate }, enabled = !vm.busy) { Text(if (t.estimate == null) "設定" else "変える") }
+                    }
                 }
+                vm.block?.let { b -> BlockCard(b, enabled = !vm.busy, onRemove = vm::removeBlock) }
+                if (t.links.isNotEmpty()) GroupCard {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CardTitle("関連するノート")
+                        t.links.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                }
+                HistoryCard(memo.notes, t.events, vm.today)
+                LedgerLine(t.body)
             }
-            HistoryCard(memo.notes, t.events, vm.today)
-            LedgerLine(t.body)
+            ScrollBar(scroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         // 下の操作（親指の届くところ）。よく使うものを下に、補助をその上に置く

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,13 +55,16 @@ import ch.dri56.vault.data.api.ProjectDetail
 import ch.dri56.vault.data.api.Research
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.platform.ScrollBar
 import ch.dri56.vault.ui.parts.BackTopBar
 import ch.dri56.vault.ui.parts.FactChip
 import ch.dri56.vault.ui.parts.GroupCard
 import ch.dri56.vault.ui.parts.IconText
+import ch.dri56.vault.ui.parts.LocalRefresh
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.parts.isOverdue
 import ch.dri56.vault.ui.parts.plainNote
+import ch.dri56.vault.ui.parts.readable
 import ch.dri56.vault.ui.parts.shortDate
 import ch.dri56.vault.ui.parts.taskIdsIn
 import ch.dri56.vault.ui.parts.withoutLeadingDate
@@ -102,7 +106,7 @@ internal fun milestoneNote(m: Milestone): String? =
 fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (String) -> Unit, onBack: (() -> Unit)?) {
     val vm = viewModel(key = "project-$name") { ProjectDetailViewModel(container.api, name) }
     // タスクの詳細で済ませて戻ったときにも新しくする
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(LocalRefresh.current) {
         vm.refresh()
         onPauseOrDispose { }
     }
@@ -118,67 +122,70 @@ fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (Stri
             BackTopBar(if (titleHidden) name else "", onBack)
             HorizontalDivider(color = if (titleHidden) MaterialTheme.colorScheme.outlineVariant else Color.Transparent)
         }
-        Column(
-            Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).padding(top = if (onBack != null) 4.dp else 12.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                name,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.onSizeChanged { titleBottom.intValue = it.height },
-            )
-            vm.error?.let { e ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(e, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                    TextButton(onClick = vm::refresh) { Text("再読み込み") }
-                }
-            }
-            val p = vm.project ?: run {
-                if (vm.error == null) Text("読み込み中…")
-                return@Column
-            }
-            Facts(p, today)
-            if (p.summary.isNotBlank()) {
-                Text(p.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            NextCard(p, today, onOpenTask)
-            GroupCard {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CardHead("現状", p.currentUpdated.takeIf { it.isNotBlank() }?.let { "${shortDate(it, today)} 更新" })
-                    SelectionContainer {
-                        Text(plainNote(p.current).ifBlank { "（未記入）" }, style = MaterialTheme.typography.bodyMedium)
+        Box(Modifier.weight(1f)) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(scroll).readable().padding(horizontal = 16.dp).padding(top = if (onBack != null) 4.dp else 12.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.onSizeChanged { titleBottom.intValue = it.height },
+                )
+                vm.error?.let { e ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(e, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                        TextButton(onClick = vm::refresh) { Text("再読み込み") }
                     }
                 }
-            }
-            if (p.milestones.isNotEmpty()) MilestoneCard(p.milestones, today)
-
-            val open = p.tasks.filter { it.status == "open" }.sortedWith(compareBy(nullsLast()) { it.due })
-            val closed = p.tasks.filter { it.status != "open" }.sortedByDescending { it.done ?: it.cancelled ?: "" }
-            val nextIds = taskIdsIn(p.next)
-            Section("タスク（未完了 ${open.size}）")
-            if (open.isNotEmpty()) GroupCard {
-                open.forEachIndexed { i, t ->
-                    if (i > 0) InsetDivider()
-                    TaskRow(t, today, onClick = { onOpenTask(t.id) }, isNext = t.id in nextIds)
+                val p = vm.project ?: run {
+                    if (vm.error == null) Text("読み込み中…")
+                    return@Column
                 }
-            }
-            if (closed.isNotEmpty()) GroupCard {
-                FoldRow("済み・取りやめ（${closed.size}）", showClosed) { showClosed = !showClosed }
-                if (showClosed) closed.forEach { t ->
-                    InsetDivider()
-                    TaskRow(t, today, onClick = { onOpenTask(t.id) })
+                Facts(p, today)
+                if (p.summary.isNotBlank()) {
+                    Text(p.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
-            if (p.research.isNotEmpty()) {
-                Section("相談記録（${p.research.size}）")
+                NextCard(p, today, onOpenTask)
                 GroupCard {
-                    p.research.forEachIndexed { i, r ->
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CardHead("現状", p.currentUpdated.takeIf { it.isNotBlank() }?.let { "${shortDate(it, today)} 更新" })
+                        SelectionContainer {
+                            Text(plainNote(p.current).ifBlank { "（未記入）" }, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                if (p.milestones.isNotEmpty()) MilestoneCard(p.milestones, today)
+
+                val open = p.tasks.filter { it.status == "open" }.sortedWith(compareBy(nullsLast()) { it.due })
+                val closed = p.tasks.filter { it.status != "open" }.sortedByDescending { it.done ?: it.cancelled ?: "" }
+                val nextIds = taskIdsIn(p.next)
+                Section("タスク（未完了 ${open.size}）")
+                if (open.isNotEmpty()) GroupCard {
+                    open.forEachIndexed { i, t ->
                         if (i > 0) InsetDivider()
-                        ResearchRow(r, today)
+                        TaskRow(t, today, onClick = { onOpenTask(t.id) }, isNext = t.id in nextIds)
+                    }
+                }
+                if (closed.isNotEmpty()) GroupCard {
+                    FoldRow("済み・取りやめ（${closed.size}）", showClosed) { showClosed = !showClosed }
+                    if (showClosed) closed.forEach { t ->
+                        InsetDivider()
+                        TaskRow(t, today, onClick = { onOpenTask(t.id) })
+                    }
+                }
+                if (p.research.isNotEmpty()) {
+                    Section("相談記録（${p.research.size}）")
+                    GroupCard {
+                        p.research.forEachIndexed { i, r ->
+                            if (i > 0) InsetDivider()
+                            ResearchRow(r, today)
+                        }
                     }
                 }
             }
+            ScrollBar(scroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
     }
 }

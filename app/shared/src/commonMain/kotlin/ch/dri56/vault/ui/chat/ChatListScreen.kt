@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -28,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +54,9 @@ import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.data.api.ChatsResponse
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.platform.ScrollBar
 import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.LocalRefresh
 import ch.dri56.vault.ui.parts.selectedFill
 import ch.dri56.vault.ui.parts.IconText
 import ch.dri56.vault.ui.parts.StatusPill
@@ -139,7 +144,7 @@ class ChatListViewModel(private val api: VaultApi, private val days: DayClock) :
 @Composable
 fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewChat: (taskId: String?, draft: String?) -> Unit, selected: String? = null, shown: ChatView? = null) {
     val vm = viewModel { ChatListViewModel(container.api, container.days) }
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(LocalRefresh.current) {
         vm.refresh()
         val watching = vm.watch()
         onPauseOrDispose { watching.cancel() }
@@ -155,7 +160,14 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
             ListHead(vm, canSearch = !chats.isNullOrEmpty())
             PullToRefreshBox(isRefreshing = vm.pulling, onRefresh = vm::pull, modifier = Modifier.fillMaxSize()) {
                 // 下の余白は、最後の行が「新しい相談」のボタンに隠れないように
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                val list = rememberLazyListState()
+                val fresh = remember(vm.plan, chats, narrowed) { if (narrowed) emptyList() else tasksWithoutChat(vm.plan, chats.orEmpty()) }
+                // タスクは会話より後に届くことがある。一番上を見ているときは、上に足した段が画面の外に隠れないようにする
+                DisposableEffect(fresh.isNotEmpty()) {
+                    if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(0)
+                    onDispose { }
+                }
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
                     vm.error?.let { e ->
                         item(key = "error") {
                             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -181,8 +193,7 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
                         }
                         return@LazyColumn
                     }
-                    val fresh = tasksWithoutChat(vm.plan, chats)
-                    if (!narrowed && fresh.isNotEmpty()) item(key = "plan") { PlanStrip(fresh, vm.today, onClick = { onNewChat(it.id, null) }) }
+                    if (fresh.isNotEmpty()) item(key = "plan") { PlanStrip(fresh, vm.today, onClick = { onNewChat(it.id, null) }) }
                     if (sections.isEmpty()) item(key = "none") {
                         Text(
                             "一致する会話がありません",
@@ -203,6 +214,7 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
                         }
                     }
                 }
+                ScrollBar(list, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
             }
         }
         ExtendedFloatingActionButton(

@@ -55,6 +55,7 @@ class PushRegistrar internal constructor(
 
     /** 設定・許可に合わせて登録か解除をする。うまくいかなければ、設定の画面に出す文を返す */
     internal suspend fun sync(): String? = lock.withLock {
+        if (!platform.used) return@withLock null
         val chat = settings.chatNotify.first()
         val blocks = settings.blockNotify.first()
         val wanted = (chat || blocks) && alarms.notificationsAllowed()

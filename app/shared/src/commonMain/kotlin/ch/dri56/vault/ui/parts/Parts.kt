@@ -165,7 +165,7 @@ internal fun NoteInputBar(state: TextFieldState, onSend: () -> Unit, modifier: M
         Row(verticalAlignment = Alignment.Bottom) {
             TextField(
                 state = state,
-                placeholder = { Text("一言を残す") },
+                placeholder = { Text("一言を残す$SEND_HINT") },
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = clear,
@@ -173,7 +173,7 @@ internal fun NoteInputBar(state: TextFieldState, onSend: () -> Unit, modifier: M
                     focusedIndicatorColor = clear,
                     unfocusedIndicatorColor = clear,
                 ),
-                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                modifier = Modifier.weight(1f).padding(start = 8.dp).sendOnCtrlEnter { if (state.text.isNotBlank()) onSend() }.escLeavesField(),
             )
             FilledIconButton(onClick = onSend, enabled = state.text.isNotBlank(), modifier = Modifier.padding(6.dp).size(44.dp)) {
                 Icon(AppIcons.Send, contentDescription = "一言を送る", modifier = Modifier.size(22.dp))

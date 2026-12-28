@@ -6,6 +6,7 @@ import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.db.VaultDatabase
 import ch.dri56.vault.data.location.StayRecorder
+import ch.dri56.vault.data.notify.Poller
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.platform.BlockAlarms
@@ -92,6 +93,10 @@ class AppContainer internal constructor(
 
     /** ブロックが変わった知らせを受けて、開始の通知の予約を合わせる。WorkManager の作業から呼ぶ。つながらなければ false */
     suspend fun refreshBlockAlarms(): Boolean = reminder.refresh { calendar.day(days.refresh(), forAlarms = true).blocks }
+
+    /** プッシュ通知の代わりに見に行く（PC。要件 4.58）。[onReply] は返事が終わった相談を知らせる。呼んでいる間ずっと動く */
+    suspend fun pollInsteadOfPush(onReply: (id: String, title: String, text: String) -> Unit) =
+        Poller(settings, api, push, ::refreshBlockAlarms).run(onReply)
 
     /** 送信待ちを送る。WorkManager の作業（androidApp/work/）から呼ぶ。全部送れたら true、つながらなければ false */
     suspend fun sendOutbox(): Boolean {

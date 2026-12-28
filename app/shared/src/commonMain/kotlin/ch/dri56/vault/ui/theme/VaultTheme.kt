@@ -3,6 +3,7 @@ package ch.dri56.vault.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -88,5 +89,9 @@ internal val ColorScheme.card: Color get() = if (surface.luminance() < 0.5f) sur
 /** アプリ全体の見た目。明るい・暗いは端末の設定に合わせる。起動の瞬間の地の色は androidApp の res/values(-night)/colors.xml（そろえて変える） */
 @Composable
 fun VaultTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, content = content)
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors, typography = appTypography(), content = content)
 }
+
+/** 字の書体。Android は既定のまま、PC では日本語の書体を選ぶ */
+@Composable
+internal expect fun appTypography(): Typography

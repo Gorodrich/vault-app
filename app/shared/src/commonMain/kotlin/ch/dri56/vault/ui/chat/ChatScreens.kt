@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,8 +77,18 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.JST
+import ch.dri56.vault.platform.PickedFile
+import ch.dri56.vault.platform.ScrollBar
+import ch.dri56.vault.platform.isDesktop
 import ch.dri56.vault.platform.textClip
 import ch.dri56.vault.ui.MarkdownText
+import ch.dri56.vault.ui.parts.LocalRefresh
+import ch.dri56.vault.ui.parts.SEND_HINT
+import ch.dri56.vault.ui.parts.KeepOnEsc
+import ch.dri56.vault.ui.parts.escLeavesField
+import ch.dri56.vault.ui.parts.pasteFiles
+import ch.dri56.vault.ui.parts.readable
+import ch.dri56.vault.ui.parts.sendOnCtrlEnter
 import ch.dri56.vault.ui.share.sizeLabel
 import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.ui.parts.BackTopBar
@@ -99,10 +110,13 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         val share = if (fromShare) container.pendingShare.value.also { container.pendingShare.value = null } else null
         ChatViewModel(container.api, chatId, taskId, share).also { if (draft != null) it.input = draft }
     }
-    val pick = container.filePicker.rememberLauncher { file, err ->
-        if (file != null) vm.attach(file) else if (err != null) vm.reportError(err)
+    val onPicked = remember(vm) {
+        { file: PickedFile?, err: String? -> if (file != null) vm.attach(file) else if (err != null) vm.reportError(err) }
     }
-    LifecycleResumeEffect(Unit) {
+    val pick = container.filePicker.rememberLauncher(onPicked)
+    var dropping by remember { mutableStateOf(false) }
+    val drop = container.filePicker.dropTarget(onHover = { dropping = it }, onPicked = onPicked)
+    LifecycleResumeEffect(LocalRefresh.current) {
         vm.resume()
         onPauseOrDispose { }
     }
@@ -136,6 +150,13 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         launch {
             listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false }
         }
+        if (isDesktop) launch {
+            var last = 0 to 0
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { at ->
+                if (at.first < last.first || (at.first == last.first && at.second < last.second)) follow = !listState.canScrollForward
+                last = at
+            }
+        }
         snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
             .collect { (moving, more) -> if (!moving && !more) follow = true }
     }
@@ -148,10 +169,11 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         if (last < 0 || !follow) return@LaunchedEffect
         if (animate) listState.animateScrollToItem(last) else listState.scrollToItem(last)
     }
+    KeepOnEsc(vm.input.isNotBlank() || vm.attachments.isNotEmpty())
     val uri = LocalUriHandler.current
     val focus = remember { FocusRequester() }
     val thumbs = remember(vm) { Thumbs(vm.thumbs, vm::loadThumb) }
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().then(drop).then(if (dropping) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier).imePadding()) {
         ChatTopBar(
             title = vm.chat?.title ?: if (vm.taskMode) "タスクの相談" else "新しい相談",
             onBack = onBack,
@@ -172,11 +194,11 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
             if (vm.fresh) NewChatGuide(container, vm, taskId, onPrompt = { focus.requestFocus() })
             else LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(items, key = { _, item -> item.key }) { i, item ->
-                    Box(Modifier.padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item, thumbs, divided = i > 0) }
+                    Box(Modifier.readable().padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item, thumbs, divided = i > 0) }
                 }
                 outgoing?.let { sent ->
                     item(key = "outgoing") {
-                        Box(Modifier.padding(top = gapBefore(items.lastOrNull(), sent)).alpha(if (vm.sending) 0.6f else 1f)) { ChatItemView(sent, thumbs, divided = items.isNotEmpty()) }
+                        Box(Modifier.readable().padding(top = gapBefore(items.lastOrNull(), sent)).alpha(if (vm.sending) 0.6f else 1f)) { ChatItemView(sent, thumbs, divided = items.isNotEmpty()) }
                     }
                 }
                 if (busy != null) item(key = "busy") {
@@ -184,11 +206,12 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                         busy,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp),
+                        modifier = Modifier.readable().padding(top = 12.dp),
                     )
                 }
                 item(key = "tail") { Spacer(Modifier.height(8.dp)) }
             }
+            if (!vm.fresh) ScrollBar(listState, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
             if (!follow && listState.canScrollForward) {
                 Surface(
                     onClick = {
@@ -220,7 +243,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                 vm.uploadingFile?.let { AttachmentCard(it.name, "アップロード中…", it.thumb, onRemove = null) }
             }
         }
-        InputBar(vm, focus, onPick = pick, onSend = {
+        InputBar(vm, focus, onPick = pick, onPaste = { container.filePicker.paste(onPicked) }, onSend = {
             follow = true
             vm.send()
         })
@@ -276,7 +299,7 @@ private fun ChatTopBar(title: String, onBack: (() -> Unit)?, menu: Boolean, canC
 
 /** 入力欄: 丸い1つの枠に、添付・文・送る。返事を作っている間は、送るが「止める」に変わる */
 @Composable
-private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Unit, onSend: () -> Unit) {
+private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Unit, onPaste: () -> Boolean, onSend: () -> Unit) {
     val clear = Color.Transparent
     // 例や送れなかった文が外から入ったときは、続きを書けるようにカーソルを文の終わりに置く
     var field by remember { mutableStateOf(TextFieldValue(vm.input, TextRange(vm.input.length))) }
@@ -286,7 +309,7 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
         shape = RoundedCornerShape(28.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).readable(),
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
             IconButton(onClick = onPick, enabled = !vm.uploading, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp)) {
@@ -300,7 +323,7 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
                         when {
                             vm.remoteUrl != null -> "Claude アプリで継続中は送信できません"
                             vm.running -> "回答の完了後に送信できます"
-                            else -> "メッセージを入力"
+                            else -> "メッセージを入力$SEND_HINT"
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -313,7 +336,7 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
                     focusedIndicatorColor = clear,
                     unfocusedIndicatorColor = clear,
                 ),
-                modifier = Modifier.weight(1f).focusRequester(focus),
+                modifier = Modifier.weight(1f).focusRequester(focus).sendOnCtrlEnter { if (vm.canSend) onSend() }.pasteFiles(onPaste).escLeavesField(),
             )
             if (vm.running) FilledIconButton(
                 onClick = vm::stop,

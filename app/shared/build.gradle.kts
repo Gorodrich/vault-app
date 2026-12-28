@@ -26,6 +26,9 @@ kotlin {
         }
     }
 
+    // Windows・Linux（要件 4.58）。ソースは desktopMain・desktopTest
+    jvm("desktop")
+
     compilerOptions {
         // Room の expect object（VaultDatabaseConstructor）のため。Room 公式の KMP の手順どおりの書き方で出る警告を止める
         freeCompilerArgs.add("-Xexpect-actual-classes")
@@ -44,6 +47,7 @@ kotlin {
             implementation(libs.androidx.lifecycle.viewmodelCompose)
             implementation(libs.androidx.lifecycle.runtimeCompose)
             implementation(libs.androidx.navigation.compose)
+            implementation(libs.androidx.navigationevent.compose)
             implementation(libs.androidx.room3.runtime)
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.kotlinx.coroutines.core)
@@ -63,11 +67,22 @@ kotlin {
             // Ktor の Android のエンジン。HTTP/2 と SSE（相談タブ）に対応する OkHttp にする（要件 4.4）
             implementation(libs.ktor.client.okhttp)
         }
+        val desktopMain by getting
+        desktopMain.dependencies {
+            implementation(libs.ktor.client.okhttp)
+        }
+        val desktopTest by getting
+        desktopTest.dependencies {
+            // 画面をウィンドウなしで描いて確かめる
+            implementation(compose.desktop.currentOs)
+            implementation(libs.kotlinx.coroutines.swing)
+        }
     }
 }
 
 dependencies {
     add("kspAndroid", libs.androidx.room3.compiler)
+    add("kspDesktop", libs.androidx.room3.compiler)
 }
 
 room3 {

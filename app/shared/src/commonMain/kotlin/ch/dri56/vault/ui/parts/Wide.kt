@@ -2,12 +2,15 @@ package ch.dri56.vault.ui.parts
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ch.dri56.vault.platform.isDesktop
 import androidx.window.core.layout.WindowSizeClass
 
 /**
@@ -27,6 +30,9 @@ internal fun WindowSizeClass.isTablet(): Boolean =
 
 @Composable
 internal fun isTabletWindow(): Boolean = currentWindowAdaptiveInfoV2().windowSizeClass.isTablet()
+
+/** 広い列の中でも、文の行が長くなりすぎないようにする（PC の大きなウィンドウだけ。スマホとタブレットは変えない） */
+internal fun Modifier.readable(): Modifier = if (!isDesktop) fillMaxWidth() else fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 840.dp).fillMaxWidth()
 
 /** 1列のままの全画面（タスクの詳細・設定・振り分け）を、広い画面では中央に寄せて、行が長くなりすぎないようにする */
 @Composable

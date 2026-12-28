@@ -7,6 +7,9 @@ data class Fix(val lat: Double, val lon: Double, val acc: Double, val at: Long)
 
 /** とどまった場所の記録（要件 4.52）の端末の側。Android の実装は androidApp/location/（Play 開発者サービス） */
 interface LocationPlatform {
+    /** 記録に使える端末か。PC は false（設定に出さない） */
+    val supported: Boolean get() = true
+
     /** 裏で記録するのに要る許可（位置「常に許可」・身体活動）がそろっているか */
     fun allowed(): Boolean
 

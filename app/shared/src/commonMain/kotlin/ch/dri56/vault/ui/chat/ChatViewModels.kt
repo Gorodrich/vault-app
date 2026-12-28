@@ -20,6 +20,8 @@ import ch.dri56.vault.platform.decodeImage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlin.uuid.ExperimentalUuidApi
@@ -101,7 +103,10 @@ class ChatViewModel(
     /** いま常時稼働機に置いている途中のファイル */
     var uploadingFile by mutableStateOf<PickedFile?>(null)
         private set
-    val uploading: Boolean get() = uploadingFile != null
+    /** まだ置き終えていない数（PC では、いくつもまとめてドロップできる） */
+    private var uploadsLeft by mutableStateOf(0)
+    private val uploadLock = Mutex()
+    val uploading: Boolean get() = uploadsLeft > 0
 
     /** 送り直すときに同じ Idempotency-Key を使う（応答だけが届かなかったとき、同じ発言が2回入らないように） */
     private var pending: Pair<Pair<String, String?>, String>? = null
@@ -188,13 +193,18 @@ class ChatViewModel(
 
     /** 添付を常時稼働機に置く（📎・共有から）。置けたら送る前の添付に並べる */
     fun attach(file: PickedFile) {
-        uploadingFile = file
+        uploadsLeft++
+        if (uploadingFile == null) uploadingFile = file
         viewModelScope.launch {
-            when (val r = api.upload(file)) {
-                is ApiResult.Ok -> { attachments.add(Attachment(r.value, file.thumb)); error = null }
-                else -> error = "添付ファイルをアップロードできませんでした: ${failureText(r)}"
+            uploadLock.withLock {
+                uploadingFile = file
+                when (val r = api.upload(file)) {
+                    is ApiResult.Ok -> { attachments.add(Attachment(r.value, file.thumb)); error = null }
+                    else -> error = "添付ファイルをアップロードできませんでした: ${failureText(r)}"
+                }
+                uploadingFile = null
+                uploadsLeft--
             }
-            uploadingFile = null
         }
     }
 

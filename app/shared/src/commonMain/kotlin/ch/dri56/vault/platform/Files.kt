@@ -1,6 +1,7 @@
 package ch.dri56.vault.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 
 /**
@@ -19,6 +20,13 @@ interface FilePicker {
     /** 押したら選ぶ画面を開く関数を返す。選んだら onPicked（やめたら null、読めなければ error） */
     @Composable
     fun rememberLauncher(onPicked: (PickedFile?, String?) -> Unit): () -> Unit
+
+    /** クリップボードにファイルか画像があれば、読んで onPicked に渡し true。文字だけなら false（ふつうの貼り付けに任せる）。PC だけ */
+    fun paste(onPicked: (PickedFile?, String?) -> Unit): Boolean = false
+
+    /** ほかのアプリからファイルを落とせる場所にする（いくつもあれば1つずつ onPicked）。[onHover] は、上に来ている間 true。PC だけ */
+    @Composable
+    fun dropTarget(onHover: (Boolean) -> Unit, onPicked: (PickedFile?, String?) -> Unit): Modifier = Modifier
 }
 
 /** 添付・資料として送れる大きさの上限（API の routers/files.py の MAX_BYTES と同じ） */

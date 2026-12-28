@@ -3,10 +3,12 @@ package ch.dri56.vault.ui.parts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -60,6 +62,8 @@ internal fun rememberListDetailState(): ListDetailState {
     return remember(nav, open) { ListDetailState(nav, open) }
 }
 
+private val LIST_MAX = 480.dp
+
 /**
  * 広い画面では左に一覧・右に詳細、1列では どちらか片方だけを出す。
  * [onCover] は、1列で詳細を出している間 true（下のタブを隠すため）
@@ -78,33 +82,37 @@ internal fun ListDetail(
         onCover(cover)
         onDispose { onCover(false) }
     }
-    Row(Modifier.fillMaxSize()) {
-        if (!cover) Box(Modifier.weight(2f).fillMaxHeight()) { list() }
-        if (wide) VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        if (wide || state.open) {
-            NavHost(
-                navController = state.nav,
-                startDestination = PaneEmptyRoute,
-                modifier = Modifier.weight(3f).fillMaxHeight(),
-                enterTransition = { EnterTransition.None },
-                exitTransition = { ExitTransition.None },
-            ) {
-                composable<PaneEmptyRoute> {
-                    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        if (wide) Text(emptyText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 一覧は広げても読みやすくならないので、大きなウィンドウでは詳細に幅を譲る（Pad 5 では 2:3 のまま）
+        val roomy = wide && maxWidth * 0.4f > LIST_MAX
+        Row(Modifier.fillMaxSize()) {
+            if (!cover) Box((if (roomy) Modifier.width(LIST_MAX) else Modifier.weight(2f)).fillMaxHeight()) { list() }
+            if (wide) VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (wide || state.open) {
+                NavHost(
+                    navController = state.nav,
+                    startDestination = PaneEmptyRoute,
+                    modifier = Modifier.weight(3f).fillMaxHeight(),
+                    enterTransition = { EnterTransition.None },
+                    exitTransition = { ExitTransition.None },
+                ) {
+                    composable<PaneEmptyRoute> {
+                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            if (wide) Text(emptyText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                        }
                     }
+                    details()
                 }
-                details()
-            }
-            val entry by state.nav.currentBackStackEntryAsState()
-            LaunchedEffect(entry) {
-                val e = entry ?: return@LaunchedEffect
-                if (state.pending == null) state.open = !e.destination.hasRoute<PaneEmptyRoute>()
-            }
-            LaunchedEffect(state.pending) {
-                state.pending?.let { route ->
-                    state.nav.navigate(route) { popUpTo<PaneEmptyRoute>() }
-                    state.pending = null
+                val entry by state.nav.currentBackStackEntryAsState()
+                LaunchedEffect(entry) {
+                    val e = entry ?: return@LaunchedEffect
+                    if (state.pending == null) state.open = !e.destination.hasRoute<PaneEmptyRoute>()
+                }
+                LaunchedEffect(state.pending) {
+                    state.pending?.let { route ->
+                        state.nav.navigate(route) { popUpTo<PaneEmptyRoute>() }
+                        state.pending = null
+                    }
                 }
             }
         }

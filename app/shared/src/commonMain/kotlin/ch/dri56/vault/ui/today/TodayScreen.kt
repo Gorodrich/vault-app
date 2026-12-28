@@ -89,10 +89,13 @@ import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.data.sync.OpSender
+import ch.dri56.vault.platform.isDesktop
 import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.LocalRefresh
 import ch.dri56.vault.ui.parts.NoteInputBar
 import ch.dri56.vault.ui.parts.isOverdue
 import ch.dri56.vault.ui.parts.isWideWindow
+import ch.dri56.vault.ui.parts.secondaryClick
 import ch.dri56.vault.ui.parts.shortDate
 import ch.dri56.vault.ui.task.ReasonDialog
 import ch.dri56.vault.ui.theme.AppIcons
@@ -425,14 +428,15 @@ fun TodayScreen(
         val target = ((nowMinute ?: (9 - 4) * 60) - 60).coerceAtLeast(0)
         scroll.scrollTo((target * pxPerMinute).roundToInt())
     }
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(LocalRefresh.current) {
         vm.refresh()
         container.sender.kick()   // 送信待ちがあれば送ってみる
         onPauseOrDispose { }
     }
     val lifecycle = LocalLifecycleOwner.current
     LaunchedEffect(vm, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        // PC では、ほかのウィンドウを使っている間も見えていることがある
+        lifecycle.repeatOnLifecycle(if (isDesktop) Lifecycle.State.STARTED else Lifecycle.State.RESUMED) {
             while (true) {
                 delay(1.minutes)
                 vm.poll()
@@ -692,6 +696,7 @@ private fun PlanRow(
         Column(
             Modifier.weight(1f)
                 .then(if (oneLine) Modifier.fillMaxHeight() else Modifier)
+                .secondaryClick(enabled = !done) { onDone(t) }
                 .combinedClickable(
                     onClick = { onOpenTask(t.id) },
                     onLongClick = { if (!done) onDone(t) },

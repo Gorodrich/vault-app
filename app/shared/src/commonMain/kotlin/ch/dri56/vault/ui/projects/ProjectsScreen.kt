@@ -5,11 +5,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -40,8 +42,10 @@ import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.ProjectSummary
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
+import ch.dri56.vault.platform.ScrollBar
 import ch.dri56.vault.ui.parts.GroupCard
 import ch.dri56.vault.ui.parts.IconText
+import ch.dri56.vault.ui.parts.LocalRefresh
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.parts.daysSince
 import ch.dri56.vault.ui.parts.isDueSoon
@@ -135,14 +139,15 @@ private const val STALE_DAYS = 14
 @Composable
 fun ProjectsScreen(container: AppContainer, onOpenProject: (String) -> Unit, onOpenTask: (String) -> Unit, selected: String? = null) {
     val vm = viewModel { ProjectsViewModel(container.api, container.days) }
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(LocalRefresh.current) {
         vm.refresh()
         onPauseOrDispose { }
     }
     val groups = vm.groups
     val today = vm.today
     PullToRefreshBox(isRefreshing = vm.pulling, onRefresh = vm::pull, modifier = Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)) {
+        val list = rememberLazyListState()
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)) {
             item(key = "title") { Text("プロジェクト", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
             vm.error?.let { e ->
                 item(key = "error") {
@@ -186,6 +191,7 @@ fun ProjectsScreen(container: AppContainer, onOpenProject: (String) -> Unit, onO
                 }
             }
         }
+        ScrollBar(list, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
     }
 }
 

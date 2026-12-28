@@ -43,6 +43,8 @@ import ch.dri56.vault.data.DAY_START_HOUR
 import ch.dri56.vault.data.JST
 import ch.dri56.vault.data.calendar.Block
 import ch.dri56.vault.data.calendar.CalEvent
+import ch.dri56.vault.platform.ScrollBar
+import ch.dri56.vault.ui.parts.secondaryClick
 import ch.dri56.vault.ui.theme.AppIcons
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
@@ -155,58 +157,61 @@ internal fun Timeline(
     val placed = layoutSlots(slots)
     val labelWidth = 44.dp
 
-    Box(modifier.verticalScroll(scroll)) {
-        Box(Modifier.fillMaxWidth().height(HOUR_HEIGHT * 24)) {
-            // 時刻の目盛り
-            for (h in 0 until 24) {
-                val hour = (DAY_START_HOUR + h) % 24
-                Box(Modifier.offset(y = HOUR_HEIGHT * h).fillMaxWidth()) {
-                    HorizontalDivider(Modifier.padding(start = labelWidth), color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        "${hour.toString().padStart(2, '0')}:00",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            BoxWithConstraints(Modifier.padding(start = labelWidth + 4.dp).fillMaxSize()) {
-                val full = maxWidth
-                for (p in placed) {
-                    val w = full / p.lanes
-                    val x = w * p.lane
-                    val s = p.slot
-                    val e = s.event
-                    val b = s.block
-                    if (e != null) {
-                        Box(
-                            Modifier.offset(x = x, y = y(s.start)).width(w - 2.dp).height(y(maxOf(s.end - s.start, SNAP)) - 1.dp)
-                                .clip(BLOCK_SHAPE)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .padding(horizontal = 8.dp),
-                        ) {
-                            Text(e.title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    } else if (b != null) {
-                        BlockView(b, b.taskId?.let { closed[it] }, s.start, s.end, x, w, pxPerMinute, onTapBlock, onLongBlock, onResize, onMove)
+    Box(modifier) {
+        Box(Modifier.verticalScroll(scroll)) {
+            Box(Modifier.fillMaxWidth().height(HOUR_HEIGHT * 24)) {
+                // 時刻の目盛り
+                for (h in 0 until 24) {
+                    val hour = (DAY_START_HOUR + h) % 24
+                    Box(Modifier.offset(y = HOUR_HEIGHT * h).fillMaxWidth()) {
+                        HorizontalDivider(Modifier.padding(start = labelWidth), color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            "${hour.toString().padStart(2, '0')}:00",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-                nowMinute?.let { m ->
-                    val red = MaterialTheme.colorScheme.error
-                    Box(Modifier.offset(y = y(m)).fillMaxWidth().height(2.dp).background(red))
-                    Box(Modifier.offset(x = (-4).dp, y = y(m) - 3.dp).size(8.dp).background(red, CircleShape))
-                }
-                dropAt?.let { m ->
-                    Box(
-                        Modifier.offset(y = y(m)).fillMaxWidth().height(y(maxOf(dropMinutes, SNAP)))
-                            .clip(BLOCK_SHAPE)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                        contentAlignment = Alignment.TopStart,
-                    ) {
-                        Text(" ${hhmm(m)} に配置", style = MaterialTheme.typography.labelMedium)
+                BoxWithConstraints(Modifier.padding(start = labelWidth + 4.dp).fillMaxSize()) {
+                    val full = maxWidth
+                    for (p in placed) {
+                        val w = full / p.lanes
+                        val x = w * p.lane
+                        val s = p.slot
+                        val e = s.event
+                        val b = s.block
+                        if (e != null) {
+                            Box(
+                                Modifier.offset(x = x, y = y(s.start)).width(w - 2.dp).height(y(maxOf(s.end - s.start, SNAP)) - 1.dp)
+                                    .clip(BLOCK_SHAPE)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(horizontal = 8.dp),
+                            ) {
+                                Text(e.title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else if (b != null) {
+                            BlockView(b, b.taskId?.let { closed[it] }, s.start, s.end, x, w, pxPerMinute, onTapBlock, onLongBlock, onResize, onMove)
+                        }
+                    }
+                    nowMinute?.let { m ->
+                        val red = MaterialTheme.colorScheme.error
+                        Box(Modifier.offset(y = y(m)).fillMaxWidth().height(2.dp).background(red))
+                        Box(Modifier.offset(x = (-4).dp, y = y(m) - 3.dp).size(8.dp).background(red, CircleShape))
+                    }
+                    dropAt?.let { m ->
+                        Box(
+                            Modifier.offset(y = y(m)).fillMaxWidth().height(y(maxOf(dropMinutes, SNAP)))
+                                .clip(BLOCK_SHAPE)
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            contentAlignment = Alignment.TopStart,
+                        ) {
+                            Text(" ${hhmm(m)} に配置", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
         }
+        ScrollBar(scroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
     }
 }
 
@@ -272,6 +277,7 @@ private fun BlockView(
         }
         Column(
             Modifier.weight(1f).fillMaxHeight()
+                .secondaryClick(enabled = !done) { onLong(b) }
                 .combinedClickable(
                     onClick = { onTap(b) },
                     onLongClick = { if (!done) onLong(b) },

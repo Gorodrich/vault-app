@@ -14,6 +14,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,7 @@ import ch.dri56.vault.ui.chat.ChatScreen
 import ch.dri56.vault.ui.diary.DiaryScreen
 import ch.dri56.vault.ui.parts.CenteredWhenWide
 import ch.dri56.vault.ui.parts.ListDetail
+import ch.dri56.vault.ui.parts.LocalRefresh
 import ch.dri56.vault.ui.parts.isTabletWindow
 import ch.dri56.vault.ui.parts.isWideWindow
 import ch.dri56.vault.ui.parts.rememberListDetailState
@@ -49,6 +51,8 @@ import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.VaultTheme
 import ch.dri56.vault.ui.today.TodayScreen
 import ch.dri56.vault.ui.triage.TriageScreen
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
 
 // 下のタブ4つ（要件 2「大枠」）。行き先は型つき（Navigation 2.x）
@@ -75,14 +79,18 @@ private val tabs = listOf(
     Tab("相談", AppIcons.Chat, ChatRoute),
 )
 
+/** 外（PC のショートカットキーなど）からの操作。はじめの4つは tabs と同じ順 */
+enum class AppCommand { Today, Projects, Diary, Chat, Settings, Refresh, ConsultShared }
+
 /** 全画面で出すもの（朝の振り分け・設定・詳細）。タブを隠す */
 private fun NavDestination?.isFullScreen(): Boolean =
     listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class, ChatThreadRoute::class).any { this?.hasRoute(it) == true }
 
 /** [fromShare] なら、共有で受け取ったものを入れた新しい相談から始める（戻ると [onExit] で閉じ、共有した元のアプリに戻る） */
 @Composable
-fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit = {}) {
-    VaultTheme {
+fun App(container: AppContainer, fromShare: Boolean = false, commands: Flow<AppCommand> = emptyFlow(), onExit: () -> Unit = {}) {
+    var refresh by remember { mutableStateOf(0) }
+    VaultTheme { CompositionLocalProvider(LocalRefresh provides refresh) {
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val current = backStackEntry?.destination
@@ -97,6 +105,18 @@ fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit 
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
             restoreState = true
+        }
+        LaunchedEffect(commands) {
+            commands.collect { c ->
+                val at = navController.currentDestination
+                when (c) {
+                    AppCommand.Refresh -> refresh++
+                    AppCommand.Settings -> if (at?.hasRoute(SettingsRoute::class) != true) navController.navigate(SettingsRoute)
+                    AppCommand.ConsultShared -> navController.navigate(ChatThreadRoute(fromShare = true))
+                    // 振り分けや詳細の途中では、押し間違いで抜けないようにする
+                    else -> if (!at.isFullScreen()) openTab(tabs[c.ordinal])
+                }
+            }
         }
         // 夜の締めの声かけの予約を設定に合わせる（再起動・更新の後も、開けば入る）
         LaunchedEffect(Unit) { container.reminder.syncNight() }
@@ -306,5 +326,5 @@ fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit 
                 }
             }
         }
-    }
+    } }
 }

@@ -2,6 +2,9 @@ package ch.dri56.vault.platform
 
 /** プッシュ通知（要件 4.51）の端末の側。Android の実装は androidApp/push/（FCM） */
 interface PushPlatform {
+    /** プッシュ通知を使う端末か。PC は false で、代わりに見に行く（data/notify/Poller） */
+    val used: Boolean get() = true
+
     /** この版に FCM の設定（google-services.json）が入っているか */
     val available: Boolean
 

@@ -1,6 +1,7 @@
 package ch.dri56.vault.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,8 +73,11 @@ import ch.dri56.vault.data.notify.PushRegistrar
 import ch.dri56.vault.data.notify.parseHm
 import ch.dri56.vault.data.settings.DEFAULT_NIGHT_TIME
 import ch.dri56.vault.data.settings.SettingsRepository
+import ch.dri56.vault.platform.ScrollBar
+import ch.dri56.vault.platform.isDesktop
 import ch.dri56.vault.ui.parts.BackTopBar
 import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.LocalRefresh
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.projects.FoldRow
 import ch.dri56.vault.ui.projects.InsetDivider
@@ -468,6 +473,10 @@ private fun NotifySettings(container: AppContainer) {
     val wanted = on || vm.nightOn
     SectionTitle("通知", instant = true)
     GroupCard {
+        if (isDesktop) {
+            CardPart { Muted("アプリを起動している間（最小化中も含みます）に通知します。終了すると届きません。") }
+            InsetDivider()
+        }
         if (wanted && !allowed) NoticeBand(
             Notice("通知が許可されていません（端末の設定で許可してください）", ok = false),
             Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
@@ -717,22 +726,53 @@ private fun ConnectionFields(vm: ConnectionViewModel) {
     }
 }
 
+private val SHORTCUTS = listOf(
+    "Ctrl+1 〜 4" to "タブの切り替え",
+    "Ctrl+," to "設定",
+    "F5 / Ctrl+R" to "再読み込み",
+    "Esc" to "戻る",
+    "Ctrl+Enter" to "一言・相談の送信",
+    "右クリック" to "済みにする・一言の編集",
+    "ドロップ / Ctrl+V" to "相談にファイルや画像を添付",
+)
+
+/** PC の操作の一覧（要件 4.58） */
+@Composable
+private fun ShortcutList() {
+    SectionTitle("キーボードとマウス")
+    GroupCard {
+        CardPart {
+            SHORTCUTS.forEach { (key, what) ->
+                Row {
+                    Text(key, style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(160.dp))
+                    Text(what, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
 /** 設定（要件 2「設定」・4.43）: 接続・期限、Google カレンダー、通知の3枚のカード */
 @Composable
 fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val vm = viewModel { ConnectionViewModel(container.settings, container.api, container.expiry, container.push) }
-    LifecycleResumeEffect(Unit) {
+    LifecycleResumeEffect(LocalRefresh.current) {
         vm.check()
         onPauseOrDispose { }
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         BackTopBar("設定", onBack)
         if (!vm.loaded) return@Column
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            ConnectionCard(vm)
-            CalendarSettings(container)
-            NotifySettings(container)
-            StaySettings(container)
+        val scroll = rememberScrollState()
+        Box {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+                ConnectionCard(vm)
+                CalendarSettings(container)
+                NotifySettings(container)
+                if (container.location.supported) StaySettings(container)
+                if (isDesktop) ShortcutList()
+            }
+            ScrollBar(scroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
     }
 }
