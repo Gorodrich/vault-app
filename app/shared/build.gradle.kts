@@ -37,6 +37,7 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
             implementation(libs.compose.material3)
+            implementation(libs.compose.material3.adaptive)
             implementation(libs.markdownRenderer)
             implementation(libs.markdownRenderer.m3)
             implementation(libs.compose.uiToolingPreview)

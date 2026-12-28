@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -91,6 +92,7 @@ import ch.dri56.vault.data.sync.OpSender
 import ch.dri56.vault.ui.parts.GroupCard
 import ch.dri56.vault.ui.parts.NoteInputBar
 import ch.dri56.vault.ui.parts.isOverdue
+import ch.dri56.vault.ui.parts.isWideWindow
 import ch.dri56.vault.ui.parts.shortDate
 import ch.dri56.vault.ui.task.ReasonDialog
 import ch.dri56.vault.ui.theme.AppIcons
@@ -437,8 +439,9 @@ fun TodayScreen(
             }
         }
     }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { rootCoords = it }) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    val canPlace = vm.blocks is CalResult.Ok
+    val showTimeline = canPlace || vm.events is CalResult.Ok
+    val header: @Composable ColumnScope.() -> Unit = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(dayTitle(vm.day), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
@@ -450,13 +453,13 @@ fun TodayScreen(
             // 夜の締めがまだなら、押し間違いで日が切り替わらないように確かめる
             onWake = { nightDone -> if (nightDone) vm.wake(onOpenTriage) else wakeAsk = true },
         )
-        val canPlace = vm.blocks is CalResult.Ok
-        val showTimeline = canPlace || vm.events is CalResult.Ok
-        // 「今日やる」の帯（まだ時間に置いていないもの）。タイムラインがあれば2件分の高さに抑える
+    }
+    val band: @Composable ColumnScope.(compact: Boolean) -> Unit = { compact ->
+        // 「今日やる」の帯（まだ時間に置いていないもの）。compact なら2件分の高さに抑える
         (vm.summary as? SummaryState.Loaded)?.let {
-            Box(if (showTimeline) Modifier.fillMaxWidth() else Modifier.weight(1f).fillMaxWidth()) {
+            Box(if (compact) Modifier.fillMaxWidth() else Modifier.weight(1f).fillMaxWidth()) {
                 PlanBand(
-                    it.summary, vm.band(it.summary), vm.closed(), vm.day, compact = showTimeline, onOpenTask, { t -> doneAsk = t },
+                    it.summary, vm.band(it.summary), vm.closed(), vm.day, compact = compact, onOpenTask, { t -> doneAsk = t },
                     drag = if (!canPlace) null else BandDrag(
                         start = { t, pos -> dragTask = t; dragPos = pos },
                         move = { d -> dragPos += d },
@@ -471,49 +474,74 @@ fun TodayScreen(
                 )
             }
         }
-        if (showTimeline) {
-            if (!canPlace && vm.blocks == CalResult.NotConnected) {
-                Text("設定で専用カレンダーを作成すると、「今日やる」のタスクをタイムラインに配置できます", style = MaterialTheme.typography.labelSmall)
-            }
-            val evs = (vm.events as? CalResult.Ok)?.value.orEmpty()
-            val allDay = evs.filter { it.allDay || it.fromBefore }
-            if (allDay.isNotEmpty()) {
-                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(AppIcons.CalendarToday, contentDescription = "終日の予定", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                    Text(
-                        allDay.joinToString("・") { it.title },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-            }
-            (vm.blocks as? CalResult.Failed)?.let { Text("作業ブロックを取得できませんでした: ${it.message}", style = MaterialTheme.typography.bodySmall) }
-            HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            Timeline(
-                day = vm.day,
-                events = evs.filter { !it.allDay && !it.fromBefore },
-                blocks = (vm.blocks as? CalResult.Ok)?.value.orEmpty(),
-                closed = vm.closed(),
-                nowMinute = nowMinute,
-                dropMinutes = dragTask?.let(::blockMinutes) ?: DEFAULT_BLOCK_MINUTES,
-                dropAt = if (dragTask != null) dropMinute() else null,
-                scroll = scroll,
-                onTapBlock = { b -> b.taskId?.let(onOpenTask) },
-                onLongBlock = { b -> vm.taskOf(b)?.let { doneAsk = it } ?: b.taskId?.let(onOpenTask) },
-                onResize = vm::resize,
-                onMove = vm::move,
-                modifier = Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { timelineCoords = it },
-            )
-        } else if (vm.summary !is SummaryState.Loaded) {
-            Spacer(Modifier.weight(1f))
+    }
+    val timeline: @Composable ColumnScope.() -> Unit = {
+        if (!canPlace && vm.blocks == CalResult.NotConnected) {
+            Text("設定で専用カレンダーを作成すると、「今日やる」のタスクをタイムラインに配置できます", style = MaterialTheme.typography.labelSmall)
         }
+        val evs = (vm.events as? CalResult.Ok)?.value.orEmpty()
+        val allDay = evs.filter { it.allDay || it.fromBefore }
+        if (allDay.isNotEmpty()) {
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(AppIcons.CalendarToday, contentDescription = "終日の予定", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                Text(
+                    allDay.joinToString("・") { it.title },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
+        }
+        (vm.blocks as? CalResult.Failed)?.let { Text("作業ブロックを取得できませんでした: ${it.message}", style = MaterialTheme.typography.bodySmall) }
+        HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        Timeline(
+            day = vm.day,
+            events = evs.filter { !it.allDay && !it.fromBefore },
+            blocks = (vm.blocks as? CalResult.Ok)?.value.orEmpty(),
+            closed = vm.closed(),
+            nowMinute = nowMinute,
+            dropMinutes = dragTask?.let(::blockMinutes) ?: DEFAULT_BLOCK_MINUTES,
+            dropAt = if (dragTask != null) dropMinute() else null,
+            scroll = scroll,
+            onTapBlock = { b -> b.taskId?.let(onOpenTask) },
+            onLongBlock = { b -> vm.taskOf(b)?.let { doneAsk = it } ?: b.taskId?.let(onOpenTask) },
+            onResize = vm::resize,
+            onMove = vm::move,
+            modifier = Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { timelineCoords = it },
+        )
+    }
+    val noteBar: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().imePadding().padding(top = 8.dp)) {
             vm.noteMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)) }
             NoteInputBar(vm.note, vm::sendNote)
         }
+    }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { rootCoords = it }) {
+    // 広い画面（要件 4.57）: 左に状況・「今日やる」・一言、右にタイムラインを高さいっぱい
+    if (isWideWindow()) Row(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.weight(2f).fillMaxHeight()) {
+            header()
+            if (vm.summary is SummaryState.Loaded) band(false) else Spacer(Modifier.weight(1f))
+            noteBar()
+        }
+        Column(Modifier.weight(3f).fillMaxHeight()) {
+            if (showTimeline) timeline()
+            // 読んでいる途中（null）は何も出さない
+            else if (vm.events != null) Text(
+                "予定を表示できません。設定で Google カレンダーの接続を確認してください",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 16.dp),
+            )
+        }
+    } else Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        header()
+        band(showTimeline)
+        if (showTimeline) timeline()
+        else if (vm.summary !is SummaryState.Loaded) Spacer(Modifier.weight(1f))
+        noteBar()
     }
     // 引っ張っている間、指の下にタスク名を出す
     dragTask?.let { t ->
