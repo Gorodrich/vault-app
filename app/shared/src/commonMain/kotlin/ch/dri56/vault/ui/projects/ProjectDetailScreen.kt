@@ -97,9 +97,9 @@ internal fun orderedMilestones(list: List<Milestone>): Pair<List<Milestone>, Int
 internal fun milestoneNote(m: Milestone): String? =
     m.state.trim().takeIf { s -> s.replace(m.date, "").filter { it !in "（）() " } !in listOf("", "済", "未") }
 
-/** プロジェクトの詳細（要件 2: 概要、現状、次の一手、最後に動いた日、マイルストーン、関連タスク） */
+/** プロジェクトの詳細（要件 2: 概要、現状、次の一手、最後に動いた日、マイルストーン、関連タスク）。[onBack] が null なら、一覧の隣に出している */
 @Composable
-fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (String) -> Unit, onBack: () -> Unit) {
+fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (String) -> Unit, onBack: (() -> Unit)?) {
     val vm = viewModel(key = "project-$name") { ProjectDetailViewModel(container.api, name) }
     // タスクの詳細で済ませて戻ったときにも新しくする
     LifecycleResumeEffect(Unit) {
@@ -113,10 +113,13 @@ fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (Stri
     // 名前が上に隠れたら、上の段に出す
     val titleHidden by remember { derivedStateOf { scroll.value > 0 && scroll.value >= titleBottom.intValue } }
     Column(Modifier.fillMaxSize()) {
-        BackTopBar(if (titleHidden) name else "", onBack)
-        HorizontalDivider(color = if (titleHidden) MaterialTheme.colorScheme.outlineVariant else Color.Transparent)
+        // 一覧の隣では、どれを開いているかは左の塗りで分かるので、上の段を出さない
+        if (onBack != null) {
+            BackTopBar(if (titleHidden) name else "", onBack)
+            HorizontalDivider(color = if (titleHidden) MaterialTheme.colorScheme.outlineVariant else Color.Transparent)
+        }
         Column(
-            Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 24.dp),
+            Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).padding(top = if (onBack != null) 4.dp else 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(

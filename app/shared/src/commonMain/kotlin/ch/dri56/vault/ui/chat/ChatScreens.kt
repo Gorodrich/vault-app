@@ -79,16 +79,21 @@ import ch.dri56.vault.data.JST
 import ch.dri56.vault.platform.textClip
 import ch.dri56.vault.ui.MarkdownText
 import ch.dri56.vault.ui.share.sizeLabel
+import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.ui.parts.BackTopBar
+import ch.dri56.vault.ui.parts.isTabletWindow
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.added
 import kotlin.time.Clock
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toLocalDateTime
 
-/** チャット（1つの会話）。chatId が null なら新しい会話（taskId があればタスクから始めた相談、draft は入力欄に入れておく文） */
+/**
+ * チャット（1つの会話）。[onBack] が null なら、一覧の隣に出している。[onChat] は、開いている会話とその状態が変わるたびに呼ぶ。
+ * chatId が null なら新しい会話（taskId があればタスクから始めた相談、draft は入力欄に入れておく文）
+ */
 @Composable
-fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromShare: Boolean, draft: String?, onBack: () -> Unit) {
+fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromShare: Boolean, draft: String?, onBack: (() -> Unit)?, onChat: (String?, ChatView?) -> Unit = { _, _ -> }) {
     val vm = viewModel {
         // 共有から来たときは、受け取ったものをここで引き取る（共有の受け口には残さない）
         val share = if (fromShare) container.pendingShare.value.also { container.pendingShare.value = null } else null
@@ -103,6 +108,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
     }
     // 返事の通知のために、いま開いている会話を知らせる（要件 4.51）
     val openId = vm.chat?.id ?: chatId
+    LaunchedEffect(openId, vm.chat) { onChat(openId, vm.chat) }
     DisposableEffect(openId) {
         container.push.setOpen(openId, true)
         onDispose { container.push.setOpen(openId, false) }
@@ -247,7 +253,7 @@ private fun NewChatGuide(container: AppContainer, vm: ChatViewModel, routeTask: 
 
 /** 上の段: 戻る・題・⋮（たまに使う操作はここに入れ、題の幅を空ける） */
 @Composable
-private fun ChatTopBar(title: String, onBack: () -> Unit, menu: Boolean, canContinueInClaude: Boolean, onContinueInClaude: () -> Unit) {
+private fun ChatTopBar(title: String, onBack: (() -> Unit)?, menu: Boolean, canContinueInClaude: Boolean, onContinueInClaude: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     BackTopBar(title, onBack) {
         if (menu) Box {
@@ -445,7 +451,7 @@ private fun ChatItemView(item: ChatItem, thumbs: Thumbs, divided: Boolean = fals
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp),
-                modifier = Modifier.widthIn(max = 320.dp),
+                modifier = Modifier.widthIn(max = if (isTabletWindow()) 480.dp else 320.dp),
             ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (item.text.isNotEmpty()) SelectionContainer { Text(item.text) }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -99,6 +100,7 @@ import ch.dri56.vault.ui.MarkdownText
 import ch.dri56.vault.ui.noteBody
 import ch.dri56.vault.ui.parts.Choice
 import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.isWideWindow
 import ch.dri56.vault.ui.parts.NoteInputBar
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.theme.AppIcons
@@ -302,10 +304,14 @@ fun DiaryScreen(container: AppContainer, onOpenTask: (String) -> Unit) {
                 LaunchedEffect(day) { vm.ensure(day) }
                 DiaryPage(vm, day, day == today, vm.states[day] ?: DiaryState.Loading, onOpenTask)
             }
-            Column(Modifier.fillMaxWidth().imePadding()) {
-                vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, top = 8.dp)) }
-                // 一言は今日の日付のときだけ。今日タブのものと同じく「## 手動」欄に HH:MM 本文 で足す
-                if (shown == today) NoteInputBar(vm.note, vm::sendNote, Modifier.padding(top = 8.dp))
+            // 広い画面では、一言は足した先が見える右の列の下に置く
+            Row(Modifier.fillMaxWidth().imePadding(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                if (isWideWindow()) Spacer(Modifier.weight(2f))
+                Column(Modifier.weight(3f)) {
+                    vm.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, top = 8.dp)) }
+                    // 一言は今日の日付のときだけ。今日タブのものと同じく「## 手動」欄に HH:MM 本文 で足す
+                    if (shown == today) NoteInputBar(vm.note, vm::sendNote, Modifier.padding(top = 8.dp))
+                }
             }
         }
 
@@ -356,7 +362,9 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d
     var editing by remember(day) { mutableStateOf<DiaryNote?>(null) }
     var naming by remember(day) { mutableStateOf<StayView?>(null) }
     // 今日のまだ入れていない値があるときだけ開いて出す。入れている途中で勝手に畳まないよう、決めるのは開いたときの1回
-    var habitsOpen by remember(day) { mutableStateOf(isToday && !habitsEntered(d.habits)) }
+    // 広い画面では場所があるので、いつも開いて出す
+    val wide = isWideWindow()
+    var habitsOpen by remember(day, wide) { mutableStateOf(wide || isToday && !habitsEntered(d.habits)) }
     val dayEvents = vm.events[day].orEmpty()
     val items = remember(d, dayEvents) { buildTimeline(d, dayEvents) }
     // 新しいものから見るので、一番下から開く（大きすぎる番号は最後の行に収まる）
@@ -371,43 +379,54 @@ private fun DiaryContent(vm: DiaryViewModel, day: LocalDate, isToday: Boolean, d
             if (atEnd && count > 0) list.scrollToItem(count - 1, END_OFFSET)
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // テンプレートの説明のコメントだけの欄は、まだ書かれていないのと同じ
+    val diary = noteBody(d.diary)
+    // 時刻順の列。1列のときは、上に AI の日記も一緒に流す
+    val records: @Composable (Modifier) -> Unit = { modifier ->
+        LazyColumn(modifier, state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (!wide && diary.isNotEmpty()) item { AiDiaryCard(d.summary, diary) }
+            vm.calendarNote[day]?.let { note -> item { Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp)) } }
+            item { Spacer(Modifier.height(12.dp)) }
+            if (items.isEmpty()) item {
+                Text(if (d.exists) "まだ記録がありません" else "この日の日次ノートはありません", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            itemsIndexed(items) { i, item ->
+                val first = i == 0
+                val last = i == items.lastIndex
+                when (item) {
+                    is DiaryItem.Note -> NoteRow(item.note, first, last, onLongClick = { editing = item.note })
+                    is DiaryItem.Auto -> AutoRow(item, first, last, onOpenTask, onNameStay = { naming = it })
+                }
+            }
+        }
+    }
+    // 広い画面（要件 4.57）: 左に習慣の値と AI の日記、右に時刻順の記録
+    if (wide) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.weight(2f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp)) {
+            HabitsCard(vm, day, d.habits, isToday, habitsOpen, onToggle = { habitsOpen = !habitsOpen })
+            if (diary.isNotEmpty()) AiDiaryCard(d.summary, diary, whole = true)
+        }
+        records(Modifier.weight(3f).fillMaxHeight())
+    } else BoxWithConstraints(Modifier.fillMaxSize()) {
         // 習慣の値は上に固定する。開いたまま画面が狭くなっても（キーボード・大きな字）、下の列が隠れきらないようにする
         val habitsMax = maxHeight * 0.7f
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.padding(vertical = 8.dp).heightIn(max = habitsMax).verticalScroll(rememberScrollState())) {
                 HabitsCard(vm, day, d.habits, isToday, habitsOpen, onToggle = { habitsOpen = !habitsOpen })
             }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
-                // テンプレートの説明のコメントだけの欄は、まだ書かれていないのと同じ
-                val diary = noteBody(d.diary)
-                if (diary.isNotEmpty()) item { AiDiaryCard(d.summary, diary) }
-                vm.calendarNote[day]?.let { note -> item { Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp)) } }
-                item { Spacer(Modifier.height(12.dp)) }
-                if (items.isEmpty()) item {
-                    Text(if (d.exists) "まだ記録がありません" else "この日の日次ノートはありません", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                itemsIndexed(items) { i, item ->
-                    val first = i == 0
-                    val last = i == items.lastIndex
-                    when (item) {
-                        is DiaryItem.Note -> NoteRow(item.note, first, last, onLongClick = { editing = item.note })
-                        is DiaryItem.Auto -> AutoRow(item, first, last, onOpenTask, onNameStay = { naming = it })
-                    }
-                }
-            }
+            records(Modifier.weight(1f).fillMaxWidth())
         }
     }
     editing?.let { n -> NoteEditDialog(vm, day, n, onDismiss = { editing = null }) }
     naming?.let { s -> StayNameDialog(s, stayNames(s, dayEvents, Clock.System.now().toLocalDateTime(TimeZone.of("Asia/Tokyo"))), onOk = { vm.renameStay(day, s, it); naming = null }, onDismiss = { naming = null }) }
 }
 
-/** AI の日記（diary スキルが書いた「## 日記」欄）。読むだけ。長ければ途中まで見せて、押すと全部開く */
+/** AI の日記（diary スキルが書いた「## 日記」欄）。読むだけ。長ければ途中まで見せて、押すと全部開く。[whole] なら初めから全部 */
 @Composable
-private fun AiDiaryCard(summary: String, diary: String) {
-    var open by remember { mutableStateOf(false) }
+private fun AiDiaryCard(summary: String, diary: String, whole: Boolean = false) {
+    var open by remember { mutableStateOf(whole) }
     val scroll = rememberScrollState()
-    val long = open || scroll.maxValue in 1 until Int.MAX_VALUE
+    val long = !whole && (open || scroll.maxValue in 1 until Int.MAX_VALUE)
     GroupCard(Modifier.padding(top = 12.dp)) {
         Row(
             Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 16.dp, vertical = 8.dp),

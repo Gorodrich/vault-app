@@ -16,10 +16,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -27,11 +32,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.ui.chat.ChatListScreen
 import ch.dri56.vault.ui.chat.ChatScreen
 import ch.dri56.vault.ui.diary.DiaryScreen
 import ch.dri56.vault.ui.parts.CenteredWhenWide
+import ch.dri56.vault.ui.parts.ListDetail
+import ch.dri56.vault.ui.parts.isTabletWindow
 import ch.dri56.vault.ui.parts.isWideWindow
+import ch.dri56.vault.ui.parts.rememberListDetailState
 import ch.dri56.vault.ui.projects.ProjectDetailScreen
 import ch.dri56.vault.ui.projects.ProjectsScreen
 import ch.dri56.vault.ui.settings.ConnectionSettingsScreen
@@ -66,6 +75,10 @@ private val tabs = listOf(
     Tab("相談", AppIcons.Chat, ChatRoute),
 )
 
+/** 全画面で出すもの（朝の振り分け・設定・詳細）。タブを隠す */
+private fun NavDestination?.isFullScreen(): Boolean =
+    listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class, ChatThreadRoute::class).any { this?.hasRoute(it) == true }
+
 /** [fromShare] なら、共有で受け取ったものを入れた新しい相談から始める（戻ると [onExit] で閉じ、共有した元のアプリに戻る） */
 @Composable
 fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit = {}) {
@@ -73,6 +86,18 @@ fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit 
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val current = backStackEntry?.destination
+        // 広い画面（Pad 5 の横）では、タブを下でなく左端に出して、高さを中身に譲る（要件 4.57）
+        val wide = isWideWindow()
+        val tablet by rememberUpdatedState(isTabletWindow())
+        // 1列で、タブの中の詳細が一覧に代わって出ている間
+        var covered by remember { mutableStateOf(false) }
+        // 相談タブの詳細に出したい会話（通知から）
+        var chatToShow by remember { mutableStateOf<String?>(null) }
+        fun openTab(tab: Tab) = navController.navigate(tab.route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
         // 夜の締めの声かけの予約を設定に合わせる（再起動・更新の後も、開けば入る）
         LaunchedEffect(Unit) { container.reminder.syncNight() }
         // 期限が近いことの通知も同じ（つながらなくても、前に読めた期限で入れる）
@@ -88,7 +113,16 @@ fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit 
             container.pendingOpenChat.collect { id ->
                 if (id != null) {
                     container.pendingOpenChat.value = null
-                    if (container.push.openChat != id) navController.navigate(ChatThreadRoute(id = id))
+                    val at = navController.currentDestination
+                    when {
+                        container.push.openChat == id -> Unit
+                        // タブを見ているときは相談タブの中に出す。全画面の途中なら、戻れるように上に重ねる
+                        tablet && !at.isFullScreen() -> {
+                            chatToShow = id
+                            if (at?.hasRoute(ChatRoute::class) != true) openTab(tabs.first { it.route == ChatRoute })
+                        }
+                        else -> navController.navigate(ChatThreadRoute(id = id))
+                    }
                 }
             }
         }
@@ -110,14 +144,7 @@ fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit 
             }
         }
         // 全画面の流れ（朝の振り分け）・設定・詳細の画面では、下のタブを隠す
-        val fullScreen = listOf(TriageRoute::class, SettingsRoute::class, TaskRoute::class, ProjectRoute::class, ChatThreadRoute::class).any { current?.hasRoute(it) == true }
-        // 広い画面（Pad 5 の横）では、タブを下でなく左端に出して、高さを中身に譲る（要件 4.57）
-        val wide = isWideWindow()
-        fun openTab(tab: Tab) = navController.navigate(tab.route) {
-            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
+        val fullScreen = current.isFullScreen() || covered
         Scaffold(
             bottomBar = {
                 if (!fullScreen && !wide) NavigationBar {
@@ -192,35 +219,89 @@ fun App(container: AppContainer, fromShare: Boolean = false, onExit: () -> Unit 
                         }
                     }
                     composable<ProjectsRoute> {
-                        ProjectsScreen(
-                            container,
-                            onOpenProject = { navController.navigate(ProjectRoute(it)) },
-                            onOpenTask = { navController.navigate(TaskRoute(it)) },
-                        )
+                        val pane = rememberListDetailState()
+                        val shown by pane.nav.currentBackStackEntryAsState()
+                        val selected = shown?.takeIf { it.destination.hasRoute<ProjectRoute>() }?.toRoute<ProjectRoute>()?.name
+                        ListDetail(
+                            pane,
+                            emptyText = "プロジェクトを選ぶと、ここに詳細が表示されます",
+                            onCover = { covered = it },
+                            list = {
+                                ProjectsScreen(
+                                    container,
+                                    onOpenProject = {
+                                        if (!tablet) navController.navigate(ProjectRoute(it)) else if (it != selected) pane.show(ProjectRoute(it))
+                                    },
+                                    onOpenTask = { navController.navigate(TaskRoute(it)) },
+                                    selected = selected,
+                                )
+                            },
+                        ) {
+                            composable<ProjectRoute> { entry ->
+                                ProjectDetailScreen(
+                                    container,
+                                    entry.toRoute<ProjectRoute>().name,
+                                    onOpenTask = { navController.navigate(TaskRoute(it)) },
+                                    onBack = if (isWideWindow()) null else pane::close,
+                                )
+                            }
+                        }
                     }
                     composable<ProjectRoute> { entry ->
-                        ProjectDetailScreen(
-                            container,
-                            entry.toRoute<ProjectRoute>().name,
-                            onOpenTask = { navController.navigate(TaskRoute(it)) },
-                            onBack = { navController.popBackStack() },
-                        )
+                        CenteredWhenWide {
+                            ProjectDetailScreen(
+                                container,
+                                entry.toRoute<ProjectRoute>().name,
+                                onOpenTask = { navController.navigate(TaskRoute(it)) },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
                     }
                     composable<DiaryRoute> {
                         DiaryScreen(container, onOpenTask = { navController.navigate(TaskRoute(it)) })
                     }
                     composable<ChatRoute> {
-                        ChatListScreen(
-                            container,
-                            onOpenChat = { navController.navigate(ChatThreadRoute(id = it)) },
-                            onNewChat = { taskId, draft -> navController.navigate(ChatThreadRoute(taskId = taskId, draft = draft)) },
-                        )
+                        val pane = rememberListDetailState()
+                        // 右に出している会話。新しい相談は、送って会話ができてから番号が決まる
+                        var openId by remember { mutableStateOf<String?>(null) }
+                        var openChat by remember { mutableStateOf<ChatView?>(null) }
+                        LaunchedEffect(pane.open) { if (!pane.open) { openId = null; openChat = null } }
+                        fun open(route: ChatThreadRoute) = if (tablet) pane.show(route) else navController.navigate(route)
+                        LaunchedEffect(chatToShow) {
+                            chatToShow?.let { open(ChatThreadRoute(id = it)) }
+                            chatToShow = null
+                        }
+                        ListDetail(
+                            pane,
+                            emptyText = "会話を選ぶと、ここに表示されます",
+                            onCover = { covered = it },
+                            list = {
+                                ChatListScreen(
+                                    container,
+                                    onOpenChat = { if (it != openId) open(ChatThreadRoute(id = it)) },
+                                    onNewChat = { taskId, draft -> open(ChatThreadRoute(taskId = taskId, draft = draft)) },
+                                    selected = openId,
+                                    shown = openChat,
+                                )
+                            },
+                        ) {
+                            composable<ChatThreadRoute> { entry ->
+                                val route = entry.toRoute<ChatThreadRoute>()
+                                ChatScreen(
+                                    container, route.id, route.taskId, route.fromShare, route.draft,
+                                    onBack = if (isWideWindow()) null else pane::close,
+                                    onChat = { id, chat -> openId = id; openChat = chat },
+                                )
+                            }
+                        }
                     }
                     composable<ChatThreadRoute> { entry ->
                         val route = entry.toRoute<ChatThreadRoute>()
-                        ChatScreen(container, route.id, route.taskId, route.fromShare, route.draft, onBack = {
-                            if (navController.previousBackStackEntry == null) onExit() else navController.popBackStack()
-                        })
+                        CenteredWhenWide {
+                            ChatScreen(container, route.id, route.taskId, route.fromShare, route.draft, onBack = {
+                                if (navController.previousBackStackEntry == null) onExit() else navController.popBackStack()
+                            })
+                        }
                     }
                 }
             }

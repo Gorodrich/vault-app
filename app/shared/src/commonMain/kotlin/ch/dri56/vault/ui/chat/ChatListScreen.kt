@@ -52,6 +52,7 @@ import ch.dri56.vault.data.api.ChatsResponse
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.selectedFill
 import ch.dri56.vault.ui.parts.IconText
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.projects.InsetDivider
@@ -131,20 +132,23 @@ class ChatListViewModel(private val api: VaultApi, private val days: DayClock) :
 
 /**
  * 相談タブ: 会話の一覧。日のまとまりごとに1枚のカード。
- * [onNewChat] はタスクの番号と、入力欄に入れておく文を渡す（どちらもなければ空の相談）
+ * [onNewChat] はタスクの番号と、入力欄に入れておく文を渡す（どちらもなければ空の相談）。
+ * [selected] は隣に出している会話。その状態（[shown]）が変わったら、一覧も読み直す
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewChat: (taskId: String?, draft: String?) -> Unit) {
+fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewChat: (taskId: String?, draft: String?) -> Unit, selected: String? = null, shown: ChatView? = null) {
     val vm = viewModel { ChatListViewModel(container.api, container.days) }
     LifecycleResumeEffect(Unit) {
         vm.refresh()
         val watching = vm.watch()
         onPauseOrDispose { watching.cancel() }
     }
+    // 隣の会話を始めた・送った・返事が終わった
+    LaunchedEffect(shown?.id, shown?.status, shown?.running, shown?.remoteUrl) { if (shown != null) vm.refresh() }
     val chats = vm.chats
-    val shown = remember(chats, vm.filter, vm.query) { filterChats(chats.orEmpty(), vm.filter, vm.query) }
-    val sections = remember(shown, vm.today) { chatSections(shown, vm.today) }
+    val lines = remember(chats, vm.filter, vm.query) { filterChats(chats.orEmpty(), vm.filter, vm.query) }
+    val sections = remember(lines, vm.today) { chatSections(lines, vm.today) }
     val narrowed = vm.filter != ChatFilter.All || vm.query.isNotBlank()
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -193,7 +197,7 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
                                 s.lines.forEachIndexed { i, l ->
                                     // 作成中の行は、下の動く棒が区切りになる
                                     if (i > 0 && !s.lines[i - 1].chat.running) InsetDivider()
-                                    ChatRow(l, onClick = { onOpenChat(l.chat.id) })
+                                    ChatRow(l, l.chat.id == selected, onClick = { onOpenChat(l.chat.id) })
                                 }
                             }
                         }
@@ -281,10 +285,10 @@ private fun PlanStrip(tasks: List<TaskView>, today: LocalDate, onClick: (TaskVie
 }
 
 @Composable
-private fun ChatRow(l: ChatLine, onClick: () -> Unit) {
+private fun ChatRow(l: ChatLine, selected: Boolean, onClick: () -> Unit) {
     val c = l.chat
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    Column(Modifier.fillMaxWidth().selectedFill(selected).clickable(onClick = onClick)) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (c.taskId != null) Icon(AppIcons.TaskAlt, contentDescription = "タスクの相談", tint = muted, modifier = Modifier.padding(top = 2.dp).size(20.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {

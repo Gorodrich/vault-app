@@ -2,13 +2,23 @@ package ch.dri56.vault
 
 import androidx.window.core.layout.WindowSizeClass
 import androidx.window.core.layout.computeWindowSizeClass
+import ch.dri56.vault.ui.parts.isTablet
 import ch.dri56.vault.ui.parts.isWide
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class WideTest {
-    private fun wide(width: Int, height: Int) = WindowSizeClass.BREAKPOINTS_V2.computeWindowSizeClass(width, height).isWide()
+    private fun size(width: Int, height: Int) = WindowSizeClass.BREAKPOINTS_V2.computeWindowSizeClass(width, height)
+    private fun wide(width: Int, height: Int) = size(width, height).isWide()
+
+    @Test
+    fun padIsTabletInBothDirectionsButPhoneIsNot() {
+        assertTrue(size(1138, 711).isTablet())
+        assertTrue(size(711, 1138).isTablet())
+        assertFalse(size(411, 914).isTablet())
+        assertFalse(size(914, 411).isTablet())
+    }
 
     @Test
     fun padInLandscapeIsWide() {

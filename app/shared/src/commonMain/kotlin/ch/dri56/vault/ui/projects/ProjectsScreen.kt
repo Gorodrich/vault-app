@@ -47,6 +47,7 @@ import ch.dri56.vault.ui.parts.daysSince
 import ch.dri56.vault.ui.parts.isDueSoon
 import ch.dri56.vault.ui.parts.isOverdue
 import ch.dri56.vault.ui.parts.plainNote
+import ch.dri56.vault.ui.parts.selectedFill
 import ch.dri56.vault.ui.parts.shortDate
 import ch.dri56.vault.ui.theme.AppIcons
 import kotlinx.coroutines.async
@@ -132,7 +133,7 @@ private const val STALE_DAYS = 14
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProjectsScreen(container: AppContainer, onOpenProject: (String) -> Unit, onOpenTask: (String) -> Unit) {
+fun ProjectsScreen(container: AppContainer, onOpenProject: (String) -> Unit, onOpenTask: (String) -> Unit, selected: String? = null) {
     val vm = viewModel { ProjectsViewModel(container.api, container.days) }
     LifecycleResumeEffect(Unit) {
         vm.refresh()
@@ -168,7 +169,7 @@ fun ProjectsScreen(container: AppContainer, onOpenProject: (String) -> Unit, onO
                     GroupCard {
                         g.projects.forEachIndexed { i, p ->
                             if (i > 0) InsetDivider()
-                            ProjectRow(p, vm.overdue[p.name] ?: 0, today, onClick = { onOpenProject(p.name) })
+                            ProjectRow(p, vm.overdue[p.name] ?: 0, today, p.name == selected, onClick = { onOpenProject(p.name) })
                         }
                         if (g.looseTasks.isNotEmpty()) {
                             if (g.projects.isNotEmpty()) InsetDivider()
@@ -215,9 +216,9 @@ internal fun LatePill(text: String) {
 }
 
 @Composable
-private fun ProjectRow(p: ProjectSummary, late: Int, today: LocalDate, onClick: () -> Unit) {
+private fun ProjectRow(p: ProjectSummary, late: Int, today: LocalDate, selected: Boolean, onClick: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().selectedFill(selected).clickable(onClick = onClick).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (late > 0) LatePill("期限切れ $late")

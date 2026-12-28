@@ -21,6 +21,13 @@ internal fun WindowSizeClass.isWide(): Boolean =
 @Composable
 internal fun isWideWindow(): Boolean = currentWindowAdaptiveInfoV2().windowSizeClass.isWide()
 
+/** タブレットの大きさか（縦向きも入る。横にしたスマホは高さで外れる） */
+internal fun WindowSizeClass.isTablet(): Boolean =
+    isAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND, WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
+
+@Composable
+internal fun isTabletWindow(): Boolean = currentWindowAdaptiveInfoV2().windowSizeClass.isTablet()
+
 /** 1列のままの全画面（タスクの詳細・設定・振り分け）を、広い画面では中央に寄せて、行が長くなりすぎないようにする */
 @Composable
 internal fun CenteredWhenWide(content: @Composable () -> Unit) {

@@ -1,6 +1,7 @@
 package ch.dri56.vault.ui.parts
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -133,11 +135,12 @@ internal fun Choice(
     }
 }
 
-/** 戻る画面の上の段: 戻る・題・右端の操作 */
+/** 戻る画面の上の段: 戻る・題・右端の操作。[onBack] が null なら（一覧の隣に出しているとき）、戻るを出さない */
 @Composable
-internal fun BackTopBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
+internal fun BackTopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
     Row(modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "戻る") }
+        if (onBack != null) IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "戻る") }
+        else Spacer(Modifier.size(width = 8.dp, height = 48.dp))
         Text(
             title,
             style = MaterialTheme.typography.titleMedium,
@@ -178,3 +181,8 @@ internal fun NoteInputBar(state: TextFieldState, onSend: () -> Unit, modifier: M
         }
     }
 }
+
+/** 一覧で、隣に詳細を出している行の塗り */
+@Composable
+internal fun Modifier.selectedFill(selected: Boolean): Modifier =
+    if (selected) background(MaterialTheme.colorScheme.secondaryContainer) else this
