@@ -271,7 +271,6 @@ private fun NewChatGuide(container: AppContainer, vm: ChatViewModel, routeTask: 
                 today = start.today,
                 onTask = { start.task = it; vm.chooseTask(it.id) },
                 onPrompt = { vm.input = withPrompt(vm.input, it); onPrompt() },
-                gemini = vm.gemini,
             )
         }
     }
@@ -400,16 +399,7 @@ private fun AgentPicker(gemini: Boolean, open: Boolean, onOpen: () -> Unit, onDo
         }
         DropdownMenu(expanded = open, onDismissRequest = { onDone(null) }) {
             for (g in listOf(false, true)) DropdownMenuItem(
-                text = {
-                    Column {
-                        Text(if (g) "Gemini" else "Claude")
-                        if (g) Text(
-                            "Gmail・カレンダーは使えません",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
+                text = { Text(if (g) "Gemini" else "Claude") },
                 trailingIcon = if (g == gemini) ({ Icon(AppIcons.Check, contentDescription = "選択中") }) else null,
                 onClick = { onDone(g) },
             )
