@@ -91,6 +91,7 @@ import ch.dri56.vault.ui.parts.pasteFiles
 import ch.dri56.vault.ui.parts.readable
 import ch.dri56.vault.ui.parts.sendOnCtrlEnter
 import ch.dri56.vault.ui.share.sizeLabel
+import ch.dri56.vault.data.api.ChatModel
 import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.ui.parts.BackTopBar
 import ch.dri56.vault.ui.parts.StatusPill
@@ -110,7 +111,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
     val vm = viewModel {
         // 共有から来たときは、受け取ったものをここで引き取る（共有の受け口には残さない）
         val share = if (fromShare) container.pendingShare.value.also { container.pendingShare.value = null } else null
-        ChatViewModel(container.api, chatId, taskId, share, container.settings::chatAgent, container.settings::saveChatAgent).also { if (draft != null) it.input = draft }
+        ChatViewModel(container.api, chatId, taskId, share, container.settings::chatModel, container.settings::saveChatModel).also { if (draft != null) it.input = draft }
     }
     val onPicked = remember(vm) {
         { file: PickedFile?, err: String? -> if (file != null) vm.attach(file) else if (err != null) vm.reportError(err) }
@@ -179,7 +180,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
         ChatTopBar(
             title = vm.chat?.title ?: if (vm.taskMode) "タスクの相談" else "新しい相談",
             onBack = onBack,
-            gemini = vm.gemini && !vm.fresh,
+            model = vm.chat?.modelLabel,
             // まだ会話がないうちと、Gemini の会話では、することがないので ⋮ を出さない
             menu = vm.chat != null && !vm.gemini,
             canContinueInClaude = vm.canContinueInClaude,
@@ -278,10 +279,10 @@ private fun NewChatGuide(container: AppContainer, vm: ChatViewModel, routeTask: 
 
 /** 上の段: 戻る・題・⋮（たまに使う操作はここに入れ、題の幅を空ける） */
 @Composable
-private fun ChatTopBar(title: String, onBack: (() -> Unit)?, gemini: Boolean, menu: Boolean, canContinueInClaude: Boolean, onContinueInClaude: () -> Unit) {
+private fun ChatTopBar(title: String, onBack: (() -> Unit)?, model: String?, menu: Boolean, canContinueInClaude: Boolean, onContinueInClaude: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     BackTopBar(title, onBack) {
-        if (gemini) StatusPill("Gemini", Modifier.padding(end = if (menu) 0.dp else 12.dp))
+        if (model != null) StatusPill(model, Modifier.padding(end = if (menu) 0.dp else 12.dp))
         if (menu) Box {
             IconButton(onClick = { open = true }) { Icon(AppIcons.MoreVert, contentDescription = "その他の操作") }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -302,7 +303,7 @@ private fun ChatTopBar(title: String, onBack: (() -> Unit)?, gemini: Boolean, me
 
 /**
  * 入力欄: 丸い1つの枠に、添付・文・送る。返事を作っている間は、送るが「止める」に変わる。
- * 新しい相談では、書き始めると2段になり、下の段で相手（Claude・Gemini）を選べる（要件 4.60）
+ * 新しい相談では、書き始めると2段になり、下の段でモデルを選べる（要件 4.60・4.62）
  */
 @Composable
 private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Unit, onPaste: () -> Boolean, onSend: () -> Unit) {
@@ -352,8 +353,8 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
             }
             if (open) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 AttachButton(vm, onPick)
-                AgentPicker(vm.gemini, choosing, onOpen = { choosing = true }) { gemini ->
-                    if (gemini != null) vm.chooseAgent(gemini)
+                ModelPicker(vm.model, choosing, onOpen = { choosing = true }) { model ->
+                    if (model != null) vm.chooseModel(model)
                     focus.requestFocus()   // 続けて書けるように、入力欄に戻す
                     choosing = false
                 }
@@ -387,21 +388,21 @@ private fun SendButton(vm: ChatViewModel, onSend: () -> Unit) {
     }
 }
 
-/** 新しい相談の相手。[onDone] には選んだもの（gemini か）を渡す。選ばずに閉じたら null */
+/** 新しい相談のモデル。[onDone] には選んだものを渡す。選ばずに閉じたら null */
 @Composable
-private fun AgentPicker(gemini: Boolean, open: Boolean, onOpen: () -> Unit, onDone: (gemini: Boolean?) -> Unit) {
+private fun ModelPicker(model: ChatModel, open: Boolean, onOpen: () -> Unit, onDone: (ChatModel?) -> Unit) {
     Box {
         Surface(onClick = onOpen, color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape) {
             Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (gemini) "Gemini" else "Claude", style = MaterialTheme.typography.labelLarge)
-                Icon(AppIcons.ExpandMore, contentDescription = "相談の相手を選ぶ", modifier = Modifier.padding(start = 2.dp).size(18.dp))
+                Text(model.label, style = MaterialTheme.typography.labelLarge)
+                Icon(AppIcons.ExpandMore, contentDescription = "モデルを選ぶ", modifier = Modifier.padding(start = 2.dp).size(18.dp))
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { onDone(null) }) {
-            for (g in listOf(false, true)) DropdownMenuItem(
-                text = { Text(if (g) "Gemini" else "Claude") },
-                trailingIcon = if (g == gemini) ({ Icon(AppIcons.Check, contentDescription = "選択中") }) else null,
-                onClick = { onDone(g) },
+            for (m in ChatModel.entries) DropdownMenuItem(
+                text = { Text(m.label) },
+                trailingIcon = if (m == model) ({ Icon(AppIcons.Check, contentDescription = "選択中") }) else null,
+                onClick = { onDone(m) },
             )
         }
     }

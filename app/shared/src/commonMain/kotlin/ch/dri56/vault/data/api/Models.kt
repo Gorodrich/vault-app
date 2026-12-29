@@ -338,12 +338,34 @@ data class ChatView(
     @SerialName("last_preview") val lastPreview: String? = null,
     /** 相談の相手（[AGENT_CLAUDE]・[AGENT_GEMINI]）。作るときに決まり、変わらない（要件 4.60）。古い API なら claude */
     val agent: String = AGENT_CLAUDE,
+    /** 選んだモデルの ID（[ChatModel]。要件 4.62）。選べるようになる前の会話と、古い API なら null */
+    val model: String? = null,
 ) {
     val isGemini: Boolean get() = agent == AGENT_GEMINI
+
+    /** 会話の上の段の札（題の幅を残すため、Claude は「Opus 5.6」だけ）。モデルが分からなければ、Gemini のときだけ相手の名前を出す */
+    val modelLabel: String? get() = ChatModel.of(model)?.label?.removePrefix("Claude ") ?: model ?: if (isGemini) "Gemini" else null
 }
 
 const val AGENT_CLAUDE = "claude"
 const val AGENT_GEMINI = "gemini"
+
+/** 新しい相談で選べるモデル（要件 4.62）。id は API の chat_runner.py の MODELS と同じ。先頭が、まだ選んでいないときのもの */
+enum class ChatModel(val id: String, val agent: String, val label: String) {
+    Opus55("claude-opus-5-5", AGENT_CLAUDE, "Claude Opus 5.5"),
+    Opus56("claude-opus-5-6", AGENT_CLAUDE, "Claude Opus 5.6"),
+    Sonnet56("claude-sonnet-5-6", AGENT_CLAUDE, "Claude Sonnet 5.6"),
+    Neon("gemini-4-neon-high", AGENT_GEMINI, "Gemini 4 Neon"),
+    Helium("gemini-helium-high", AGENT_GEMINI, "Gemini 4 Helium"),
+    ;
+
+    companion object {
+        fun of(id: String?): ChatModel? = entries.find { it.id == id }
+
+        /** 端末に覚えた前の選択。前の版は相手（claude・gemini）だけを覚えていた */
+        fun saved(value: String?): ChatModel? = of(value) ?: entries.find { it.agent == value }
+    }
+}
 
 @Serializable
 data class ChatsResponse(val chats: List<ChatView>)
@@ -363,7 +385,7 @@ data class RemoteResponse(val url: String, val chat: ChatView)
 data class EndRemoteResponse(val ended: Boolean, val chat: ChatView)
 
 @Serializable
-internal data class NewChatBody(val text: String, @SerialName("task_id") val taskId: String?, val agent: String)
+internal data class NewChatBody(val text: String, @SerialName("task_id") val taskId: String?, val agent: String, val model: String)
 
 @Serializable
 internal data class MessageBody(val text: String)

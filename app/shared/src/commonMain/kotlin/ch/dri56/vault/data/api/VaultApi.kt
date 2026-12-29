@@ -208,8 +208,8 @@ class VaultApi internal constructor(private val settings: SettingsRepository) : 
     override suspend fun chat(id: String): ApiResult<ChatView> = get<ChatResponse>("/v1/chats/$id").map { it.chat }
 
     /** POST /v1/chats（新しい会話を始める。返事は API が作り始める）。taskId はタスクの詳細の「相談する」から */
-    override suspend fun newChat(text: String, taskId: String?, agent: String, key: String): ApiResult<ChatView> =
-        write<NewChatBody, ChatResponse>(HttpMethod.Post, "/v1/chats", NewChatBody(text, taskId, agent), key).map { it.chat }
+    override suspend fun newChat(text: String, taskId: String?, model: ChatModel, key: String): ApiResult<ChatView> =
+        write<NewChatBody, ChatResponse>(HttpMethod.Post, "/v1/chats", NewChatBody(text, taskId, model.agent, model.id), key).map { it.chat }
 
     /** POST /v1/chats/{id}/messages（続きを送る）。返事を作っている間は Conflict */
     override suspend fun sendChatMessage(id: String, text: String, key: String): ApiResult<ChatView> =

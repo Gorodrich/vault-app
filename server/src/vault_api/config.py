@@ -45,6 +45,7 @@ class Settings:
     day_start_hour: int = 4
     # 相談（requirements 2節の相談タブ）で動かす claude のコマンド。試験では偽物（python のスクリプト）にする
     claude_cmd: tuple[str, ...] = ("claude",)
+    # 会話にモデルの指定がないとき（前の版のアプリと、4.62 より前の会話）に使う。agy_model も同じ
     chat_model: str = "opus"
     # 相談で Gemini を選んだときに動かすコマンド（4.60）。None なら Vault の agy_vault.sh（書き込みを制限する柵が付く。
     # agy を直接呼ばない）。試験では偽物にする

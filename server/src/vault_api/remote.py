@@ -81,10 +81,10 @@ class RemoteSessions:
     async def _kill(self, chat_id: str) -> None:
         await self._tmux("kill-session", "-t", self._name(chat_id))
 
-    def _command(self, session_id: str, title: str) -> str:
+    def _command(self, session_id: str, title: str, model: str | None) -> str:
         env = ["env", f"PATH={os.environ.get('PATH', '')}", "CLAUDE_CODE_SUBAGENT_MODEL=sonnet"]
         claude = [*self.settings.claude_cmd, "--resume", session_id, "--remote-control", "--name", f"vault-app: {title}",
-                  "--permission-mode", "auto", "--model", self.settings.chat_model,
+                  "--permission-mode", "auto", "--model", model or self.settings.chat_model,
                   "--append-system-prompt", REMOTE_PROMPT + day_prompt(self.settings)]
         return shlex.join(env + claude)
 
@@ -97,7 +97,7 @@ class RemoteSessions:
         return chat_id in self.active or chat_id in self.starting
 
     # ---------- 始める・終える ----------
-    async def start(self, chat_id: str, session_id: str, title: str) -> str:
+    async def start(self, chat_id: str, session_id: str, title: str, model: str | None = None) -> str:
         if chat_id in self.active:
             return self.active[chat_id]["url"]
         if chat_id in self.starting:
@@ -108,7 +108,7 @@ class RemoteSessions:
             path = self._transcript(session_id)
             pos = path.stat().st_size if path else 0    # ここより前は -p の出力として持っている
             code, out = await self._tmux("new-session", "-d", "-s", self._name(chat_id), "-x", "250", "-y", "50",
-                                         "-c", str(self.settings.vault_dir), self._command(session_id, title))
+                                         "-c", str(self.settings.vault_dir), self._command(session_id, title, model))
             if code != 0:
                 raise RemoteError(f"tmux を起動できませんでした: {out.strip()[-300:]}")
             screen = ""

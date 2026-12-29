@@ -3,6 +3,7 @@ package ch.dri56.vault
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.ChatApi
 import ch.dri56.vault.data.api.ChatEvent
+import ch.dri56.vault.data.api.ChatModel
 import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.data.api.EndRemoteResponse
 import ch.dri56.vault.data.api.RemoteResponse
@@ -52,18 +53,18 @@ class ChatSendTest {
         var reply = CompletableDeferred<ApiResult<ChatView>>()
         val sent = mutableListOf<Pair<String, String>>()   // 文 と Idempotency-Key
         val tasks = mutableListOf<String?>()
-        val agents = mutableListOf<String>()
+        val models = mutableListOf<ChatModel>()
         val stream = Channel<ChatEvent>(Channel.UNLIMITED)
         var now = view(running = false)
         var stopped = true
 
-        override suspend fun newChat(text: String, taskId: String?, agent: String, key: String): ApiResult<ChatView> {
+        override suspend fun newChat(text: String, taskId: String?, model: ChatModel, key: String): ApiResult<ChatView> {
             sent += text to key
             tasks += taskId
-            agents += agent
+            models += model
             return reply.await()
         }
-        override suspend fun sendChatMessage(id: String, text: String, key: String) = newChat(text, null, "", key)
+        override suspend fun sendChatMessage(id: String, text: String, key: String) = newChat(text, null, ChatModel.Opus55, key)
         override suspend fun chat(id: String) = ApiResult.Ok(now)
         override fun chatEvents(id: String, after: Int): Flow<ChatEvent> = stream.consumeAsFlow()
         override suspend fun stopChat(id: String, key: String) = ApiResult.Ok(StopResponse(stopped = stopped, chat = now))
@@ -175,27 +176,40 @@ class ChatSendTest {
     }
 
     @Test
-    fun agentIsRememberedAndFixedAfterSending() = runTest(dispatcher) {
+    fun modelIsRememberedAndFixedAfterSending() = runTest(dispatcher) {
         val api = FakeApi()
         val saved = mutableListOf<String>()
-        val vm = ChatViewModel(api, null, null, loadAgent = { "gemini" }, saveAgent = { saved += it })
+        val vm = ChatViewModel(api, null, null, loadModel = { "gemini" }, saveModel = { saved += it })
         testScheduler.advanceUntilIdle()
-        assertTrue(vm.gemini)   // 前の選択
+        assertEquals(ChatModel.Neon, vm.model)   // 前の版が覚えた相手
         vm.input = "相談"
         vm.send()
         api.reply.complete(ApiResult.Failure("つながらない", retryable = true))
         testScheduler.advanceUntilIdle()
-        // 相手を替えたら、同じ文でも別の頼みとして送る
-        vm.chooseAgent(gemini = false)
-        api.reply = CompletableDeferred(ApiResult.Ok(view(running = true)))
+        // モデルを替えたら、同じ文でも別の頼みとして送る
+        vm.chooseModel(ChatModel.Sonnet56)
+        api.reply = CompletableDeferred(ApiResult.Ok(view(running = true).copy(model = "claude-sonnet-5-6")))
         vm.send()
         testScheduler.advanceUntilIdle()
-        assertEquals(listOf("gemini", "claude"), api.agents)
+        assertEquals(listOf(ChatModel.Neon, ChatModel.Sonnet56), api.models)
+        assertNull(vm.error)
         assertNotEquals(api.sent[0].second, api.sent[1].second)
-        vm.chooseAgent(gemini = true)   // 送った後は変えられない
+        vm.chooseModel(ChatModel.Helium)   // 送った後は変えられない
         testScheduler.advanceUntilIdle()
         assertFalse(vm.gemini)
-        assertEquals(listOf("claude"), saved)
+        assertEquals(listOf("claude-sonnet-5-6"), saved)
+    }
+
+    @Test
+    fun oldApiIgnoringTheModelIsTold() = runTest(dispatcher) {
+        val api = FakeApi().apply { reply.complete(ApiResult.Ok(view(running = true))) }   // model を返さない
+        val vm = ChatViewModel(api, null, null, loadModel = { "gemini-helium-high" })
+        testScheduler.advanceUntilIdle()
+        vm.input = "相談"
+        vm.send()
+        testScheduler.advanceUntilIdle()
+        assertTrue(vm.error!!.contains("Gemini 4 Helium"))
+        assertEquals("", vm.input)   // 送れてはいる
     }
 
     @Test

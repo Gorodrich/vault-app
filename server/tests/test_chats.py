@@ -222,7 +222,7 @@ def _tmux_window(chat_settings, chat_id) -> dict:
 
 
 def test_remote_starts_interactive_claude_and_blocks_sending(cc, chat_settings):
-    chat = cc.post("/v1/chats", json={"text": "続きは外で"}).json()["chat"]
+    chat = cc.post("/v1/chats", json={"text": "続きは外で", "model": "claude-sonnet-5-6"}).json()["chat"]
     first = events(cc, chat["id"])
     sid = cc.get(f"/v1/chats/{chat['id']}").json()["chat"]["session_id"]
 
@@ -233,6 +233,7 @@ def test_remote_starts_interactive_claude_and_blocks_sending(cc, chat_settings):
     w = _tmux_window(chat_settings, chat["id"])
     cmd = w["cmd"]
     assert f"--resume {sid}" in cmd and "--remote-control" in cmd and "--add-dir" not in cmd   # 対話では add-dir の確認で止まる
+    assert "--model claude-sonnet-5-6" in cmd   # 選んだモデルのまま続ける
     assert "--permission-mode auto" in cmd and "PATH=" in cmd and "'vault-app: 続きは外で'" in cmd
     assert Path(w["cwd"]) == chat_settings.vault_dir
     assert cc.post(f"/v1/chats/{chat['id']}/remote").json()["url"] == r.json()["url"]   # 二度押しても同じ

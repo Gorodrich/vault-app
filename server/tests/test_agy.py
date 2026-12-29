@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from vault_api.chat_runner import MODELS
 from vault_api.db import Db
 from vault_api.main import create_app
 
@@ -105,6 +106,25 @@ def test_agent_choice(gc):
     assert gc.post("/v1/chats", json={"text": "x", "agent": "gpt"}).status_code == 422
 
 
+@pytest.mark.parametrize("agent, model", [(a, m) for a, ms in MODELS.items() for m in ms])
+def test_chosen_model_is_used_for_every_turn(gc, agent, model):
+    chat = gc.post("/v1/chats", json={"text": "a", "agent": agent, "model": model}).json()["chat"]
+    assert chat["model"] == model
+    events(gc, chat["id"])
+    gc.post(f"/v1/chats/{chat['id']}/messages", json={"text": "続き"})
+    evs = events(gc, chat["id"])
+    said = [b["text"] for e in evs if e["event"] == "claude" and e["data"]["data"].get("type") == "assistant"
+            for b in e["data"]["data"]["message"]["content"] if b["type"] == "text"]
+    argvs = [json.loads(t)["argv"] for t in said]
+    assert len(argvs) == 2 and all(a[a.index("--model") + 1] == model for a in argvs)
+
+
+def test_unknown_or_mismatched_model_is_refused(gc):
+    for body in ({"model": "gpt"}, {"model": "gemini-helium-high"}, {"agent": "gemini", "model": "claude-opus-5-6"}):
+        assert gc.post("/v1/chats", json={"text": "x", **body}).status_code == 422
+    assert gc.get("/v1/chats").json()["chats"] == []
+
+
 def test_runs_through_the_fence_script(settings):
     cmd = settings.agy_command
     assert cmd[0] == "bash" and Path(cmd[1]) == settings.vault_dir / "90_システム" / "scripts" / "agy_vault.sh"
@@ -121,6 +141,7 @@ def test_old_table_gets_the_agent_column(tmp_path):
     db = Db(path)
     db.add_chat("b", "新しい会話", None, None, "gemini")
     assert (db.chat("a")["agent"], db.chat("a")["session_id"], db.chat("b")["agent"]) == ("claude", "s1", "gemini")
+    assert db.chat("a")["model"] is None
 
 
 def test_unfinished_text_is_flushed():

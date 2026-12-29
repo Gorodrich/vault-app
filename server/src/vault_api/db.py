@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS chats (
     status TEXT NOT NULL,          -- running・done・error・stopped・interrupted（最後の返事がどう終わったか）
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    agent TEXT NOT NULL DEFAULT 'claude'   -- claude・gemini（作るときに決めて変えない。4.60）
+    agent TEXT NOT NULL DEFAULT 'claude',  -- claude・gemini（作るときに決めて変えない。4.60）
+    model TEXT                     -- 選んだモデルの ID（作るときに決めて変えない。4.62）。NULL なら設定の既定
 );
 -- 相談の出力（claude の stream-json の1行ずつ（gemini もこの形に直す）と、API が足す区切り）。アプリが閉じていてもためておく（3.3）
 CREATE TABLE IF NOT EXISTS chat_events (
@@ -131,8 +132,11 @@ class Db:
         for col, default in (("chat", 1), ("blocks", 0)):   # 2026-12-28 より前の表
             if col not in have:
                 self.conn.execute(f"ALTER TABLE devices ADD COLUMN {col} INTEGER NOT NULL DEFAULT {default}")
-        if "agent" not in {r[1] for r in self.conn.execute("PRAGMA table_info(chats)")}:   # 4.60 より前の表
+        have = {r[1] for r in self.conn.execute("PRAGMA table_info(chats)")}
+        if "agent" not in have:   # 4.60 より前の表
             self.conn.execute("ALTER TABLE chats ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'")
+        if "model" not in have:   # 4.62 より前の表
+            self.conn.execute("ALTER TABLE chats ADD COLUMN model TEXT")
         self.lock = threading.Lock()
         # 会話 → (見たところまでの連番, 最後の発言)。一覧のたびに出力を読み直さないため
         self._last: dict[str, tuple[int, dict]] = {}
@@ -262,17 +266,18 @@ class Db:
         self._exec("DELETE FROM auto_blocks WHERE event_id = ?", (event_id,))
 
     # ---------- 相談 ----------
-    def add_chat(self, chat_id: str, title: str, task_id: str | None, project: str | None, agent: str = "claude") -> None:
+    def add_chat(self, chat_id: str, title: str, task_id: str | None, project: str | None, agent: str = "claude",
+                 model: str | None = None) -> None:
         now = now_iso()
-        self._exec("INSERT INTO chats (id, title, task_id, project, status, created_at, updated_at, agent) "
-                   "VALUES (?, ?, ?, ?, 'running', ?, ?, ?)", (chat_id, title, task_id, project, now, now, agent))
+        self._exec("INSERT INTO chats (id, title, task_id, project, status, created_at, updated_at, agent, model) "
+                   "VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)", (chat_id, title, task_id, project, now, now, agent, model))
 
     def update_chat(self, chat_id: str, **fields) -> None:
         fields["updated_at"] = now_iso()
         cols = ", ".join(f"{k} = ?" for k in fields)
         self._exec(f"UPDATE chats SET {cols} WHERE id = ?", (*fields.values(), chat_id))
 
-    _CHAT_COLS = "id, title, task_id, project, session_id, status, created_at, updated_at, agent"
+    _CHAT_COLS = "id, title, task_id, project, session_id, status, created_at, updated_at, agent, model"
 
     def chat(self, chat_id: str) -> dict | None:
         rows = self._exec(f"SELECT {self._CHAT_COLS} FROM chats WHERE id = ?", (chat_id,))
@@ -284,7 +289,7 @@ class Db:
 
     @staticmethod
     def _chat_row(r) -> dict:
-        keys = ("id", "title", "task_id", "project", "session_id", "status", "created_at", "updated_at", "agent")
+        keys = ("id", "title", "task_id", "project", "session_id", "status", "created_at", "updated_at", "agent", "model")
         return dict(zip(keys, r))
 
     def add_chat_event(self, chat_id: str, kind: str, data: dict) -> int:

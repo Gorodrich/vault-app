@@ -10,8 +10,9 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from ..chat_runner import MODELS
 from ..context import Ctx, get_ctx, write_op
 from ..remote import RemoteError
 
@@ -25,6 +26,13 @@ class NewChat(BaseModel):
     text: str = Field(min_length=1, max_length=TEXT_MAX)
     task_id: str | None = None   # タスクの詳細の「相談する」から始めたとき
     agent: Literal["claude", "gemini"] = "claude"   # 誰に相談するか。作った後は変えない（4.60）
+    model: str | None = None     # chat_runner.MODELS のどれか（4.62）。省くと設定の既定
+
+    @model_validator(mode="after")
+    def _known_model(self):
+        if self.model is not None and self.model not in MODELS[self.agent]:
+            raise ValueError(f"選べないモデルです: {self.model}")
+        return self
 
 
 class Message(BaseModel):
@@ -77,7 +85,7 @@ async def new_chat(body: NewChat, request: Request, ctx: Ctx = Depends(get_ctx))
             if t is None:
                 return 404, {"detail": f"🆔 {body.task_id} が見つかりません"}
             title, prompt, project = ctx.vault.tc.title_of(t.body), task_prompt(ctx, body.text, t), t.project
-        chat_id = ctx.chats.create(title, body.task_id, project, body.agent)
+        chat_id = ctx.chats.create(title, body.task_id, project, body.agent, body.model)
         ctx.chats.start_turn(chat_id, body.text, prompt)
         return 201, {"chat": _json(ctx, ctx.db.chat(chat_id))}
     return write_op(ctx, request, run, vault_lock=False)
@@ -120,7 +128,7 @@ async def start_remote(c: dict = Depends(_chat), ctx: Ctx = Depends(get_ctx)):
     if not c.get("session_id"):
         raise HTTPException(409, "まだ会話が開始されていません（一度回答を受け取ってからご利用ください）")
     try:
-        url = await ctx.remote.start(c["id"], c["session_id"], c["title"])
+        url = await ctx.remote.start(c["id"], c["session_id"], c["title"], c["model"])
     except RemoteError as e:
         raise HTTPException(502, f"Claude アプリでの継続準備に失敗しました: {e}") from None
     except OSError as e:

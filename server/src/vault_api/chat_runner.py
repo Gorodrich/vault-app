@@ -37,6 +37,11 @@ AGY_PROMPT = (
     "（アプリからの説明。このセッションは本人のスマホ・PC の Vault連携アプリの相談タブから使われている（本人のみ）。"
     "返答はアプリの画面に Markdown で表示される。"
     "選択肢で聞く画面や権限の確認は出せないので、確認が要るときは文章で聞いて止まる。{day}）\n\n本人の発言:\n{text}")
+# アプリで選べるモデル（4.62）。gemini の名前は `agy models` の1列目
+MODELS = {
+    "claude": ("claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"),
+    "gemini": ("gemini-4-neon-high", "gemini-helium-high"),
+}
 NAMES = {"claude": "Claude", "gemini": "Gemini"}
 STREAM_LIMIT = 64 * 1024 * 1024    # stream-json の1行の上限（routine_bot と同じ）
 TOOL_RESULT_MAX = 20_000           # ためるツールの結果の文字数の上限（大きなファイルを読んだ結果で SQLite と画面が重くならないように）
@@ -106,9 +111,10 @@ class ChatRunner:
             self.wake(chat_id)
 
     # ---------- 会話 ----------
-    def create(self, title: str, task_id: str | None, project: str | None, agent: str = "claude") -> str:
+    def create(self, title: str, task_id: str | None, project: str | None, agent: str = "claude",
+               model: str | None = None) -> str:
         chat_id = str(uuid.uuid4())
-        self.db.add_chat(chat_id, title, task_id, project, agent)
+        self.db.add_chat(chat_id, title, task_id, project, agent, model)
         return chat_id
 
     def start_turn(self, chat_id: str, text: str, prompt: str | None = None) -> None:
@@ -118,9 +124,9 @@ class ChatRunner:
         self.db.update_chat(chat_id, status="running")
         chat = self.db.chat(chat_id) or {}
         if chat.get("agent") == "gemini":
-            run = self._run_agy(chat_id, prompt or text, chat.get("session_id"), f"agy-{seq}")
+            run = self._run_agy(chat_id, prompt or text, chat.get("session_id"), chat.get("model"), f"agy-{seq}")
         else:
-            run = self._run(chat_id, prompt or text, chat.get("session_id"))
+            run = self._run(chat_id, prompt or text, chat.get("session_id"), chat.get("model"))
         self.turns[chat_id] = asyncio.get_running_loop().create_task(self._turn(chat_id, run))
 
     async def stop(self, chat_id: str) -> bool:
@@ -150,8 +156,8 @@ class ChatRunner:
             t.cancel()
 
     # ---------- 返事を作る ----------
-    def _cmd(self, prompt: str, session_id: str | None) -> list[str]:
-        cmd = [*self.settings.claude_cmd, "-p", "--permission-mode", "auto", "--model", self.settings.chat_model,
+    def _cmd(self, prompt: str, session_id: str | None, model: str | None) -> list[str]:
+        cmd = [*self.settings.claude_cmd, "-p", "--permission-mode", "auto", "--model", model or self.settings.chat_model,
                "--append-system-prompt", SYSTEM_PROMPT + day_prompt(self.settings), "--output-format", "stream-json", "--verbose",
                # 添付（POST /uploads）は Vault の外に置くので、読めるように渡す
                "--add-dir", str(self.settings.uploads_dir)]
@@ -201,10 +207,10 @@ class ChatRunner:
     def _cut_off(agent: str, proc: asyncio.subprocess.Process, err: str) -> str:
         return f"{NAMES[agent]} が回答を完了せず終了しました（exit {proc.returncode}）{(': ' + err[-500:]) if err else ''}"
 
-    async def _run(self, chat_id: str, prompt: str, session_id: str | None) -> tuple[str, str | None]:
+    async def _run(self, chat_id: str, prompt: str, session_id: str | None, model: str | None) -> tuple[str, str | None]:
         env = {**os.environ, "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"}   # routine_bot のチャットと同じ
         proc = await asyncio.create_subprocess_exec(
-            *self._cmd(prompt, session_id), cwd=self.settings.vault_dir, env=env, stdin=asyncio.subprocess.DEVNULL,
+            *self._cmd(prompt, session_id, model), cwd=self.settings.vault_dir, env=env, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=STREAM_LIMIT)
         self.procs[chat_id] = proc
         err_task = asyncio.create_task(proc.stderr.read())   # 読まずにおくとパイプが詰まって claude が止まる
@@ -226,14 +232,15 @@ class ChatRunner:
         return "done", None
 
     # ---------- agy（Gemini） ----------
-    def _agy_cmd(self, conversation_id: str | None) -> list[str]:
-        cmd = [*self.settings.agy_command, "--model", self.settings.agy_model,
+    def _agy_cmd(self, conversation_id: str | None, model: str | None) -> list[str]:
+        cmd = [*self.settings.agy_command, "--model", model or self.settings.agy_model,
                "--input-format", "stream-json", "--output-format", "stream-json"]
         return cmd + ["--conversation", conversation_id] if conversation_id else cmd
 
-    async def _run_agy(self, chat_id: str, prompt: str, conversation_id: str | None, prefix: str) -> tuple[str, str | None]:
+    async def _run_agy(self, chat_id: str, prompt: str, conversation_id: str | None, model: str | None,
+                       prefix: str) -> tuple[str, str | None]:
         proc = await asyncio.create_subprocess_exec(
-            *self._agy_cmd(conversation_id), cwd=self.settings.vault_dir, stdin=asyncio.subprocess.PIPE,
+            *self._agy_cmd(conversation_id, model), cwd=self.settings.vault_dir, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=STREAM_LIMIT)
         self.procs[chat_id] = proc
         err_task = asyncio.create_task(proc.stderr.read())

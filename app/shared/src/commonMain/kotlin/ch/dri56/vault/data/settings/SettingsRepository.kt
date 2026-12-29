@@ -77,11 +77,11 @@ class SettingsRepository internal constructor(
         val updateHidden = stringPreferencesKey("update_hidden")
     }
 
-    /** 新しい相談で前に選んだ相手（要件 4.60）。まだ選んでいなければ null */
-    suspend fun chatAgent(): String? = store.data.first()[Keys.chatAgent]
+    /** 新しい相談で前に選んだモデルの ID（要件 4.62。前の版が覚えた claude・gemini のこともある）。まだ選んでいなければ null */
+    suspend fun chatModel(): String? = store.data.first()[Keys.chatAgent]
 
-    suspend fun saveChatAgent(agent: String) {
-        store.edit { p -> p[Keys.chatAgent] = agent }
+    suspend fun saveChatModel(id: String) {
+        store.edit { p -> p[Keys.chatAgent] = id }
     }
 
     /** アプリの更新（要件 4.59）: 最後に見に行った時刻（ミリ秒）と、そのときの GitHub の応答 */

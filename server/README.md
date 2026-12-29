@@ -87,6 +87,8 @@ API は Vault の task_cards.py・status.py を起動時に読み込む。Vault 
 
 新しい相談で Gemini を選んだ会話は、Vault の `90_システム/scripts/agy_vault.sh`（書き込みを制限する柵つき）で agy を動かす。モデルは `VAULT_API_AGY_MODEL`（既定 `gemini-4-neon-high`）。agy のログインは、先に対話で済ませておく。`POST /v1/chats` に `"agent":"gemini"` を付けると試せる（省略すると claude）。
 
+会話ごとのモデルは `"model"` で選ぶ（選べるものは `chat_runner.py` の `MODELS`。Gemini の名前は `agy models` の1列目）。省略した会話と、選べるようになる前の会話は、上の既定で動く。
+
 トークンつきで試す（返事は SSE で流れ、終わると閉じる）:
 
 ```sh
