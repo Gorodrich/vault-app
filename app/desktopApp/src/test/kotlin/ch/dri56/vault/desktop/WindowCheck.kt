@@ -1,5 +1,6 @@
 package ch.dri56.vault.desktop
 
+import ch.dri56.vault.AppContainer
 import java.awt.Component
 import java.awt.Container
 import java.awt.EventQueue
@@ -28,8 +29,9 @@ class WindowCheck {
     fun drive() {
         val out = File(System.getenv("VAULT_WINDOW") ?: return).apply { mkdirs() }
         val dir = Files.createTempDirectory("vault-window").toFile()
+        lateinit var container: AppContainer
         thread(isDaemon = true) {
-            start(dir) { c -> runBlocking { c.settings.saveConnection("http://127.0.0.1:8765", "demo", "demo", "2026-12-01") } }
+            start(dir) { c -> container = c; runBlocking { c.settings.saveConnection("http://127.0.0.1:8765", "demo", "demo", "2026-12-01") } }
         }
         while (Window.getWindows().none { it.isShowing }) Thread.sleep(100)
         val w = Window.getWindows().first { it.isShowing }
@@ -76,6 +78,21 @@ class WindowCheck {
         key(KeyEvent.VK_ESCAPE); png("6_esc2")
         key(KeyEvent.VK_2, ctrl); click(300, 337); png("7_project")
         key(KeyEvent.VK_ESCAPE); png("8_project_esc")
+        // Enter だけで送る設定（要件 4.63）
+        runBlocking { container.settings.setEnterSends(true) }
+        fun enter(mask: Int = 0) {
+            send(KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER, '\n', mask)
+            send(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, '\n', mask)
+            send(KeyEvent.KEY_RELEASED, KeyEvent.VK_ENTER, '\n', mask)
+            Thread.sleep(400)
+        }
+        fun threeLines() {
+            type("one"); enter(InputEvent.SHIFT_DOWN_MASK); type("two"); enter(ctrl); type("three")
+        }
+        key(KeyEvent.VK_1, ctrl); click(320, 720); threeLines(); png("9_note_lines")
+        enter(); Thread.sleep(800); png("10_note_sent")
+        key(KeyEvent.VK_4, ctrl); click(300, 310); click(800, 720); threeLines(); png("11_chat_lines")
+        enter(); Thread.sleep(1500); png("12_chat_sent")
     }
 
     private fun find(c: Component): SkiaLayer? =

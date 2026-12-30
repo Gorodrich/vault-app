@@ -71,10 +71,18 @@ class SettingsRepository internal constructor(
         val signInText = stringPreferencesKey("claude_sign_in_text")
         val signInUntil = stringPreferencesKey("claude_sign_in_until")
         val staysEnc = stringPreferencesKey("stays_enc")
+        val enterSends = booleanPreferencesKey("enter_sends")
         val chatAgent = stringPreferencesKey("chat_agent")
         val updateCheckedAt = longPreferencesKey("update_checked_at")
         val updateFound = stringPreferencesKey("update_found")
         val updateHidden = stringPreferencesKey("update_hidden")
+    }
+
+    /** 一言・相談を Enter だけで送るか（PC。要件 4.63）。既定はオフ（Ctrl+Enter で送る） */
+    val enterSends: Flow<Boolean> = store.data.map { p -> p[Keys.enterSends] == true }
+
+    suspend fun setEnterSends(on: Boolean) {
+        store.edit { p -> p[Keys.enterSends] = on }
     }
 
     /** 新しい相談で前に選んだモデルの ID（要件 4.62。前の版が覚えた claude・gemini のこともある）。まだ選んでいなければ null */

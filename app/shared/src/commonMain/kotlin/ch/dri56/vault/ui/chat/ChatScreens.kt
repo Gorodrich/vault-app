@@ -84,12 +84,12 @@ import ch.dri56.vault.platform.isDesktop
 import ch.dri56.vault.platform.textClip
 import ch.dri56.vault.ui.MarkdownText
 import ch.dri56.vault.ui.parts.LocalRefresh
-import ch.dri56.vault.ui.parts.SEND_HINT
 import ch.dri56.vault.ui.parts.KeepOnEsc
 import ch.dri56.vault.ui.parts.escLeavesField
 import ch.dri56.vault.ui.parts.pasteFiles
 import ch.dri56.vault.ui.parts.readable
-import ch.dri56.vault.ui.parts.sendOnCtrlEnter
+import ch.dri56.vault.ui.parts.sendHint
+import ch.dri56.vault.ui.parts.sendOnEnter
 import ch.dri56.vault.ui.share.sizeLabel
 import ch.dri56.vault.data.api.ChatModel
 import ch.dri56.vault.data.api.ChatView
@@ -310,7 +310,14 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
     val clear = Color.Transparent
     // 例や送れなかった文が外から入ったときは、続きを書けるようにカーソルを文の終わりに置く
     var field by remember { mutableStateOf(TextFieldValue(vm.input, TextRange(vm.input.length))) }
-    val shown = if (field.text == vm.input) field else TextFieldValue(vm.input, TextRange(vm.input.length))
+    fun current() = if (field.text == vm.input) field else TextFieldValue(vm.input, TextRange(vm.input.length))
+    val shown = current()
+    fun newLine() {
+        val now = current()
+        val at = now.selection
+        field = TextFieldValue(now.text.replaceRange(at.min, at.max, "\n"), TextRange(at.min + 1))
+        vm.input = field.text
+    }
     var focused by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     // 書きかけがあれば、キーボードを閉じても誰に送るかが見えるように開いておく
@@ -334,7 +341,7 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
                                 vm.remoteUrl != null -> "Claude アプリで継続中は送信できません"
                                 vm.running -> "回答の完了後に送信できます"
                                 vm.fresh -> "${if (vm.gemini) "Gemini" else "Claude"} に相談する"
-                                else -> "メッセージを入力$SEND_HINT"
+                                else -> "メッセージを入力${sendHint()}"
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -347,7 +354,9 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
                         focusedIndicatorColor = clear,
                         unfocusedIndicatorColor = clear,
                     ),
-                    modifier = Modifier.weight(1f).focusRequester(focus).sendOnCtrlEnter { if (vm.canSend) onSend() }.pasteFiles(onPaste).escLeavesField(),
+                    modifier = Modifier.weight(1f).focusRequester(focus)
+                        .sendOnEnter(composing = { current().composition != null }, onNewLine = ::newLine, onSend = { if (vm.canSend) onSend() })
+                        .pasteFiles(onPaste).escLeavesField(),
                 )
                 if (!open) SendButton(vm, onSend)
             }

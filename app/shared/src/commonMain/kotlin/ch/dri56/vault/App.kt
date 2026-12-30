@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,7 @@ import ch.dri56.vault.ui.chat.ChatScreen
 import ch.dri56.vault.ui.diary.DiaryScreen
 import ch.dri56.vault.ui.parts.CenteredWhenWide
 import ch.dri56.vault.ui.parts.ListDetail
+import ch.dri56.vault.ui.parts.LocalEnterSends
 import ch.dri56.vault.ui.parts.LocalRefresh
 import ch.dri56.vault.ui.parts.isTabletWindow
 import ch.dri56.vault.ui.parts.isWideWindow
@@ -91,7 +93,8 @@ private fun NavDestination?.isFullScreen(): Boolean =
 @Composable
 fun App(container: AppContainer, fromShare: Boolean = false, commands: Flow<AppCommand> = emptyFlow(), onExit: () -> Unit = {}) {
     var refresh by remember { mutableStateOf(0) }
-    VaultTheme { CompositionLocalProvider(LocalRefresh provides refresh) {
+    val enterSends by container.settings.enterSends.collectAsState(false)
+    VaultTheme { CompositionLocalProvider(LocalRefresh provides refresh, LocalEnterSends provides enterSends) {
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val current = backStackEntry?.destination

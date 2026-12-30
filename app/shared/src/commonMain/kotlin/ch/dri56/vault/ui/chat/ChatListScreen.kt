@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -28,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +57,8 @@ import ch.dri56.vault.ui.parts.GroupCard
 import ch.dri56.vault.ui.parts.LocalRefresh
 import ch.dri56.vault.ui.parts.selectedFill
 import ch.dri56.vault.ui.parts.IconText
+import ch.dri56.vault.ui.parts.RefreshBox
+import ch.dri56.vault.ui.parts.RefreshButton
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.projects.InsetDivider
 import ch.dri56.vault.ui.theme.AppIcons
@@ -82,7 +82,7 @@ class ChatListViewModel(private val api: VaultApi, private val days: DayClock) :
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    /** 引っ張って更新している間（開いたときの読み直しでは出さない） */
+    /** 引っ張って・ボタンで更新している間（開いたときの読み直しでは出さない） */
     var pulling by mutableStateOf(false)
         private set
 
@@ -140,7 +140,6 @@ class ChatListViewModel(private val api: VaultApi, private val days: DayClock) :
  * [onNewChat] はタスクの番号と、入力欄に入れておく文を渡す（どちらもなければ空の相談）。
  * [selected] は隣に出している会話。その状態（[shown]）が変わったら、一覧も読み直す
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewChat: (taskId: String?, draft: String?) -> Unit, selected: String? = null, shown: ChatView? = null) {
     val vm = viewModel { ChatListViewModel(container.api, container.days) }
@@ -158,7 +157,7 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             ListHead(vm, canSearch = !chats.isNullOrEmpty())
-            PullToRefreshBox(isRefreshing = vm.pulling, onRefresh = vm::pull, modifier = Modifier.fillMaxSize()) {
+            RefreshBox(vm.pulling, vm::pull) {
                 // 下の余白は、最後の行が「新しい相談」のボタンに隠れないように
                 val list = rememberLazyListState()
                 val fresh = remember(vm.plan, chats, narrowed) { if (narrowed) emptyList() else tasksWithoutChat(vm.plan, chats.orEmpty()) }
@@ -246,6 +245,7 @@ private fun ListHead(vm: ChatListViewModel, canSearch: Boolean) {
     } else Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("相談", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
         if (canSearch) IconButton(onClick = vm::openSearch) { Icon(AppIcons.Search, contentDescription = "検索") }
+        RefreshButton(vm.pulling, vm::pull)
     }
     val chats = vm.chats.orEmpty()
     val filters = remember(chats) {

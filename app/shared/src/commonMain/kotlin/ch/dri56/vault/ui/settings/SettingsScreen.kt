@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -42,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +81,7 @@ import ch.dri56.vault.platform.ScrollBar
 import ch.dri56.vault.platform.isDesktop
 import ch.dri56.vault.ui.parts.BackTopBar
 import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.LocalEnterSends
 import ch.dri56.vault.ui.parts.LocalRefresh
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.projects.FoldRow
@@ -246,6 +251,8 @@ class CalendarSettingsViewModel(private val calendar: VaultCalendar) : ViewModel
         private set
     var busy by mutableStateOf(false)
         private set
+    /** カレンダーの一覧を開いているか（名前が画面に映り込まず、下の設定にすぐ届くように、はじめは閉じておく） */
+    var open by mutableStateOf(false)
 
     /** API に通っている選択（送れなかったら、ここに戻す） */
     private var saved: Set<String> = emptySet()
@@ -332,7 +339,9 @@ private fun CalendarSettings(container: AppContainer) {
     val vm = viewModel { CalendarSettingsViewModel(container.calendar) }
     SectionTitle("Google カレンダー", instant = vm.connected == true)
     GroupCard {
-        if (vm.connected == true) {
+        val connected = vm.connected == true
+        if (connected) FoldRow("表示するカレンダー（${vm.chosen.size}件）", vm.open) { vm.open = !vm.open }
+        if (connected && vm.open) {
             CardPart { Muted("予定を表示するカレンダーです。どの端末でも同じ選択が反映されます。") }
             vm.calendars.forEach { c ->
                 val checked = c.id in vm.chosen
@@ -348,11 +357,14 @@ private fun CalendarSettings(container: AppContainer) {
                 }
                 InsetDivider()
             }
-            // 専用カレンダー（要件 4.26）: タイムラインのブロックはここにだけ書く
-            vm.own?.let { own ->
+            vm.own?.takeIf { it.state == "ok" }?.let { CardPart { Muted("作業ブロックは専用カレンダー「${it.name}」にのみ書き込まれます。") } }
+        }
+        // 専用カレンダー（要件 4.26）: タイムラインのブロックはここにだけ書く。用意が要るときは、一覧を閉じていても出す
+        if (connected) {
+            vm.own?.takeIf { it.state != "ok" }?.let { own ->
+                InsetDivider()
                 CardPart {
                     when (own.state) {
-                        "ok" -> Muted("作業ブロックは専用カレンダー「${own.name}」にのみ書き込まれます。")
                         "no_calendar" -> {
                             Muted("タイムラインにタスクを配置するための専用カレンダー「${own.name}」がありません。")
                             Button(onClick = vm::ensureOwn, enabled = !vm.busy) { Text("専用カレンダーを作成") }
@@ -363,7 +375,7 @@ private fun CalendarSettings(container: AppContainer) {
             }
         }
         vm.message?.let { CardPart { Text(it, style = MaterialTheme.typography.bodySmall) } }
-        Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
+        if (!connected || vm.open) Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
             TextButton(onClick = vm::load, enabled = !vm.busy) { Text("再読み込み") }
         }
     }
@@ -727,15 +739,45 @@ private fun ConnectionFields(vm: ConnectionViewModel) {
     }
 }
 
-private val SHORTCUTS = listOf(
+private fun shortcuts(enterSends: Boolean) = listOf(
     "Ctrl+1 〜 4" to "タブの切り替え",
     "Ctrl+," to "設定",
     "F5 / Ctrl+R" to "再読み込み",
     "Esc" to "戻る",
-    "Ctrl+Enter" to "一言・相談の送信",
+    (if (enterSends) "Enter" else "Ctrl+Enter") to "一言・相談の送信",
+    (if (enterSends) "Ctrl+Enter / Shift+Enter" else "Enter") to "一言・相談の改行",
     "右クリック" to "済みにする・一言の編集",
     "ドロップ / Ctrl+V" to "相談にファイルや画像を添付",
 )
+
+/** 一言・相談を送るキーを選ぶ（PC だけ。要件 4.63） */
+@Composable
+private fun SendKeySettings(settings: SettingsRepository) {
+    val scope = rememberCoroutineScope()
+    val enterSends = LocalEnterSends.current
+    SectionTitle("一言・相談の送信キー", instant = true)
+    GroupCard(Modifier.selectableGroup()) {
+        listOf(
+            Triple(false, "Ctrl+Enter", "Enter で改行します"),
+            Triple(true, "Enter", "Ctrl+Enter・Shift+Enter で改行します"),
+        ).forEachIndexed { i, (value, key, detail) ->
+            if (i > 0) InsetDivider()
+            Row(
+                Modifier.fillMaxWidth()
+                    .selectable(selected = enterSends == value, role = Role.RadioButton, onClick = { scope.launch { settings.setEnterSends(value) } })
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = enterSends == value, onClick = null)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(key, style = MaterialTheme.typography.titleSmall)
+                    Muted(detail)
+                }
+            }
+        }
+    }
+}
 
 /** PC の操作の一覧（要件 4.58） */
 @Composable
@@ -743,9 +785,9 @@ private fun ShortcutList() {
     SectionTitle("キーボードとマウス")
     GroupCard {
         CardPart {
-            SHORTCUTS.forEach { (key, what) ->
+            shortcuts(LocalEnterSends.current).forEach { (key, what) ->
                 Row {
-                    Text(key, style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(160.dp))
+                    Text(key, style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(200.dp))
                     Text(what, style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -772,7 +814,10 @@ fun ConnectionSettingsScreen(container: AppContainer, onBack: () -> Unit) {
                 NotifySettings(container)
                 if (container.location.supported) StaySettings(container)
                 UpdateSettings(container.updater)
-                if (isDesktop) ShortcutList()
+                if (isDesktop) {
+                    SendKeySettings(container.settings)
+                    ShortcutList()
+                }
             }
             ScrollBar(scroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }

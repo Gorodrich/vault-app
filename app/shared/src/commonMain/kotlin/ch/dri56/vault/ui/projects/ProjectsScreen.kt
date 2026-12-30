@@ -2,6 +2,7 @@ package ch.dri56.vault.ui.projects
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,14 +14,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,9 +42,12 @@ import ch.dri56.vault.data.api.ProjectSummary
 import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.platform.ScrollBar
+import ch.dri56.vault.platform.isDesktop
 import ch.dri56.vault.ui.parts.GroupCard
 import ch.dri56.vault.ui.parts.IconText
 import ch.dri56.vault.ui.parts.LocalRefresh
+import ch.dri56.vault.ui.parts.RefreshBox
+import ch.dri56.vault.ui.parts.RefreshButton
 import ch.dri56.vault.ui.parts.StatusPill
 import ch.dri56.vault.ui.parts.daysSince
 import ch.dri56.vault.ui.parts.isDueSoon
@@ -76,7 +78,7 @@ class ProjectsViewModel(private val api: VaultApi, private val days: DayClock) :
     /** プロジェクトの名前 → 期限切れのタスクの数 */
     var overdue by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
-    /** 引っ張って更新している間（開いたときの読み直しでは出さない） */
+    /** 引っ張って・ボタンで更新している間（開いたときの読み直しでは出さない） */
     var pulling by mutableStateOf(false)
         private set
     var groups by mutableStateOf<List<GroupView>?>(null)
@@ -135,7 +137,6 @@ internal fun overdueByProject(tasks: List<TaskView>, today: LocalDate): Map<Stri
 /** 最後に動いた日からこの日数たったプロジェクトには、時計の印を付ける */
 private const val STALE_DAYS = 14
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProjectsScreen(container: AppContainer, onOpenProject: (String) -> Unit, onOpenTask: (String) -> Unit, selected: String? = null) {
     val vm = viewModel { ProjectsViewModel(container.api, container.days) }
@@ -143,12 +144,29 @@ fun ProjectsScreen(container: AppContainer, onOpenProject: (String) -> Unit, onO
         vm.refresh()
         onPauseOrDispose { }
     }
+    Column(Modifier.fillMaxSize()) {
+        // PC では、一覧を動かしても再読み込みのボタンが残るように、見出しを一覧の外に置く
+        if (isDesktop) Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            ProjectsTitle(Modifier.weight(1f).padding(vertical = 12.dp))
+            RefreshButton(vm.pulling, vm::pull)
+        }
+        RefreshBox(vm.pulling, vm::pull) { ProjectList(vm, onOpenProject, onOpenTask, selected) }
+    }
+}
+
+@Composable
+private fun ProjectsTitle(modifier: Modifier = Modifier) {
+    Text("プロジェクト", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = modifier)
+}
+
+@Composable
+private fun ProjectList(vm: ProjectsViewModel, onOpenProject: (String) -> Unit, onOpenTask: (String) -> Unit, selected: String?) {
     val groups = vm.groups
     val today = vm.today
-    PullToRefreshBox(isRefreshing = vm.pulling, onRefresh = vm::pull, modifier = Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
         val list = rememberLazyListState()
-        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)) {
-            item(key = "title") { Text("プロジェクト", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (isDesktop) 0.dp else 12.dp, bottom = 16.dp)) {
+            if (!isDesktop) item(key = "title") { ProjectsTitle() }
             vm.error?.let { e ->
                 item(key = "error") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
