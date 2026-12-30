@@ -8,6 +8,7 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ch.dri56.vault.ui.theme.accentText
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownTable
 import com.mikepenz.markdown.compose.elements.MarkdownTableHeader
@@ -34,18 +35,18 @@ fun MarkdownText(text: String) {
     val typography = markdownTypography(
         h1 = t.titleLarge,
         h2 = t.titleMedium,
-        h3 = t.titleSmall,
-        h4 = t.titleSmall,
-        h5 = t.titleSmall,
-        h6 = t.titleSmall,
-        text = t.bodyMedium,
-        paragraph = t.bodyMedium,
-        ordered = t.bodyMedium,
-        bullet = t.bodyMedium,
-        list = t.bodyMedium,
-        table = t.bodySmall,
+        h3 = t.titleMedium,
+        h4 = t.titleMedium,
+        h5 = t.titleMedium,
+        h6 = t.titleMedium,
+        text = t.bodyLarge,
+        paragraph = t.bodyLarge,
+        ordered = t.bodyLarge,
+        bullet = t.bodyLarge,
+        list = t.bodyLarge,
+        table = t.bodyMedium,
         // 既定は bodyLarge の太字で、リンクだけ字が大きくなる。大きさは周りの文に合わせる
-        textLink = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline)),
+        textLink = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.accentText, textDecoration = TextDecoration.Underline)),
     )
     val dimens = markdownDimens(tableCellWidth = 80.dp, tableCellPadding = 8.dp)
     val components = markdownComponents(

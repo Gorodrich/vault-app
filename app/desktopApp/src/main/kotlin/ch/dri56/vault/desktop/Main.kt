@@ -135,6 +135,7 @@ internal fun start(dir: File, ready: (AppContainer) -> Unit = {}) {
             icon = icon,
             onPreviewKeyEvent = { e -> shortcut(e)?.let { commands.tryEmit(it) } ?: false },
         ) {
+            MatchTitleBar(window)
             LaunchedEffect(Unit) {
                 window.minimumSize = Dimension(420, 560)
                 show.collect {

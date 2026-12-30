@@ -99,7 +99,7 @@ class ChatTest {
                 "updated_at": "2026-12-20T15:05:12+09:00", "running": false}]}""",
         )
         assertEquals("near01", r.chats.single().taskId)
-        assertEquals("12-20 15:05", shortTime(r.chats.single().updatedAt))
+        assertEquals("12/20 15:05", shortTime(r.chats.single().updatedAt))
     }
 
     @Test
@@ -182,7 +182,7 @@ class ChatTest {
         val more = running + ev(4, "end", """{"status": "done"}""") + ev(5, "user", """{"text": "q2"}""") + ev(6, "end", """{"status": "error"}""")
         assertEquals(listOf(null, "2026-12-20T15:06:00+09:00"), times(more))
         assertEquals("15:06", chatTime("2026-12-20T15:06:00+09:00", "2026-12-20"))
-        assertEquals("12-20 15:06", chatTime("2026-12-20T15:06:00+09:00", "2026-12-21"))
+        assertEquals("12/20 15:06", chatTime("2026-12-20T15:06:00+09:00", "2026-12-21"))
     }
 
     @Test

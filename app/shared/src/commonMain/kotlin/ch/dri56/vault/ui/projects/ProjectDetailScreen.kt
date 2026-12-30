@@ -1,13 +1,11 @@
 package ch.dri56.vault.ui.projects
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -42,7 +39,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -57,11 +56,15 @@ import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.platform.ScrollBar
 import ch.dri56.vault.ui.parts.BackTopBar
-import ch.dri56.vault.ui.parts.FactChip
+import ch.dri56.vault.ui.parts.FoldRow
 import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.ICON
 import ch.dri56.vault.ui.parts.IconText
+import ch.dri56.vault.ui.parts.LinkButton
 import ch.dri56.vault.ui.parts.LocalRefresh
-import ch.dri56.vault.ui.parts.StatusPill
+import ch.dri56.vault.ui.parts.RowDivider
+import ch.dri56.vault.ui.parts.SectionLabel
+import ch.dri56.vault.ui.parts.StatusText
 import ch.dri56.vault.ui.parts.isOverdue
 import ch.dri56.vault.ui.parts.plainNote
 import ch.dri56.vault.ui.parts.readable
@@ -69,7 +72,10 @@ import ch.dri56.vault.ui.parts.shortDate
 import ch.dri56.vault.ui.parts.taskIdsIn
 import ch.dri56.vault.ui.parts.withoutLeadingDate
 import ch.dri56.vault.ui.theme.AppIcons
+import ch.dri56.vault.ui.theme.accent
+import ch.dri56.vault.ui.theme.accentText
 import ch.dri56.vault.ui.theme.card
+import ch.dri56.vault.ui.theme.onAccent
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 
@@ -129,14 +135,13 @@ fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (Stri
             ) {
                 Text(
                     name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.onSizeChanged { titleBottom.intValue = it.height },
                 )
                 vm.error?.let { e ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(e, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                        TextButton(onClick = vm::refresh) { Text("再読み込み") }
+                        LinkButton("再読み込み", vm::refresh)
                     }
                 }
                 val p = vm.project ?: run {
@@ -145,14 +150,14 @@ fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (Stri
                 }
                 Facts(p, today)
                 if (p.summary.isNotBlank()) {
-                    Text(p.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(p.summary, style = MaterialTheme.typography.bodyLarge)
                 }
                 NextCard(p, today, onOpenTask)
                 GroupCard {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CardHead("現状", p.currentUpdated.takeIf { it.isNotBlank() }?.let { "${shortDate(it, today)} 更新" })
                         SelectionContainer {
-                            Text(plainNote(p.current).ifBlank { "（未記入）" }, style = MaterialTheme.typography.bodyMedium)
+                            Text(plainNote(p.current).ifBlank { "（未記入）" }, style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 }
@@ -161,25 +166,25 @@ fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (Stri
                 val open = p.tasks.filter { it.status == "open" }.sortedWith(compareBy(nullsLast()) { it.due })
                 val closed = p.tasks.filter { it.status != "open" }.sortedByDescending { it.done ?: it.cancelled ?: "" }
                 val nextIds = taskIdsIn(p.next)
-                Section("タスク（未完了 ${open.size}）")
+                SectionLabel("タスク（未完了 ${open.size}）")
                 if (open.isNotEmpty()) GroupCard {
                     open.forEachIndexed { i, t ->
-                        if (i > 0) InsetDivider()
+                        if (i > 0) RowDivider()
                         TaskRow(t, today, onClick = { onOpenTask(t.id) }, isNext = t.id in nextIds)
                     }
                 }
                 if (closed.isNotEmpty()) GroupCard {
                     FoldRow("済み・取りやめ（${closed.size}）", showClosed) { showClosed = !showClosed }
                     if (showClosed) closed.forEach { t ->
-                        InsetDivider()
+                        RowDivider()
                         TaskRow(t, today, onClick = { onOpenTask(t.id) })
                     }
                 }
                 if (p.research.isNotEmpty()) {
-                    Section("相談記録（${p.research.size}）")
+                    SectionLabel("相談記録（${p.research.size}）")
                     GroupCard {
                         p.research.forEachIndexed { i, r ->
-                            if (i > 0) InsetDivider()
+                            if (i > 0) RowDivider()
                             ResearchRow(r, today)
                         }
                     }
@@ -190,24 +195,21 @@ fun ProjectDetailScreen(container: AppContainer, name: String, onOpenTask: (Stri
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Facts(p: ProjectDetail, today: LocalDate) {
     val colors = MaterialTheme.colorScheme
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        FactChip(p.group, container = colors.surfaceContainerHigh, content = colors.onSurfaceVariant, border = false)
-        p.deadline.takeIf { it.isNotBlank() }?.let {
-            val late = isOverdue(it, today)
-            FactChip(
-                "締め切り ${shortDate(it, today)}" + if (late) "（期限切れ）" else "",
-                AppIcons.CalendarToday,
-                container = if (late) colors.errorContainer else colors.card,
-                content = if (late) colors.onErrorContainer else colors.onSurface,
-                border = !late,
-            )
-        }
-        p.lastMoved?.let { FactChip("最後に動いた日 ${shortDate(it, today)}", AppIcons.Schedule) }
-    }
+    Text(
+        buildAnnotatedString {
+            append(p.group)
+            p.deadline.takeIf { it.isNotBlank() }?.let {
+                val late = isOverdue(it, today)
+                append("　")
+                withStyle(SpanStyle(color = if (late) colors.error else colors.onSurfaceVariant)) { append("締め切り ${shortDate(it, today)}" + if (late) "（期限切れ）" else "") }
+            }
+            p.lastMoved?.let { append("　最後に動いた日 ${shortDate(it, today)}") }
+        },
+        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+    )
 }
 
 /**
@@ -220,14 +222,13 @@ private fun NextCard(p: ProjectDetail, today: LocalDate, onOpenTask: (String) ->
     val colors = MaterialTheme.colorScheme
     val content = @Composable {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("次の一手", style = MaterialTheme.typography.labelLarge)
+            Text("次の一手", style = MaterialTheme.typography.labelMedium, color = colors.onAccent.copy(alpha = 0.85f))
             // 長い文は太くすると読みにくいので、短いときだけ大きくする
             val text = plainNote(p.next).ifBlank { "（なし）" }
             val short = text.length <= 60
             Text(
                 text,
-                style = if (short) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                fontWeight = if (short) FontWeight.Bold else null,
+                style = if (short) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
             )
             if (ids.size == 1) NextTaskLine(taskState(p.tasks.firstOrNull { it.id == ids[0] }, today) ?: "タスクを開く")
             else ids.forEach { id ->
@@ -239,11 +240,11 @@ private fun NextCard(p: ProjectDetail, today: LocalDate, onOpenTask: (String) ->
             }
         }
     }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(20.dp)
     if (ids.size == 1) {
-        Surface(onClick = { onOpenTask(ids[0]) }, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer, shape = shape, modifier = Modifier.fillMaxWidth(), content = content)
+        Surface(onClick = { onOpenTask(ids[0]) }, color = colors.accent, contentColor = colors.onAccent, shape = shape, modifier = Modifier.fillMaxWidth(), content = content)
     } else {
-        Surface(color = colors.primaryContainer, contentColor = colors.onPrimaryContainer, shape = shape, modifier = Modifier.fillMaxWidth(), content = content)
+        Surface(color = colors.accent, contentColor = colors.onAccent, shape = shape, modifier = Modifier.fillMaxWidth(), content = content)
     }
 }
 
@@ -260,14 +261,14 @@ private fun taskState(t: TaskView?, today: LocalDate): String? = when {
 private fun NextTaskLine(text: String, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Icon(AppIcons.ChevronRight, contentDescription = null)
+        Icon(AppIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(ICON))
     }
 }
 
 @Composable
 private fun CardHead(title: String, note: String?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
@@ -280,79 +281,62 @@ private fun MilestoneCard(list: List<Milestone>, today: LocalDate) {
         Column(Modifier.padding(16.dp)) {
             CardHead("マイルストーン", "${sorted.count { it.done }} / ${sorted.size} 済み")
             Spacer(Modifier.height(8.dp))
-            sorted.forEachIndexed { i, m -> MilestoneRow(m, i == next, i == 0, i == sorted.lastIndex, today) }
+            sorted.forEachIndexed { i, m -> MilestoneRow(m, i == next, i == sorted.lastIndex, today) }
         }
     }
 }
 
 @Composable
-private fun MilestoneRow(m: Milestone, isNext: Boolean, first: Boolean, last: Boolean, today: LocalDate) {
+private fun MilestoneRow(m: Milestone, isNext: Boolean, last: Boolean, today: LocalDate) {
     val colors = MaterialTheme.colorScheme
+    val muted = colors.onSurfaceVariant
     val late = !m.done && isOverdue(m.date, today)
-    val half = NODE / 2
     Row(
         Modifier.fillMaxWidth().drawBehind {
-            val x = half.toPx()
-            val y = (ROW_TOP + half).toPx()
-            drawLine(colors.outlineVariant, Offset(x, if (first) y else 0f), Offset(x, if (last) y else size.height), 2.dp.toPx())
-        }.padding(vertical = ROW_TOP),
+            val x = (NODE / 2 + 2.dp).toPx()
+            if (!last) drawLine(muted.copy(alpha = 0.4f), Offset(x, NODE.toPx()), Offset(x, size.height), 1.dp.toPx())
+        }.padding(bottom = if (last) 0.dp else 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val ring = if (isNext) colors.primary else colors.outline
-        Surface(
-            color = if (m.done) colors.tertiaryContainer else colors.card,
-            contentColor = if (m.done) colors.onTertiaryContainer else ring,
-            shape = CircleShape,
-            border = if (m.done) null else BorderStroke(2.dp, ring),
-            modifier = Modifier.size(NODE),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (m.done) Icon(AppIcons.Check, contentDescription = "済み", modifier = Modifier.size(14.dp))
-                else if (isNext) Box(Modifier.size(8.dp).background(ring, CircleShape))
-            }
-        }
+        Box(
+            Modifier.padding(horizontal = 2.dp).size(NODE).then(
+                when {
+                    m.done -> Modifier.background(muted, CircleShape)
+                    isNext -> Modifier.border(5.dp, colors.accent, CircleShape)
+                    else -> Modifier.border(1.5.dp, muted, CircleShape)
+                },
+            ),
+            contentAlignment = Alignment.Center,
+        ) { if (m.done) Icon(AppIcons.Check, contentDescription = "済み", tint = colors.card, modifier = Modifier.size(13.dp)) }
         Column(Modifier.weight(1f)) {
             Text(
-                shortDate(m.date, today),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (late) colors.error else if (isNext) colors.primary else colors.onSurfaceVariant,
+                shortDate(m.date, today) + (if (isNext) "・次" else "") + if (late) "・期限切れ" else "",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (late) colors.error else if (isNext) colors.accentText else muted,
             )
             Text(
                 plainNote(m.content),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (isNext) FontWeight.Bold else null,
-                color = if (m.done) colors.onSurfaceVariant else colors.onSurface,
+                style = if (isNext) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                color = if (m.done) muted else colors.onSurface,
             )
-            milestoneNote(m)?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            }
+            milestoneNote(m)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = muted) }
         }
-        if (late) LatePill("期限切れ")
-        else if (isNext) StatusPill("次", container = colors.primaryContainer, content = colors.onPrimaryContainer)
     }
 }
 
-private val NODE = 22.dp
-private val ROW_TOP = 6.dp
+private val NODE = 16.dp
 
 /** 相談記録。ファイル名の頭の日付は除き、更新日を右に出す（押しても開かない） */
 @Composable
 private fun ResearchRow(r: Research, today: LocalDate) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(withoutLeadingDate(r.name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            if (r.updated.isNotBlank()) IconText(null, shortDate(r.updated, today), Modifier.padding(top = 3.dp))
+            Text(withoutLeadingDate(r.name), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (r.updated.isNotBlank()) IconText(null, shortDate(r.updated, today), Modifier.padding(top = 4.dp))
         }
         if (r.summary.isNotBlank()) Text(plainNote(r.summary), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        if (r.status.isNotBlank()) {
-            if (r.status == "完了") StatusPill(r.status, container = colors.tertiaryContainer, content = colors.onTertiaryContainer)
-            else StatusPill(r.status)
-        }
+        if (r.status.isNotBlank()) StatusText(r.status)
     }
 }
 
-@Composable
-private fun Section(title: String) {
-    Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
-}

@@ -66,8 +66,8 @@ class DiaryTest {
         // 就寝はその日のうちに入らないので、畳むかどうかには使わない
         assertTrue(habitsEntered(h))
         assertFalse(habitsEntered(h.copy(studyH = null)))
-        assertEquals("気分 4 ・ 運動 なし ・ 勉強 0h ・ 睡眠 7.3h", habitsLine(h))
-        assertEquals("気分 -- ・ 運動 -- ・ 勉強 -- ・ 睡眠 --", habitsLine(Habits()))
+        assertEquals("気分 4　運動 なし　勉強 0h　睡眠 7.3h", habitsLine(h))
+        assertEquals("気分 --　運動 --　勉強 --　睡眠 --", habitsLine(Habits()))
     }
 
     /** 習慣の値の訂正の行（API が足す）も列に並べ（画面で薄く出して長押しで消せる）、isHabitFix で見分ける */

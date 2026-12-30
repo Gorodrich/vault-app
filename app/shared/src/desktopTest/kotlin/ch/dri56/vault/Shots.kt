@@ -4,6 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.LocalSystemTheme
+import androidx.compose.ui.SystemTheme
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
@@ -37,7 +40,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * PC の画面を、ウィンドウを出さずに描いて画像にする（見た目を確かめる道具。ふだんの試験では何もしない）。
- * VAULT_SHOTS に出力先を入れると動く。API は 127.0.0.1:8765（架空の Vault）だけにつなぐ
+ * VAULT_SHOTS に出力先を入れると動く。VAULT_SHOTS_THEME に light か dark を入れるとその配色で（なければ OS の設定で）描く。
+ * API は 127.0.0.1:8765（架空の Vault）だけにつなぐ
  */
 class Shots {
     @Test
@@ -51,43 +55,76 @@ class Shots {
         runBlocking(Dispatchers.Main) {
             container.settings.saveConnection("http://127.0.0.1:8765", "demo", "demo", "2026-12-01")
             val commands = MutableSharedFlow<AppCommand>(extraBufferCapacity = 8)
+            System.getenv("VAULT_SHOTS_STEPS")?.let { file ->
+                follow(File(file).readLines().filter { it.isNotBlank() }, out, dark, commands) { App(container, commands = commands) }
+                return@runBlocking
+            }
             val s = Stage(1200, 800, out, dark) { App(container, commands = commands) }
             s.settle(3500); s.png("today")
-            s.click(800f, 230f, PointerButton.Secondary); s.settle(700); s.png("today_right")
+            s.click(800f, 300f, PointerButton.Secondary); s.settle(700); s.png("today_right")
             s.click(320f, 760f); s.settle(500)
             // 帯からタイムラインへ引っ張る
-            s.drag(126f, 217f, 800f, 700f); s.settle(1500); s.png("today_dropped")
+            s.drag(122f, 393f, 800f, 630f); s.settle(1500); s.png("today_dropped")
             for ((c, n) in listOf(AppCommand.Projects to "projects", AppCommand.Diary to "diary", AppCommand.Chat to "chat")) {
                 commands.emit(c); s.settle(1000)
-                if (n == "projects") { s.click(300f, 337f); s.settle(1200) }
-                if (n == "chat") { s.click(300f, 280f); s.settle(1500) }
+                if (n == "projects") { s.click(300f, 440f); s.settle(1200) }
+                if (n == "chat") { s.click(300f, 345f); s.settle(1500) }
                 s.png(n)
             }
             commands.emit(AppCommand.Settings); s.settle(1200); s.png("settings")
             s.close()
             val big = Stage(1920, 1040, out, dark) { App(container, commands = commands) }
             big.settle(2000); big.png("big_today")
-            commands.emit(AppCommand.Projects); big.settle(1000); big.click(300f, 337f); big.settle(1000); big.png("big_projects")
-            commands.emit(AppCommand.Chat); big.settle(1000); big.click(300f, 280f); big.settle(1500); big.png("big_chat")
+            commands.emit(AppCommand.Projects); big.settle(1000); big.click(300f, 440f); big.settle(1000); big.png("big_projects")
+            commands.emit(AppCommand.Chat); big.settle(1000); big.click(300f, 345f); big.settle(1500); big.png("big_chat")
             big.close()
-            val small = Stage(480, 760, out, dark) { App(container, commands = commands) }
-            small.settle(2000); small.png("small")
+            // スマホの幅
+            val small = Stage(412, 880, out, dark, 2f) { App(container, commands = commands) }
+            small.settle(2000); small.png("phone_today")
+            for ((c, n) in listOf(AppCommand.Projects to "projects", AppCommand.Diary to "diary", AppCommand.Chat to "chat")) {
+                commands.emit(c); small.settle(1200); small.png("phone_$n")
+                small.click(200f, if (n == "projects") 180f else 330f); small.settle(1500); small.png("phone_${n}_open")
+                if (n == "projects") { small.click(24f, 26f); small.settle(800) }
+            }
+            small.click(24f, 26f); small.settle(800)
+            commands.emit(AppCommand.Settings); small.settle(1200); small.png("phone_settings")
             small.close()
             val tall = Stage(900, 2600, out, dark) { App(container, commands = commands) }
             tall.settle(500); commands.emit(AppCommand.Settings); tall.settle(1500); tall.png("settings_all")
             tall.close()
         }
     }
+
+    /** 1行に1つの操作: size 幅 高さ 倍率 / tab 名前（AppCommand）/ click x y / right x y / drag x0 y0 x1 y1 / wait ミリ秒 / png 名前 */
+    private suspend fun follow(steps: List<String>, out: File, prefix: String, commands: MutableSharedFlow<AppCommand>, content: @Composable () -> Unit) {
+        var s: Stage? = null
+        for (step in steps) {
+            val w = step.trim().split(' ')
+            fun n(i: Int) = w[i].toFloat()
+            when (w[0]) {
+                "size" -> { s?.close(); s = Stage(n(1).toInt(), n(2).toInt(), out, prefix, n(3), content).also { it.settle(2500) } }
+                "tab" -> { commands.emit(AppCommand.valueOf(w[1])); s!!.settle(900) }
+                "click" -> { s!!.click(n(1), n(2)); s.settle(700) }
+                "right" -> { s!!.click(n(1), n(2), PointerButton.Secondary); s.settle(700) }
+                "drag" -> { s!!.drag(n(1), n(2), n(3), n(4)); s.settle(700) }
+                "wait" -> s!!.settle(w[1].toLong())
+                "png" -> s!!.png(w[1])
+                else -> error("わからない操作: $step")
+            }
+        }
+        s?.close()
+    }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
-internal class Stage(w: Int, h: Int, private val out: File, private val prefix: String, content: @Composable () -> Unit) {
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
+internal class Stage(w: Int, h: Int, private val out: File, private val prefix: String, private val density: Float = 1f, content: @Composable () -> Unit) {
     private val owner = object : LifecycleOwner, ViewModelStoreOwner {
         override val lifecycle = LifecycleRegistry(this)
         override val viewModelStore = ViewModelStore()
     }.apply { lifecycle.currentState = Lifecycle.State.RESUMED }
-    private val scene = ImageComposeScene(w, h, Density(1f), Dispatchers.Main) {
-        CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner, content = content)
+    private val scene = ImageComposeScene((w * density).toInt(), (h * density).toInt(), Density(density), Dispatchers.Main) {
+        val theme = when (System.getenv("VAULT_SHOTS_THEME")) { "light" -> SystemTheme.Light; "dark" -> SystemTheme.Dark; else -> LocalSystemTheme.current }
+        CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalViewModelStoreOwner provides owner, LocalSystemTheme provides theme, content = content)
     }
     private val began = System.nanoTime()
 
@@ -107,7 +144,7 @@ internal class Stage(w: Int, h: Int, private val out: File, private val prefix: 
     }
 
     fun click(x: Float, y: Float, button: PointerButton = PointerButton.Primary) {
-        val at = Offset(x, y)
+        val at = Offset(x, y) * density
         val right = button == PointerButton.Secondary
         scene.sendPointerEvent(PointerEventType.Move, at)
         scene.sendPointerEvent(PointerEventType.Press, at, buttons = PointerButtons(isPrimaryPressed = !right, isSecondaryPressed = right), button = button)

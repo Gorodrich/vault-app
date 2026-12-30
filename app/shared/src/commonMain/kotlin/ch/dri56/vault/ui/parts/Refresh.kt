@@ -27,7 +27,7 @@ internal fun RefreshBox(refreshing: Boolean, onRefresh: () -> Unit, content: @Co
 @Composable
 internal fun RefreshButton(refreshing: Boolean, onRefresh: () -> Unit) {
     if (isDesktop) IconButton(onClick = onRefresh, enabled = !refreshing) {
-        if (refreshing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        else Icon(AppIcons.Refresh, contentDescription = "再読み込み")
+        if (refreshing) CircularProgressIndicator(Modifier.size(ICON), strokeWidth = 2.dp)
+        else Icon(AppIcons.Refresh, contentDescription = "再読み込み", modifier = Modifier.size(ICON))
     }
 }

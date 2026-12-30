@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,15 +19,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,9 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
@@ -54,14 +52,21 @@ import ch.dri56.vault.data.api.TaskView
 import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.platform.ScrollBar
 import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.ICON
+import ch.dri56.vault.ui.parts.LinkButton
 import ch.dri56.vault.ui.parts.LocalRefresh
-import ch.dri56.vault.ui.parts.selectedFill
-import ch.dri56.vault.ui.parts.IconText
+import ch.dri56.vault.ui.parts.PickChip
+import ch.dri56.vault.ui.parts.PlainIconButton
 import ch.dri56.vault.ui.parts.RefreshBox
 import ch.dri56.vault.ui.parts.RefreshButton
-import ch.dri56.vault.ui.parts.StatusPill
-import ch.dri56.vault.ui.projects.InsetDivider
+import ch.dri56.vault.ui.parts.RowDivider
+import ch.dri56.vault.ui.parts.SectionLabel
+import ch.dri56.vault.ui.parts.StatusText
+import ch.dri56.vault.ui.parts.ThinProgress
+import ch.dri56.vault.ui.parts.fieldColors
+import ch.dri56.vault.ui.parts.selectedFill
 import ch.dri56.vault.ui.theme.AppIcons
+import ch.dri56.vault.ui.theme.card
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -171,7 +176,7 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
                         item(key = "error") {
                             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(e, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                                TextButton(onClick = vm::refresh) { Text("再読み込み") }
+                                LinkButton("再読み込み", vm::refresh)
                             }
                         }
                     }
@@ -206,7 +211,7 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
                             GroupCard(Modifier.padding(horizontal = 16.dp)) {
                                 s.lines.forEachIndexed { i, l ->
                                     // 作成中の行は、下の動く棒が区切りになる
-                                    if (i > 0 && !s.lines[i - 1].chat.running) InsetDivider()
+                                    if (i > 0 && !s.lines[i - 1].chat.running) RowDivider()
                                     ChatRow(l, l.chat.id == selected, onClick = { onOpenChat(l.chat.id) })
                                 }
                             }
@@ -216,12 +221,16 @@ fun ChatListScreen(container: AppContainer, onOpenChat: (String) -> Unit, onNewC
                 ScrollBar(list, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
             }
         }
-        ExtendedFloatingActionButton(
-            onClick = { onNewChat(null, null) },
-            icon = { Icon(AppIcons.Add, contentDescription = "新しい相談") },
-            text = { Text("新しい相談") },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        )
+        Surface(
+            onClick = { onNewChat(null, null) }, shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Row(Modifier.heightIn(min = 52.dp).padding(start = 16.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(ICON))
+                Text("新しい相談", style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp))
+            }
+        }
     }
 }
 
@@ -232,19 +241,20 @@ private fun ListHead(vm: ChatListViewModel, canSearch: Boolean) {
         val focus = remember { FocusRequester() }
         // 会話から戻ったときは、キーボードを出さない
         LaunchedEffect(Unit) { if (vm.query.isEmpty()) focus.requestFocus() }
-        OutlinedTextField(
+        TextField(
             value = vm.query,
             onValueChange = { vm.query = it },
             placeholder = { Text("タイトル・プロジェクト名で検索", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
-            trailingIcon = { IconButton(onClick = vm::closeSearch) { Icon(AppIcons.Close, contentDescription = "検索を閉じる") } },
+            leadingIcon = { Icon(AppIcons.Search, contentDescription = null, modifier = Modifier.size(ICON)) },
+            trailingIcon = { PlainIconButton(AppIcons.Close, "検索を閉じる", vm::closeSearch) },
             singleLine = true,
-            shape = CircleShape,
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp).focusRequester(focus),
+            shape = RoundedCornerShape(16.dp),
+            colors = fieldColors(MaterialTheme.colorScheme.card),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp).focusRequester(focus),
         )
-    } else Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("相談", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
-        if (canSearch) IconButton(onClick = vm::openSearch) { Icon(AppIcons.Search, contentDescription = "検索") }
+    } else Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp).heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("相談", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+        if (canSearch) PlainIconButton(AppIcons.Search, "検索", vm::openSearch)
         RefreshButton(vm.pulling, vm::pull)
     }
     val chats = vm.chats.orEmpty()
@@ -257,19 +267,9 @@ private fun ListHead(vm: ChatListViewModel, canSearch: Boolean) {
     }
     if (filters.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(filters) { (f, label) ->
-            FilterChip(selected = vm.filter == f, onClick = { vm.filter = f }, label = { Text(label) })
+            PickChip(label, vm.filter == f) { vm.filter = f }
         }
     }
-}
-
-@Composable
-internal fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
-    )
 }
 
 /** 今日やるタスクのうち、まだ相談のないもの。押すとそのタスクの相談を始める */
@@ -280,11 +280,11 @@ private fun PlanStrip(tasks: List<TaskView>, today: LocalDate, onClick: (TaskVie
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(tasks, key = { it.id }) { t ->
                 GroupCard(Modifier.width(240.dp)) {
-                    Column(Modifier.fillMaxWidth().clickable { onClick(t) }.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                        Text(t.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.fillMaxWidth().clickable { onClick(t) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             taskNote(t, today) ?: "単発のタスク",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -300,44 +300,34 @@ private fun PlanStrip(tasks: List<TaskView>, today: LocalDate, onClick: (TaskVie
 private fun ChatRow(l: ChatLine, selected: Boolean, onClick: () -> Unit) {
     val c = l.chat
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val type = MaterialTheme.typography
     Column(Modifier.fillMaxWidth().selectedFill(selected).clickable(onClick = onClick)) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (c.taskId != null) Icon(AppIcons.TaskAlt, contentDescription = "タスクの相談", tint = muted, modifier = Modifier.padding(top = 2.dp).size(20.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(c.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                previewLine(c)?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                val pill = hasPill(c)
-                if (pill || c.isGemini || c.project != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (pill) ChatPill(c)
-                    if (c.isGemini) StatusPill("Gemini")
-                    c.project?.let { IconText(AppIcons.Folder, it, Modifier.weight(1f, fill = false)) }
-                }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(c.title, style = type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).alignByBaseline())
+                Text(l.time, style = type.labelMedium, color = muted, modifier = Modifier.alignByBaseline())
             }
-            Text(l.time, style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.padding(top = 2.dp))
+            previewLine(c)?.let { Text(it, style = type.bodyMedium, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            val state = stateText(c)
+            if (state != null || c.taskId != null || c.isGemini || c.project != null) Row(
+                Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                state?.let { (text, bad) -> StatusText(text, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) }
+                if (c.isGemini) StatusText("Gemini")
+                if (c.taskId != null) StatusText("タスク")
+                c.project?.let { Text(it, style = type.labelMedium, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
+            }
         }
-        if (c.running) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+        if (c.running) ThinProgress(Modifier.height(2.dp))
     }
 }
 
-private fun hasPill(c: ChatView): Boolean = c.running || c.remoteUrl != null || c.status in setOf("error", "interrupted", "stopped")
-
-/** 会話の状態の札。ふつうに終わったものには出さない */
-@Composable
-private fun ChatPill(c: ChatView) {
-    val s = MaterialTheme.colorScheme
-    when {
-        c.running -> StatusPill("回答を生成中", icon = AppIcons.Sync, container = s.primaryContainer, content = s.onPrimaryContainer)
-        c.remoteUrl != null -> StatusPill("Claude アプリで継続中", icon = AppIcons.OpenInNew, container = s.tertiaryContainer, content = s.onTertiaryContainer)
-        c.status == "error" -> StatusPill("失敗", icon = AppIcons.Warning, container = s.errorContainer, content = s.onErrorContainer)
-        c.status == "interrupted" -> StatusPill("途中で終了", icon = AppIcons.Warning, container = s.errorContainer, content = s.onErrorContainer)
-        c.status == "stopped" -> StatusPill("停止")
-    }
+/** 会話の状態の文字と、赤くするか。ふつうに終わったものは null */
+private fun stateText(c: ChatView): Pair<String, Boolean>? = when {
+    c.running -> "回答を生成中" to false
+    c.remoteUrl != null -> "Claude アプリで継続中" to false
+    c.status == "error" -> "失敗" to true
+    c.status == "interrupted" -> "途中で終了" to true
+    c.status == "stopped" -> "停止" to false
+    else -> null
 }

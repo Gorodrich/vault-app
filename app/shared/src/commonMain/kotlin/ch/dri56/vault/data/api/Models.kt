@@ -343,8 +343,8 @@ data class ChatView(
 ) {
     val isGemini: Boolean get() = agent == AGENT_GEMINI
 
-    /** 会話の上の段の札（題の幅を残すため、Claude は「Opus 5.6」だけ）。モデルが分からなければ、Gemini のときだけ相手の名前を出す */
-    val modelLabel: String? get() = ChatModel.of(model)?.label?.removePrefix("Claude ") ?: model ?: if (isGemini) "Gemini" else null
+    /** 会話の題の下に出すモデル（題の幅を残すため、Claude は「Opus 5.6」だけ）。モデルが分からない会話（選べるようになる前のもの）は、相手の名前を出す */
+    val modelLabel: String get() = ChatModel.of(model)?.label?.removePrefix("Claude ") ?: model ?: if (isGemini) "Gemini" else "Claude"
 }
 
 const val AGENT_CLAUDE = "claude"

@@ -2,16 +2,11 @@ package ch.dri56.vault.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -20,7 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
@@ -35,8 +29,11 @@ import ch.dri56.vault.data.location.StayEvent
 import ch.dri56.vault.data.location.StayRecorder
 import ch.dri56.vault.platform.LocationPlatform
 import ch.dri56.vault.platform.textClip
+import ch.dri56.vault.ui.parts.AppButton
+import ch.dri56.vault.ui.parts.AppDialog
 import ch.dri56.vault.ui.parts.GroupCard
-import ch.dri56.vault.ui.projects.InsetDivider
+import ch.dri56.vault.ui.parts.LinkButton
+import ch.dri56.vault.ui.parts.RowDivider
 import kotlin.math.roundToInt
 import kotlin.time.Instant
 import kotlinx.coroutines.launch
@@ -116,7 +113,7 @@ internal fun StaySettings(container: AppContainer) {
         if (home == null) {
             CardPart {
                 Muted("10分以上滞在した場所を日記タブに自動で表示します。自宅の住所を外部に出さないよう、先に自宅を登録してください（座標は端末外に送信せず、「自宅」という名前のみ送信します）。")
-                Button(onClick = askHere, enabled = !vm.busy) { Text("現在地を自宅として登録") }
+                AppButton("現在地を自宅として登録", askHere, Modifier.fillMaxWidth(), enabled = !vm.busy)
             }
         } else {
             if (log.on && !allowed) NoticeBand(
@@ -134,34 +131,30 @@ internal fun StaySettings(container: AppContainer) {
                 onChange = { want -> if (want) askAlways() else vm.turn(false) },
             )
             if (log.events.isNotEmpty()) {
-                InsetDivider()
+                RowDivider()
                 PlaceRow("記録の様子", "記録漏れの原因確認用ログです。位置情報は含まれず、端末外にも送信されません", "見る", enabled = true) { showing = true }
             }
-            InsetDivider()
+            RowDivider()
             PlaceRow("自宅", "登録済み（名前のみ送信）", "再登録", enabled = !vm.busy) { replacing = true }
             log.places.filterNot { it.home }.forEach { p ->
-                InsetDivider()
+                RowDivider()
                 PlaceRow(p.name, "名前を付けた場所（名前のみ送信）", "削除", enabled = !vm.busy) { vm.forget(p) }
             }
         }
         val waiting = log.stays.count { !it.sent }
         if (waiting > 0 && problem != null) {
-            InsetDivider()
-            CardPart { Text("未送信の記録 $waiting 件: $problem", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            RowDivider()
+            CardPart { Text("未送信の記録 $waiting 件: $problem", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         }
         vm.message?.let {
-            InsetDivider()
-            CardPart { Text(it, style = MaterialTheme.typography.bodySmall) }
+            RowDivider()
+            CardPart { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
     }
     if (showing) EventsDialog(log.events) { showing = false }
-    if (replacing) AlertDialog(
-        onDismissRequest = { replacing = false },
-        title = { Text("現在地を自宅として登録") },
-        text = { Text("現在の登録を上書きします。離れた場所の場合、以前の自宅は「前の自宅」として残ります（住所は表示されません）。") },
-        confirmButton = { TextButton(onClick = { replacing = false; askHere() }) { Text("登録する") } },
-        dismissButton = { TextButton(onClick = { replacing = false }) { Text("キャンセル") } },
-    )
+    if (replacing) AppDialog("現在地を自宅として登録", { replacing = false }, ok = "登録する", onOk = { replacing = false; askHere() }) {
+        Text("現在の登録を上書きします。離れた場所の場合、以前の自宅は「前の自宅」として残ります（住所は表示されません）。")
+    }
 }
 
 internal fun stayTrouble(why: String) = "${why}のため、滞在場所の記録が漏れる可能性があります"
@@ -176,32 +169,16 @@ internal fun eventLine(e: StayEvent): String {
 private fun EventsDialog(events: List<StayEvent>, onClose: () -> Unit) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("記録の様子") },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(events.asReversed()) { Text(eventLine(it), style = MaterialTheme.typography.bodySmall) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { scope.launch { clipboard.setClipEntry(textClip(events.joinToString("\n", transform = ::eventLine))) } }) { Text("コピー") }
-        },
-        dismissButton = { TextButton(onClick = onClose) { Text("閉じる") } },
-    )
+    AppDialog(
+        "記録の様子", onClose, cancel = "閉じる",
+        ok = "コピー", onOk = { scope.launch { clipboard.setClipEntry(textClip(events.joinToString("\n", transform = ::eventLine))) } },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            events.asReversed().forEach { Text(eventLine(it), style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
 }
 
 @Composable
-private fun PlaceRow(name: String, detail: String, action: String, enabled: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(name, style = MaterialTheme.typography.titleSmall)
-            Muted(detail)
-        }
-        TextButton(onClick = onClick, enabled = enabled) { Text(action) }
-    }
-}
+private fun PlaceRow(name: String, detail: String, action: String, enabled: Boolean, onClick: () -> Unit) =
+    SettingRow(name, detail) { LinkButton(action, onClick, Modifier.offset(x = 8.dp), enabled) }

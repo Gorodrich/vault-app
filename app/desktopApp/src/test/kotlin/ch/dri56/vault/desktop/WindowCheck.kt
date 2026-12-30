@@ -1,5 +1,6 @@
 package ch.dri56.vault.desktop
 
+import androidx.compose.ui.awt.ComposeWindow
 import ch.dri56.vault.AppContainer
 import java.awt.Component
 import java.awt.Container
@@ -68,6 +69,14 @@ class WindowCheck {
         fun type(text: String) {
             text.forEach { send(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, it, 0) }
             Thread.sleep(400)
+        }
+        // VAULT_WINDOW_BAR を入れると、タイトルバーの明るい色と暗い色を4秒ずつ出して終わる（外から撮って色を確かめる）
+        if (System.getenv("VAULT_WINDOW_BAR") != null) {
+            for (dark in listOf(false, true)) {
+                EventQueue.invokeAndWait { paintTitleBar(w as ComposeWindow, dark) }
+                Thread.sleep(4000)
+            }
+            return
         }
         val ctrl = InputEvent.CTRL_DOWN_MASK
         key(KeyEvent.VK_COMMA, ctrl); png("1_settings")

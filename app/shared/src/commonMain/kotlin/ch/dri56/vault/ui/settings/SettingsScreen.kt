@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -23,22 +22,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedSecureTextField
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.SecureTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextFieldLabelPosition
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -53,9 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -66,10 +58,10 @@ import ch.dri56.vault.data.JST
 import ch.dri56.vault.data.activityDay
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.api.ApiStatus
-import ch.dri56.vault.data.api.ClaudeSignIn
-import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.api.CalendarEntry
+import ch.dri56.vault.data.api.ClaudeSignIn
 import ch.dri56.vault.data.api.OwnState
+import ch.dri56.vault.data.api.VaultApi
 import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.notify.BlockReminder
 import ch.dri56.vault.data.notify.ExpiryReminder
@@ -79,14 +71,30 @@ import ch.dri56.vault.data.settings.DEFAULT_NIGHT_TIME
 import ch.dri56.vault.data.settings.SettingsRepository
 import ch.dri56.vault.platform.ScrollBar
 import ch.dri56.vault.platform.isDesktop
+import ch.dri56.vault.ui.parts.AppButton
+import ch.dri56.vault.ui.parts.AppDialog
 import ch.dri56.vault.ui.parts.BackTopBar
+import ch.dri56.vault.ui.parts.ButtonSize
+import ch.dri56.vault.ui.parts.FIELD_SHAPE
+import ch.dri56.vault.ui.parts.Field
+import ch.dri56.vault.ui.parts.FoldRow
 import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.ICON
+import ch.dri56.vault.ui.parts.Kind
+import ch.dri56.vault.ui.parts.LinkButton
 import ch.dri56.vault.ui.parts.LocalEnterSends
 import ch.dri56.vault.ui.parts.LocalRefresh
-import ch.dri56.vault.ui.parts.StatusPill
-import ch.dri56.vault.ui.projects.FoldRow
-import ch.dri56.vault.ui.projects.InsetDivider
+import ch.dri56.vault.ui.parts.RowDivider
+import ch.dri56.vault.ui.parts.SectionLabel
+import ch.dri56.vault.ui.parts.StatusText
+import ch.dri56.vault.ui.parts.Toggle
+import ch.dri56.vault.ui.parts.fieldColors
 import ch.dri56.vault.ui.theme.AppIcons
+import ch.dri56.vault.ui.theme.accent
+import ch.dri56.vault.ui.theme.added
+import ch.dri56.vault.ui.theme.addedLine
+import ch.dri56.vault.ui.theme.onAccent
+import ch.dri56.vault.ui.theme.well
 import ch.dri56.vault.ui.update.UpdateSettings
 import kotlin.time.Clock
 import kotlinx.coroutines.Job
@@ -348,35 +356,35 @@ private fun CalendarSettings(container: AppContainer) {
                 Row(
                     Modifier.fillMaxWidth()
                         .toggleable(value = checked, role = Role.Checkbox, enabled = !vm.busy, onValueChange = { vm.toggle(c.id) })
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Checkbox(checked = checked, onCheckedChange = null)
+                    Checkbox(checked = checked, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.accent, checkmarkColor = MaterialTheme.colorScheme.onAccent))
                     Text(c.name + if (c.primary) "（メイン）" else "", style = MaterialTheme.typography.bodyLarge)
                 }
-                InsetDivider()
+                RowDivider()
             }
             vm.own?.takeIf { it.state == "ok" }?.let { CardPart { Muted("作業ブロックは専用カレンダー「${it.name}」にのみ書き込まれます。") } }
         }
         // 専用カレンダー（要件 4.26）: タイムラインのブロックはここにだけ書く。用意が要るときは、一覧を閉じていても出す
         if (connected) {
             vm.own?.takeIf { it.state != "ok" }?.let { own ->
-                InsetDivider()
+                RowDivider()
                 CardPart {
                     when (own.state) {
                         "no_calendar" -> {
                             Muted("タイムラインにタスクを配置するための専用カレンダー「${own.name}」がありません。")
-                            Button(onClick = vm::ensureOwn, enabled = !vm.busy) { Text("専用カレンダーを作成") }
+                            AppButton("専用カレンダーを作成", vm::ensureOwn, size = ButtonSize.Small, enabled = !vm.busy)
                         }
-                        else -> Text(own.message ?: "専用カレンダーを確認できませんでした", style = MaterialTheme.typography.bodySmall)
+                        else -> Text(own.message ?: "専用カレンダーを確認できませんでした", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         }
-        vm.message?.let { CardPart { Text(it, style = MaterialTheme.typography.bodySmall) } }
-        if (!connected || vm.open) Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
-            TextButton(onClick = vm::load, enabled = !vm.busy) { Text("再読み込み") }
+        vm.message?.let { CardPart { Text(it, style = MaterialTheme.typography.bodyMedium) } }
+        if (!connected || vm.open) Row(Modifier.padding(horizontal = 8.dp)) {
+            LinkButton("再読み込み", vm::load, enabled = !vm.busy)
         }
     }
 }
@@ -488,7 +496,7 @@ private fun NotifySettings(container: AppContainer) {
     GroupCard {
         if (isDesktop) {
             CardPart { Muted("アプリを起動している間（最小化中も含みます）に通知します。終了すると届きません。") }
-            InsetDivider()
+            RowDivider()
         }
         if (wanted && !allowed) NoticeBand(
             Notice("通知が許可されていません（端末の設定で許可してください）", ok = false),
@@ -500,7 +508,7 @@ private fun NotifySettings(container: AppContainer) {
             checked = on && allowed,
             onChange = { want -> if (want) { asking = "block"; ask() } else vm.setBlock(false) },
         )
-        InsetDivider()
+        RowDivider()
         // 夜の締めの声かけ（要件 2・4.29）
         SwitchRow(
             "夜の締めの通知",
@@ -508,17 +516,12 @@ private fun NotifySettings(container: AppContainer) {
             checked = vm.nightOn && allowed,
             onChange = { want -> if (want) { asking = "night"; ask() } else vm.setNight(false) },
         ) {
-            Surface(
-                onClick = { pickTime = true },
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            AppButton(
+                vm.nightTime, { pickTime = true }, kind = Kind.Quiet, size = ButtonSize.Chip,
                 modifier = Modifier.semantics { contentDescription = "通知時刻 ${vm.nightTime}。タップで変更できます" },
-            ) {
-                Text(vm.nightTime, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-            }
+            )
         }
-        InsetDivider()
+        RowDivider()
         // 相談の返事（要件 4.51）。これも既定がオン
         SwitchRow(
             "相談の返信",
@@ -526,7 +529,7 @@ private fun NotifySettings(container: AppContainer) {
             checked = vm.chatOn && allowed,
             onChange = { want -> if (want) { asking = "chat"; ask() } else vm.setChat(false) },
         )
-        InsetDivider()
+        RowDivider()
         // 期限が近いこと（要件 2・4.50）。既定がオンなので、許可がなくても上の赤い帯は出さない
         SwitchRow(
             "期限が近いとき",
@@ -535,15 +538,15 @@ private fun NotifySettings(container: AppContainer) {
             onChange = { want -> if (want) { asking = "expiry"; ask() } else vm.setExpiry(false) },
         )
         if (wanted && allowed && !exact) {
-            InsetDivider()
+            RowDivider()
             CardPart {
-                Text("正確な時刻の通知が許可されていないため、最大10分ほど遅れることがあります", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                OutlinedButton(onClick = alarms::openExactAlarmSettings) { Text("「アラームとリマインダー」を開く") }
+                Text("正確な時刻の通知が許可されていないため、最大10分ほど遅れることがあります", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                AppButton("「アラームとリマインダー」を開く", alarms::openExactAlarmSettings, kind = Kind.Quiet, size = ButtonSize.Small)
             }
         }
         vm.message?.let {
-            InsetDivider()
-            CardPart { Text(it, style = MaterialTheme.typography.bodySmall) }
+            RowDivider()
+            CardPart { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
     }
     if (pickTime) {
@@ -557,26 +560,15 @@ private fun NotifySettings(container: AppContainer) {
 @Composable
 private fun NightTimeDialog(hour: Int, minute: Int, onOk: (String) -> Unit, onDismiss: () -> Unit) {
     val state = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = true)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("夜の締めの通知時刻") },
-        text = { TimeInput(state = state) },
-        confirmButton = {
-            TextButton(onClick = { onOk("${state.hour.toString().padStart(2, '0')}:${state.minute.toString().padStart(2, '0')}") }) { Text("設定") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
-    )
+    AppDialog("夜の締めの通知時刻", onDismiss, ok = "設定", onOk = { onOk("${state.hour.toString().padStart(2, '0')}:${state.minute.toString().padStart(2, '0')}") }) {
+        TimeInput(state = state)
+    }
 }
 
 /** 部分の見出し。[instant] は「保存して試す」が要る接続と区別するための添え書き */
 @Composable
-internal fun SectionTitle(text: String, instant: Boolean = false, top: Dp = 20.dp) {
-    Text(
-        text + if (instant) "（即時反映）" else "",
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp, top = top, bottom = 8.dp).semantics { heading() },
-    )
+internal fun SectionTitle(text: String, instant: Boolean = false) {
+    SectionLabel(text + if (instant) "（即時反映）" else "", Modifier.semantics { heading() })
 }
 
 /** カードの中の一区切り */
@@ -587,20 +579,18 @@ internal fun CardPart(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 internal fun Muted(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
 internal fun NoticeBand(n: Notice, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     Surface(
-        color = if (n.ok) c.tertiaryContainer else c.errorContainer,
-        contentColor = if (n.ok) c.onTertiaryContainer else c.onErrorContainer,
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier.fillMaxWidth(),
+        color = if (n.ok) c.addedLine else c.errorContainer, contentColor = if (n.ok) c.added else c.error,
+        shape = RoundedCornerShape(12.dp), modifier = modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(if (n.ok) AppIcons.Check else AppIcons.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(if (n.ok) AppIcons.Check else AppIcons.Warning, contentDescription = null, modifier = Modifier.size(ICON))
             Text(n.text, style = MaterialTheme.typography.bodyMedium)
         }
     }
@@ -609,28 +599,36 @@ internal fun NoticeBand(n: Notice, modifier: Modifier = Modifier) {
 /** オン・オフの1行。[extra] はスイッチの左に置くもの（時刻） */
 @Composable
 internal fun SwitchRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit, extra: @Composable () -> Unit = {}) {
+    SettingRow(title, detail) {
+        extra()
+        Toggle(checked, onChange, Modifier.semantics { contentDescription = title })
+    }
+}
+
+/** 名前と補足の1行。[end] は右端に置くもの */
+@Composable
+internal fun SettingRow(title: String, detail: String, modifier: Modifier = Modifier, end: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
             Muted(detail)
         }
-        extra()
-        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.semantics { contentDescription = title })
+        end()
     }
 }
 
 @Composable
-private fun LinkPill(link: Link) {
+private fun LinkState(link: Link) {
     val c = MaterialTheme.colorScheme
     when (link) {
-        Link.Checking -> StatusPill("確認中")
-        Link.Connected -> StatusPill("接続中", icon = AppIcons.Check, container = c.tertiaryContainer, content = c.onTertiaryContainer)
-        Link.Failed -> StatusPill("未接続", container = c.errorContainer, content = c.onErrorContainer)
-        Link.NotSet -> StatusPill("未設定", container = c.errorContainer, content = c.onErrorContainer)
+        Link.Checking -> StatusText("確認中")
+        Link.Connected -> StatusText("接続中", color = c.added, strong = true)
+        Link.Failed -> StatusText("未接続", color = c.error, strong = true)
+        Link.NotSet -> StatusText("未設定", color = c.error, strong = true)
     }
 }
 
@@ -638,18 +636,14 @@ private fun LinkPill(link: Link) {
 @Composable
 private fun ExpiryTile(title: String, e: Expiry?, none: String, modifier: Modifier) {
     val c = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
     val warn = e?.warn == true
-    val muted = if (warn) c.onErrorContainer else c.onSurfaceVariant
-    Surface(color = if (warn) c.errorContainer else c.surfaceContainer, shape = RoundedCornerShape(12.dp), modifier = modifier) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.labelMedium, color = muted)
-            Text(
-                e?.text ?: "—",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = when { warn -> c.onErrorContainer; e == null -> c.onSurfaceVariant; else -> c.onTertiaryContainer },
-            )
-            Text(e?.detail ?: none, style = MaterialTheme.typography.bodySmall, color = muted)
+    val muted = if (warn) c.error else c.onSurfaceVariant
+    Surface(color = if (warn) c.errorContainer else c.well, contentColor = if (warn || e == null) muted else c.onSurface, shape = RoundedCornerShape(12.dp), modifier = modifier) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = type.labelMedium, color = muted)
+            Text(e?.text ?: "—", style = type.titleMedium)
+            Text(e?.detail ?: none, style = type.labelMedium, color = muted)
         }
     }
 }
@@ -657,20 +651,20 @@ private fun ExpiryTile(title: String, e: Expiry?, none: String, modifier: Modifi
 @Composable
 private fun ConnectionCard(vm: ConnectionViewModel) {
     val today = Clock.System.now().toLocalDateTime(JST).date
-    SectionTitle("接続・期限", top = 8.dp)
+    SectionTitle("接続・期限")
     GroupCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("サーバー接続", style = MaterialTheme.typography.titleSmall)
+                    Text("サーバー接続", style = MaterialTheme.typography.bodyLarge)
                     Muted(hostOf(vm.savedUrl))
                 }
-                LinkPill(vm.link)
+                LinkState(vm.link)
             }
             // 「保存して試す」の結果を出している間は、同じことを二度書かない
             if (vm.linkError != null && vm.notice == null) {
                 NoticeBand(Notice(notConnected(vm.linkError.orEmpty()), ok = false))
-                TextButton(onClick = vm::check) { Text("再確認") }
+                LinkButton("再確認", vm::check)
             }
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ExpiryTile(
@@ -686,7 +680,7 @@ private fun ConnectionCard(vm: ConnectionViewModel) {
                 ExpiryTile("接続トークン", tokenExpiry(vm.savedIssuedOn, today), none = "発行日を入力すると表示", Modifier.weight(1f).fillMaxHeight())
             }
         }
-        InsetDivider()
+        RowDivider()
         FoldRow("接続設定を編集", vm.editing) { vm.editing = !vm.editing }
         if (vm.editing) ConnectionFields(vm)
     }
@@ -697,45 +691,38 @@ private fun ConnectionCard(vm: ConnectionViewModel) {
 private fun ConnectionFields(vm: ConnectionViewModel) {
     Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Muted("Bitwarden からコピーして貼り付けてください（端末内で暗号化して保存されます）。下のボタンを押すと反映されます。")
-        OutlinedTextField(
-            value = vm.baseUrl,
-            onValueChange = { vm.baseUrl = it },
-            label = { Text("API の URL") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = vm.clientId,
-            onValueChange = { vm.clientId = it },
-            label = { Text("CF-Access-Client-Id") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        // 保存済みの値は出さず、保存済みであることだけを札で出す
+        SettingField("API の URL", vm.baseUrl, { vm.baseUrl = it }, keyboard = KeyboardType.Uri)
+        SettingField("CF-Access-Client-Id", vm.clientId, { vm.clientId = it })
+        // 保存済みの値は出さず、保存済みであることだけを出す
         val saved = vm.hasSecret && vm.clientSecret.text.isEmpty()
-        OutlinedSecureTextField(
-            state = vm.clientSecret,
-            labelPosition = TextFieldLabelPosition.Attached(alwaysMinimize = true),
-            label = { Text("CF-Access-Client-Secret") },
-            placeholder = { Text(if (vm.hasSecret) "変更時のみ入力" else "貼り付け") },
-            trailingIcon = if (saved) {
-                { StatusPill("保存済み", Modifier.padding(end = 12.dp), container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer) }
-            } else null,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = vm.tokenIssuedOn,
-            onValueChange = { vm.tokenIssuedOn = it },
-            label = { Text("トークンの発行日（YYYY-MM-DD）") },
-            supportingText = { Text("有効期限は発行日から1年間として計算します") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(onClick = vm::saveAndTest, enabled = !vm.busy, modifier = Modifier.fillMaxWidth()) {
-            Text(if (vm.busy) "接続確認中…" else "保存して接続確認")
+        Field("CF-Access-Client-Secret") {
+            SecureTextField(
+                state = vm.clientSecret,
+                placeholder = { Text(if (vm.hasSecret) "変更時のみ入力" else "貼り付け") },
+                trailingIcon = if (saved) ({ StatusText("保存済み", Modifier.padding(end = 16.dp), MaterialTheme.colorScheme.added) }) else null,
+                shape = FIELD_SHAPE,
+                colors = fieldColors(),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "CF-Access-Client-Secret" },
+            )
         }
+        SettingField("トークンの発行日（YYYY-MM-DD）", vm.tokenIssuedOn, { vm.tokenIssuedOn = it }, help = "有効期限は発行日から1年間として計算します")
+        AppButton(if (vm.busy) "接続確認中…" else "保存して接続確認", vm::saveAndTest, Modifier.fillMaxWidth(), enabled = !vm.busy)
         vm.notice?.let { NoticeBand(it) }
+    }
+}
+
+@Composable
+private fun SettingField(label: String, value: String, onChange: (String) -> Unit, keyboard: KeyboardType = KeyboardType.Unspecified, help: String? = null) {
+    Field(label, help = help) {
+        TextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+            shape = FIELD_SHAPE,
+            colors = fieldColors(),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        )
     }
 }
 
@@ -761,7 +748,7 @@ private fun SendKeySettings(settings: SettingsRepository) {
             Triple(false, "Ctrl+Enter", "Enter で改行します"),
             Triple(true, "Enter", "Ctrl+Enter・Shift+Enter で改行します"),
         ).forEachIndexed { i, (value, key, detail) ->
-            if (i > 0) InsetDivider()
+            if (i > 0) RowDivider()
             Row(
                 Modifier.fillMaxWidth()
                     .selectable(selected = enterSends == value, role = Role.RadioButton, onClick = { scope.launch { settings.setEnterSends(value) } })
@@ -769,9 +756,9 @@ private fun SendKeySettings(settings: SettingsRepository) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RadioButton(selected = enterSends == value, onClick = null)
+                RadioButton(selected = enterSends == value, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.accent))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(key, style = MaterialTheme.typography.titleSmall)
+                    Text(key, style = MaterialTheme.typography.bodyLarge)
                     Muted(detail)
                 }
             }
@@ -784,12 +771,11 @@ private fun SendKeySettings(settings: SettingsRepository) {
 private fun ShortcutList() {
     SectionTitle("キーボードとマウス")
     GroupCard {
-        CardPart {
-            shortcuts(LocalEnterSends.current).forEach { (key, what) ->
-                Row {
-                    Text(key, style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(200.dp))
-                    Text(what, style = MaterialTheme.typography.bodyMedium)
-                }
+        shortcuts(LocalEnterSends.current).forEachIndexed { i, (key, what) ->
+            if (i > 0) RowDivider()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(what, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Muted(key)
             }
         }
     }

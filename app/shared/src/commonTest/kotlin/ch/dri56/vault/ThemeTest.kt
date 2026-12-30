@@ -5,8 +5,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import ch.dri56.vault.ui.theme.DarkColors
 import ch.dri56.vault.ui.theme.LightColors
+import ch.dri56.vault.ui.theme.accent
+import ch.dri56.vault.ui.theme.accentText
 import ch.dri56.vault.ui.theme.added
+import ch.dri56.vault.ui.theme.addedLine
 import ch.dri56.vault.ui.theme.card
+import ch.dri56.vault.ui.theme.onAccent
+import ch.dri56.vault.ui.theme.picked
+import ch.dri56.vault.ui.theme.removedLine
+import ch.dri56.vault.ui.theme.well
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -19,25 +26,27 @@ class ThemeTest {
 
     private fun check(name: String, c: ColorScheme) {
         val pairs = mapOf(
-            "onSurface/surface" to (c.onSurface to c.surface),
-            "onSurface/containerHighest" to (c.onSurface to c.surfaceContainerHighest),
-            "onSurfaceVariant/surface" to (c.onSurfaceVariant to c.surface),
-            "onSurfaceVariant/surfaceVariant" to (c.onSurfaceVariant to c.surfaceVariant),
-            "onSurfaceVariant/containerHighest" to (c.onSurfaceVariant to c.surfaceContainerHighest),
-            "primary/surface" to (c.primary to c.surface),
-            "primary/surfaceVariant" to (c.primary to c.surfaceVariant),
-            "error/surface" to (c.error to c.surface),
-            "added/containerLow" to (c.added to c.surfaceContainerLow),
-            "error/containerLow" to (c.error to c.surfaceContainerLow),
-            "onSurfaceVariant/containerLow" to (c.onSurfaceVariant to c.surfaceContainerLow),
+            "ink/ground" to (c.onSurface to c.background),
+            "ink/card" to (c.onSurface to c.card),
+            "ink/well" to (c.onSurface to c.well),
+            "ink/picked" to (c.onSurface to c.picked),
+            "sub/ground" to (c.onSurfaceVariant to c.background),
+            "sub/card" to (c.onSurfaceVariant to c.card),
+            "sub/well" to (c.onSurfaceVariant to c.well),
             "onPrimary/primary" to (c.onPrimary to c.primary),
-            "onPrimaryContainer" to (c.onPrimaryContainer to c.primaryContainer),
-            "onSecondaryContainer" to (c.onSecondaryContainer to c.secondaryContainer),
-            "onTertiaryContainer" to (c.onTertiaryContainer to c.tertiaryContainer),
-            "primary/primaryContainer" to (c.primary to c.primaryContainer),
-            "onSurfaceVariant/card" to (c.onSurfaceVariant to c.card),
+            "onAccent/accent" to (c.onAccent to c.accent),
+            "accentText/ground" to (c.accentText to c.background),
+            "accentText/card" to (c.accentText to c.card),
+            "accentText/well" to (c.accentText to c.well),
+            "error/ground" to (c.error to c.background),
             "error/card" to (c.error to c.card),
-            "primary/tertiaryContainer" to (c.primary to c.tertiaryContainer),
+            "error/well" to (c.error to c.well),
+            "error/errorContainer" to (c.error to c.errorContainer),
+            "added/card" to (c.added to c.card),
+            "added/well" to (c.added to c.well),
+            "added/addedLine" to (c.added to c.addedLine),
+            "ink/addedLine" to (c.onSurface to c.addedLine),
+            "ink/removedLine" to (c.onSurface to c.removedLine),
         )
         pairs.forEach { (k, p) -> contrast(p.first, p.second).let { assertTrue(it >= 4.5f, "$name $k: $it") } }
     }

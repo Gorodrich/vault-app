@@ -229,10 +229,10 @@ private fun endNote(e: ChatEvent): ChatItem.Note? {
 
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
-/** 日付つきの時刻（"2026-12-20T15:03:16+09:00" → "12-20 15:03"） */
-fun shortTime(iso: String): String = if (iso.length >= 16) iso.substring(5, 16).replace('T', ' ') else iso
+/** 日付つきの時刻（"2026-12-20T15:03:16+09:00" → "12/20 15:03"） */
+fun shortTime(iso: String): String = if (iso.length >= 16) iso.substring(5, 16).replace('-', '/').replace('T', ' ') else iso
 
-/** 会話の中の時刻: 今日なら「15:03」、ほかの日は「12-20 15:03」。today は日本時間の今日（YYYY-MM-DD） */
+/** 会話の中の時刻: 今日なら「15:03」、ほかの日は「12/20 15:03」。today は日本時間の今日（YYYY-MM-DD） */
 fun chatTime(iso: String, today: String): String = if (iso.length >= 16 && iso.startsWith(today)) iso.substring(11, 16) else shortTime(iso)
 
 // ---------- ツールの呼び出し（要件 2節の相談タブ「ツールの呼び出し」） ----------

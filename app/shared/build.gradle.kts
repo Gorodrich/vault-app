@@ -21,6 +21,8 @@ kotlin {
         minSdk = libs.versions.android.minSdk.get().toInt()
         // commonTest を、端末なしで JVM の上で動かす（./gradlew :shared:testAndroidHostTest）
         withHostTest {}
+        // 書体（composeResources）をアプリに入れるため
+        androidResources { enable = true }
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_11)
         }
@@ -40,6 +42,7 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
             implementation(libs.compose.material3)
+            implementation(libs.compose.components.resources)
             implementation(libs.compose.material3.adaptive)
             implementation(libs.markdownRenderer)
             implementation(libs.markdownRenderer.m3)
@@ -78,6 +81,10 @@ kotlin {
             implementation(libs.kotlinx.coroutines.swing)
         }
     }
+}
+
+compose.resources {
+    packageOfResClass = "ch.dri56.vault.resources"
 }
 
 dependencies {

@@ -1,6 +1,5 @@
 package ch.dri56.vault.ui.chat
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,17 +32,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,8 +60,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -74,30 +72,44 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.JST
+import ch.dri56.vault.data.api.ChatModel
+import ch.dri56.vault.data.api.ChatView
 import ch.dri56.vault.platform.PickedFile
 import ch.dri56.vault.platform.ScrollBar
 import ch.dri56.vault.platform.isDesktop
 import ch.dri56.vault.platform.textClip
 import ch.dri56.vault.ui.MarkdownText
-import ch.dri56.vault.ui.parts.LocalRefresh
+import ch.dri56.vault.ui.parts.AppButton
+import ch.dri56.vault.ui.parts.BackTopBar
+import ch.dri56.vault.ui.parts.ButtonSize
+import ch.dri56.vault.ui.parts.ICON
 import ch.dri56.vault.ui.parts.KeepOnEsc
+import ch.dri56.vault.ui.parts.Kind
+import ch.dri56.vault.ui.parts.LinkButton
+import ch.dri56.vault.ui.parts.LocalRefresh
+import ch.dri56.vault.ui.parts.PlainIconButton
+import ch.dri56.vault.ui.parts.RowDivider
+import ch.dri56.vault.ui.parts.SendButton
+import ch.dri56.vault.ui.parts.StatusText
 import ch.dri56.vault.ui.parts.escLeavesField
+import ch.dri56.vault.ui.parts.fieldColors
 import ch.dri56.vault.ui.parts.pasteFiles
 import ch.dri56.vault.ui.parts.readable
 import ch.dri56.vault.ui.parts.sendHint
 import ch.dri56.vault.ui.parts.sendOnEnter
 import ch.dri56.vault.ui.share.sizeLabel
-import ch.dri56.vault.data.api.ChatModel
-import ch.dri56.vault.data.api.ChatView
-import ch.dri56.vault.ui.parts.BackTopBar
-import ch.dri56.vault.ui.parts.StatusPill
-import ch.dri56.vault.ui.parts.isTabletWindow
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.added
+import ch.dri56.vault.ui.theme.addedLine
+import ch.dri56.vault.ui.theme.card
+import ch.dri56.vault.ui.theme.picked
+import ch.dri56.vault.ui.theme.removedLine
+import ch.dri56.vault.ui.theme.well
 import kotlin.time.Clock
 import kotlinx.coroutines.launch
 import kotlinx.datetime.toLocalDateTime
@@ -176,7 +188,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
     val uri = LocalUriHandler.current
     val focus = remember { FocusRequester() }
     val thumbs = remember(vm) { Thumbs(vm.thumbs, vm::loadThumb) }
-    Column(Modifier.fillMaxSize().then(drop).then(if (dropping) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier).imePadding()) {
+    Column(Modifier.fillMaxSize().then(drop).then(if (dropping) Modifier.background(MaterialTheme.colorScheme.well) else Modifier).imePadding()) {
         ChatTopBar(
             title = vm.chat?.title ?: if (vm.taskMode) "タスクの相談" else "新しい相談",
             onBack = onBack,
@@ -190,25 +202,25 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
             Text(
                 it,
                 color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (vm.fresh) NewChatGuide(container, vm, taskId, onPrompt = { focus.requestFocus() })
             else LazyColumn(state = listState, contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(items, key = { _, item -> item.key }) { i, item ->
-                    Box(Modifier.readable().padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item, thumbs, divided = i > 0) }
+                    Box(Modifier.readable().padding(top = gapBefore(items.getOrNull(i - 1), item))) { ChatItemView(item, thumbs) }
                 }
                 outgoing?.let { sent ->
                     item(key = "outgoing") {
-                        Box(Modifier.readable().padding(top = gapBefore(items.lastOrNull(), sent)).alpha(if (vm.sending) 0.6f else 1f)) { ChatItemView(sent, thumbs, divided = items.isNotEmpty()) }
+                        Box(Modifier.readable().padding(top = gapBefore(items.lastOrNull(), sent)).alpha(if (vm.sending) 0.6f else 1f)) { ChatItemView(sent, thumbs) }
                     }
                 }
                 if (busy != null) item(key = "busy") {
                     Text(
                         busy,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.readable().padding(top = 12.dp),
                     )
@@ -222,14 +234,14 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
                         follow = true
                         scope.launch { listState.animateScrollToItem(count) }   // 末尾の余白
                     },
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.picked,
+                    shape = CircleShape,
                     shadowElevation = 3.dp,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                 ) {
-                    Row(Modifier.padding(start = 12.dp, end = 16.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(AppIcons.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("最新へ", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 6.dp))
+                    Row(Modifier.height(40.dp).padding(start = 12.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(AppIcons.ArrowDownward, contentDescription = null, modifier = Modifier.size(ICON))
+                        Text("最新へ", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -281,14 +293,13 @@ private fun NewChatGuide(container: AppContainer, vm: ChatViewModel, routeTask: 
 @Composable
 private fun ChatTopBar(title: String, onBack: (() -> Unit)?, model: String?, menu: Boolean, canContinueInClaude: Boolean, onContinueInClaude: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    BackTopBar(title, onBack) {
-        if (model != null) StatusPill(model, Modifier.padding(end = if (menu) 0.dp else 12.dp))
+    BackTopBar(title, onBack, sub = model) {
         if (menu) Box {
-            IconButton(onClick = { open = true }) { Icon(AppIcons.MoreVert, contentDescription = "その他の操作") }
+            PlainIconButton(AppIcons.MoreVert, "その他の操作", { open = true })
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 DropdownMenuItem(
                     text = { Text("Claude アプリで続ける") },
-                    leadingIcon = { Icon(AppIcons.OpenInNew, contentDescription = null) },
+                    leadingIcon = { Icon(AppIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(ICON)) },
                     enabled = canContinueInClaude,
                     onClick = {
                         open = false
@@ -298,16 +309,14 @@ private fun ChatTopBar(title: String, onBack: (() -> Unit)?, model: String?, men
             }
         }
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 /**
- * 入力欄: 丸い1つの枠に、添付・文・送る。返事を作っている間は、送るが「止める」に変わる。
+ * 入力欄: 1枚の面に、添付・文・送る。返事を作っている間は、送るが「止める」に変わる。
  * 新しい相談では、書き始めると2段になり、下の段でモデルを選べる（要件 4.60・4.62）
  */
 @Composable
 private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Unit, onPaste: () -> Boolean, onSend: () -> Unit) {
-    val clear = Color.Transparent
     // 例や送れなかった文が外から入ったときは、続きを書けるようにカーソルを文の終わりに置く
     var field by remember { mutableStateOf(TextFieldValue(vm.input, TextRange(vm.input.length))) }
     fun current() = if (field.text == vm.input) field else TextFieldValue(vm.input, TextRange(vm.input.length))
@@ -323,15 +332,17 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
     // 書きかけがあれば、キーボードを閉じても誰に送るかが見えるように開いておく
     val open = vm.fresh && (focused || choosing || vm.input.isNotBlank() || vm.attachments.isNotEmpty())
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = RoundedCornerShape(28.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 2.dp,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).readable().onFocusChanged { focused = it.hasFocus },
+        color = MaterialTheme.colorScheme.card,
+        shape = RoundedCornerShape(if (open) 20.dp else 16.dp),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).readable().onFocusChanged { focused = it.hasFocus },
     ) {
         Column {
             Row(verticalAlignment = Alignment.Bottom) {
-                if (!open) AttachButton(vm, onPick)
+                if (!open) AttachButton(vm, onPick, Modifier.zIndex(1f).layout { m, limits ->
+                    // 入力欄の文字との間が空きすぎるので、押せる広さは残して、入力欄を少し重ねる
+                    val p = m.measure(limits)
+                    layout(p.width - 16.dp.roundToPx(), p.height) { p.place(0, 0) }
+                })
                 TextField(
                     value = shown,
                     onValueChange = { field = it; vm.input = it.text },
@@ -348,17 +359,12 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
                         )
                     },
                     maxLines = 6,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = clear,
-                        unfocusedContainerColor = clear,
-                        focusedIndicatorColor = clear,
-                        unfocusedIndicatorColor = clear,
-                    ),
+                    colors = fieldColors(Color.Transparent),
                     modifier = Modifier.weight(1f).focusRequester(focus)
                         .sendOnEnter(composing = { current().composition != null }, onNewLine = ::newLine, onSend = { if (vm.canSend) onSend() })
                         .pasteFiles(onPaste).escLeavesField(),
                 )
-                if (!open) SendButton(vm, onSend)
+                if (!open) SendOrStop(vm, 8.dp, onSend)
             }
             if (open) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 AttachButton(vm, onPick)
@@ -368,50 +374,36 @@ private fun InputBar(vm: ChatViewModel, focus: FocusRequester, onPick: () -> Uni
                     choosing = false
                 }
                 Spacer(Modifier.weight(1f))
-                SendButton(vm, onSend)
+                SendOrStop(vm, 12.dp, onSend)
             }
         }
     }
 }
 
 @Composable
-private fun AttachButton(vm: ChatViewModel, onPick: () -> Unit) {
-    IconButton(onClick = onPick, enabled = !vm.uploading, modifier = Modifier.padding(4.dp)) {
-        Icon(AppIcons.AttachFile, contentDescription = "添付")
-    }
+private fun AttachButton(vm: ChatViewModel, onPick: () -> Unit, modifier: Modifier = Modifier) {
+    PlainIconButton(AppIcons.AttachFile, "添付", onPick, modifier.padding(vertical = 4.dp), enabled = !vm.uploading)
 }
 
 @Composable
-private fun SendButton(vm: ChatViewModel, onSend: () -> Unit) {
-    if (vm.running) FilledIconButton(
-        onClick = vm::stop,
-        enabled = !vm.stopping,
-        colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = MaterialTheme.colorScheme.secondary,
-            contentColor = MaterialTheme.colorScheme.onSecondary,
-        ),
-        modifier = Modifier.padding(6.dp).size(44.dp),
-    ) { Icon(AppIcons.Stop, contentDescription = "生成を停止") }
-    else FilledIconButton(onClick = onSend, enabled = vm.canSend, modifier = Modifier.padding(6.dp).size(44.dp)) {
-        Icon(AppIcons.Send, contentDescription = "送信", modifier = Modifier.size(22.dp))
-    }
+private fun SendOrStop(vm: ChatViewModel, corner: Dp, onSend: () -> Unit) {
+    val m = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+    if (vm.running) SendButton("生成を停止", enabled = !vm.stopping, onClick = vm::stop, modifier = m, corner = corner, icon = AppIcons.Stop)
+    else SendButton("送信", enabled = vm.canSend, onClick = onSend, modifier = m, corner = corner)
 }
 
 /** 新しい相談のモデル。[onDone] には選んだものを渡す。選ばずに閉じたら null */
 @Composable
 private fun ModelPicker(model: ChatModel, open: Boolean, onOpen: () -> Unit, onDone: (ChatModel?) -> Unit) {
+    val c = MaterialTheme.colorScheme
     Box {
-        Surface(onClick = onOpen, color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape) {
-            Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(model.label, style = MaterialTheme.typography.labelLarge)
-                Icon(AppIcons.ExpandMore, contentDescription = "モデルを選ぶ", modifier = Modifier.padding(start = 2.dp).size(18.dp))
-            }
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { onDone(null) }) {
+        AppButton(model.label, onOpen, Modifier.semantics { contentDescription = "モデルを選ぶ: ${model.label}" }, Kind.Quiet, ButtonSize.Chip, trailing = AppIcons.ExpandMore)
+        DropdownMenu(expanded = open, onDismissRequest = { onDone(null) }, modifier = Modifier.width(240.dp)) {
             for (m in ChatModel.entries) DropdownMenuItem(
-                text = { Text(m.label) },
-                trailingIcon = if (m == model) ({ Icon(AppIcons.Check, contentDescription = "選択中") }) else null,
+                text = { Text(m.label, style = if (m == model) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium) },
+                trailingIcon = if (m == model) ({ Icon(AppIcons.Check, contentDescription = "選択中", modifier = Modifier.size(ICON)) }) else null,
                 onClick = { onDone(m) },
+                modifier = Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(8.dp)).background(if (m == model) c.well else Color.Transparent),
             )
         }
     }
@@ -425,22 +417,19 @@ private fun ModelPicker(model: ChatModel, open: Boolean, onOpen: () -> Unit, onD
 private fun RemoteBar(url: String?, busy: Boolean, onOpen: (String) -> Unit, onBack: () -> Unit) {
     if (url == null && !busy) return
     Surface(
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp),
+        color = MaterialTheme.colorScheme.card,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
     ) {
-        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                when {
-                    url == null -> "常時稼働機で準備中…"
-                    else -> "Claude アプリで継続中です"
-                },
+                if (url == null) "常時稼働機で準備中…" else "Claude アプリで継続中です",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
             if (url != null) {
-                TextButton(onClick = { onOpen(url) }, enabled = !busy) { Text("開く") }
-                TextButton(onClick = onBack, enabled = !busy) { Text("アプリに戻す") }
+                LinkButton("開く", { onOpen(url) }, enabled = !busy)
+                LinkButton("アプリに戻す", onBack, enabled = !busy)
             }
         }
     }
@@ -449,10 +438,10 @@ private fun RemoteBar(url: String?, busy: Boolean, onOpen: (String) -> Unit, onB
 /** 前の行との間。やりとりの区切り（本人の発言の前）は広く、続いた作業の行は詰める */
 private fun gapBefore(prev: ChatItem?, item: ChatItem): Dp = when {
     prev == null -> 4.dp
-    item is ChatItem.Mine -> 20.dp   // この下に線と、もう20dp
-    prev is ChatItem.Mine -> 14.dp
-    item.isWork && prev.isWork -> 6.dp
-    else -> 10.dp
+    item is ChatItem.Mine -> 24.dp
+    prev is ChatItem.Mine -> 16.dp
+    item.isWork && prev.isWork -> 8.dp
+    else -> 12.dp
 }
 
 private val ChatItem.isWork: Boolean get() = this is ChatItem.Tool || this is ChatItem.Tools
@@ -460,10 +449,10 @@ private val ChatItem.isWork: Boolean get() = this is ChatItem.Tool || this is Ch
 /** 送る前の添付1つ: 画像なら小さな絵、ほかは種類のアイコン。外すのは ✕ だけ（onRemove が null なら置いている途中） */
 @Composable
 private fun AttachmentCard(name: String, note: String, thumb: ImageBitmap?, onRemove: (() -> Unit)?) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
-        Row(Modifier.padding(start = 6.dp, end = if (onRemove == null) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(color = MaterialTheme.colorScheme.card, shape = RoundedCornerShape(12.dp)) {
+        Row(Modifier.padding(start = 8.dp, end = if (onRemove == null) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.padding(vertical = 6.dp).size(48.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surface),
+                Modifier.padding(vertical = 8.dp).size(48.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.well),
                 contentAlignment = Alignment.Center,
             ) {
                 if (thumb != null) Image(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -471,12 +460,12 @@ private fun AttachmentCard(name: String, note: String, thumb: ImageBitmap?, onRe
             }
             Column(Modifier.padding(start = 8.dp).widthIn(max = 150.dp)) {
                 Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(note, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (onRemove != null) Box(
                 Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = "添付を外す", onClick = onRemove),
                 contentAlignment = Alignment.Center,
-            ) { Icon(AppIcons.Close, contentDescription = null, modifier = Modifier.size(20.dp)) }
+            ) { Icon(AppIcons.Close, contentDescription = null, modifier = Modifier.size(ICON)) }
         }
     }
 }
@@ -486,8 +475,8 @@ private fun FileIcon(name: String) {
     Icon(
         if (isImageName(name) || name == IMAGE_LABEL) AppIcons.Image else AppIcons.Description,
         contentDescription = null,
-        tint = MaterialTheme.colorScheme.secondary,
-        modifier = Modifier.size(24.dp),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(ICON),
     )
 }
 
@@ -499,7 +488,7 @@ private fun SentFileView(f: SentFile, thumbs: Thumbs) {
     val thumb = ref?.let { thumbs.loaded[it] }
     // 読んでいる間も同じ大きさを空けておく（読めたときに会話が動かないように）
     val picture = ref != null && (thumb != null || ref !in thumbs.loaded)
-    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp)) {
+    Surface(color = MaterialTheme.colorScheme.card, shape = RoundedCornerShape(10.dp)) {
         if (picture) Column(Modifier.width(180.dp)) {
             Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
                 if (thumb != null) Image(thumb, contentDescription = "送った画像", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -507,12 +496,12 @@ private fun SentFileView(f: SentFile, thumbs: Thumbs) {
             }
             Text(
                 f.name,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             )
-        } else Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        } else Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             FileIcon(f.name)
             Text(
                 f.name,
@@ -528,30 +517,23 @@ private fun SentFileView(f: SentFile, thumbs: Thumbs) {
 /** 送った画像の小さな絵: 読めたもの（null は出せない）と、読み始める関数 */
 private class Thumbs(val loaded: Map<String, ImageBitmap?>, val load: (String) -> Unit)
 
-/** [divided] なら、本人の発言の上に線を引く（どこから次のやりとりかが分かるように） */
 @Composable
-private fun ChatItemView(item: ChatItem, thumbs: Thumbs, divided: Boolean = false) {
+private fun ChatItemView(item: ChatItem, thumbs: Thumbs) {
     when (item) {
         is ChatItem.Mine -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-            if (divided) HorizontalDivider(Modifier.padding(bottom = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp),
-                modifier = Modifier.widthIn(max = if (isTabletWindow()) 480.dp else 320.dp),
+                color = MaterialTheme.colorScheme.well,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.padding(start = 56.dp).widthIn(max = 480.dp),
             ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (item.text.isNotEmpty()) SelectionContainer { Text(item.text) }
                     item.files.forEach { SentFileView(it, thumbs) }
                 }
             }
             item.at?.let {
-                Row(Modifier.padding(top = 4.dp)) {
-                    if (item.viaClaude) Text(
-                        "Claude アプリから",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(end = 6.dp),
-                    )
+                Row(Modifier.padding(top = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (item.viaClaude) StatusText("Claude アプリから")
                     TimeText(it)
                 }
             }
@@ -564,9 +546,9 @@ private fun ChatItemView(item: ChatItem, thumbs: Thumbs, divided: Boolean = fals
         is ChatItem.Tools -> WorkFrame { ToolsView(item) }
         is ChatItem.Note -> {
             val color = if (item.kind == NoteKind.Warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-            Row {
-                Icon(item.kind.icon, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
-                Text(item.text, style = MaterialTheme.typography.labelMedium, color = color, modifier = Modifier.padding(start = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(item.kind.icon, contentDescription = null, tint = color, modifier = Modifier.padding(top = 2.dp).size(16.dp))
+                Text(item.text, style = MaterialTheme.typography.bodyMedium, color = color)
             }
         }
     }
@@ -576,7 +558,7 @@ private fun ChatItemView(item: ChatItem, thumbs: Thumbs, divided: Boolean = fals
 @Composable
 private fun TimeText(at: String, modifier: Modifier = Modifier) {
     val today = Clock.System.now().toLocalDateTime(JST).date.toString()
-    Text(chatTime(at, today), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+    Text(chatTime(at, today), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
 }
 
 /** 返事の終わり: 時刻と、本文を Markdown のまま写すボタン（写したことは Android が画面の下に出す） */
@@ -591,7 +573,7 @@ private fun ReplyFooter(at: String, text: String) {
                 AppIcons.ContentCopy,
                 contentDescription = "回答をコピー",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
     }
@@ -623,12 +605,7 @@ private val ToolKind.icon: ImageVector get() = when (this) {
 /** 作業の枠。会話の本文と見分けられるように囲む */
 @Composable
 private fun WorkFrame(content: @Composable () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) { Column { content() } }
+    Surface(color = MaterialTheme.colorScheme.card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) { Column { content() } }
 }
 
 /** 作業の1行（ツール1件・まとめ）: 左に種類、右に差分の行数と開閉の印 */
@@ -643,13 +620,13 @@ private fun WorkRow(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "閉じる" else "開く", onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "閉じる" else "開く", onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(ICON))
         Text(
             label,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = color,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
@@ -657,10 +634,10 @@ private fun WorkRow(
         )
         counts?.let { (added, removed) ->
             val style = MaterialTheme.typography.labelMedium
-            if (added > 0) Text("+$added", style = style, color = MaterialTheme.colorScheme.added, modifier = Modifier.padding(end = 6.dp))
-            if (removed > 0) Text("-$removed", style = style, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(end = 6.dp))
+            if (added > 0) Text("+$added", style = style, color = MaterialTheme.colorScheme.added, modifier = Modifier.padding(end = 8.dp))
+            if (removed > 0) Text("−$removed", style = style, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(end = 8.dp))
         }
-        Icon(if (open) AppIcons.ExpandMore else AppIcons.ChevronRight, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
+        Icon(if (open) AppIcons.ExpandLess else AppIcons.ExpandMore, contentDescription = null, tint = color, modifier = Modifier.size(ICON))
     }
 }
 
@@ -672,7 +649,7 @@ private fun ToolsView(g: ChatItem.Tools) {
     WorkRow(AppIcons.Build, g.label, open, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) { open = !open }
     if (open) g.tools.forEach { t ->
         key(t.key) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            RowDivider()
             ToolView(t)
         }
     }
@@ -689,24 +666,20 @@ private fun ToolView(t: ChatItem.Tool) {
     val counts = remember(t.diff) { t.diff?.let(::diffCounts) }
     WorkRow(t.kind.icon, t.label, open, color, maxLines = if (open) 3 else 1, counts = counts) { open = !open }
     if (open) SelectionContainer {
-        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (t.detail.isNotBlank()) Text(t.detail, style = mono)
+        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val inset = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            if (t.detail.isNotBlank()) Text(t.detail, style = mono, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = inset)
             t.diff?.let { diff ->
                 val shown = if (wholeDiff) diff else diffHead(diff)
                 Column { shown.forEach { DiffRow(it, mono) } }
                 if (shown.size < diff.size) DisableSelection {
-                    Text(
-                        "残り ${diff.size - shown.size} 行を開く",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.fillMaxWidth().clickable { wholeDiff = true }.padding(vertical = 10.dp),
-                    )
+                    LinkButton("残り ${diff.size - shown.size} 行を開く", { wholeDiff = true }, Modifier.padding(horizontal = 8.dp))
                 }
             }
             // 書き換えは差分で足りるので、結果（「書き換えた」の知らせ）は失敗したときだけ出す
             val result = t.result?.takeIf { it.isNotBlank() && (t.diff == null || t.failed) }
-            if (result != null) {
-                Text("結果", style = MaterialTheme.typography.labelSmall)
+            if (result != null) Column(inset, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                StatusText("結果")
                 Text(
                     if (result.length > RESULT_SHOWN) result.take(RESULT_SHOWN) + "\n…（ほか ${result.length - RESULT_SHOWN} 文字を省略）" else result,
                     style = mono,
@@ -718,11 +691,12 @@ private fun ToolView(t: ChatItem.Tool) {
 
 @Composable
 private fun DiffRow(l: DiffLine, style: TextStyle) {
+    val c = MaterialTheme.colorScheme
     val (mark, bg) = when (l.kind) {
-        DiffKind.Removed -> "- " to Color(0x33E53935)
-        DiffKind.Added -> "+ " to Color(0x3343A047)
+        DiffKind.Removed -> "- " to c.removedLine
+        DiffKind.Added -> "+ " to c.addedLine
         DiffKind.Same -> "  " to Color.Transparent
         DiffKind.Gap -> "" to Color.Transparent
     }
-    Text(mark + l.text, style = style, modifier = Modifier.fillMaxWidth().background(bg))
+    Text(mark + l.text, style = style, modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 16.dp))
 }

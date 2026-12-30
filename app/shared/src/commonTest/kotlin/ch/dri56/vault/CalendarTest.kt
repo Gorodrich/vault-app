@@ -19,7 +19,7 @@ import ch.dri56.vault.data.calendar.VaultCalendar
 import ch.dri56.vault.data.calendar.toDay
 import ch.dri56.vault.ui.diary.DiaryItem
 import ch.dri56.vault.ui.diary.buildTimeline
-import ch.dri56.vault.ui.today.calendarText
+import ch.dri56.vault.ui.today.calendarCount
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -57,7 +57,7 @@ class CalendarTest {
         val blocks = assertIs<CalResult.Ok<List<ch.dri56.vault.data.calendar.Block>>>(d.blocks).value
         assertEquals(listOf(null, "abc123"), blocks.map { it.taskId })
         assertEquals(LocalDateTime(2026, 12, 21, 13, 0), blocks[1].start)   // UTC で来ても日本時間にする
-        assertEquals("予定 5", calendarText(d.events))
+        assertEquals("5", calendarCount(d.events))
     }
 
     @Test
@@ -87,11 +87,11 @@ class CalendarTest {
     @Test
     fun statesBecomeWhatTheScreenShows() {
         fun day(state: String) = DayCalendarResponse("2026-12-21", EventsPart(state, "わけ"), BlocksPart(state, "わけ")).toDay()
-        assertNull(calendarText(day("not_connected").events))
+        assertNull(calendarCount(day("not_connected").events))
         assertEquals(CalResult.NotConnected, day("no_calendar").blocks)
         assertEquals(CalResult.NeedsConsent, day("needs_auth").events)
         assertEquals(CalResult.Failed("わけ"), day("ambiguous").blocks)
-        assertEquals("予定 ?", calendarText(day("error").events))
+        assertEquals("?", calendarCount(day("error").events))
     }
 
     private class FakeApi : CalendarApi {

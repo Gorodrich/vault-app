@@ -1,13 +1,12 @@
 package ch.dri56.vault.ui.share
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -15,9 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
@@ -32,24 +30,33 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ch.dri56.vault.AppContainer
 import ch.dri56.vault.data.api.ApiResult
 import ch.dri56.vault.data.sync.Op
 import ch.dri56.vault.platform.SharedContent
-import ch.dri56.vault.ui.parts.GroupCard
+import ch.dri56.vault.ui.parts.AppButton
+import ch.dri56.vault.ui.parts.ButtonSize
+import ch.dri56.vault.ui.parts.ICON
+import ch.dri56.vault.ui.parts.PlainIconButton
+import ch.dri56.vault.ui.parts.ThinProgress
+import ch.dri56.vault.ui.settings.Notice
+import ch.dri56.vault.ui.settings.NoticeBand
 import ch.dri56.vault.ui.theme.AppIcons
 import ch.dri56.vault.ui.theme.VaultTheme
 import ch.dri56.vault.ui.theme.card
-import kotlinx.coroutines.launch
+import ch.dri56.vault.ui.theme.well
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.launch
 
 /** 送った結果。[done] なら終わり（送り先を片付けて「閉じる」だけにする）、違えば選び直せる */
 private data class ShareResult(val text: String, val done: Boolean, val title: String = "共有しました")
@@ -108,23 +115,22 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onFinished, sheetState = sheet, containerColor = MaterialTheme.colorScheme.background) {
+    ModalBottomSheet(onDismissRequest = onFinished, sheetState = sheet, containerColor = MaterialTheme.colorScheme.card) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val finished = result?.takeIf { it.done }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     finished?.title ?: "共有先を選ぶ",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onFinished) { Icon(AppIcons.Close, contentDescription = "閉じる") }
+                PlainIconButton(AppIcons.Close, "閉じる", onFinished, Modifier.offset(x = 14.dp))
             }
             if (content == null) {
-                Text("読み込み中…", modifier = Modifier.padding(start = 4.dp, bottom = 16.dp))
+                Text("読み込み中…", modifier = Modifier.padding(bottom = 16.dp))
                 return@Column
             }
             content.file?.let { f ->
@@ -138,7 +144,7 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
 
             if (finished != null) {
                 Band(finished.text, ok = true)
-                Button(onClick = onFinished, modifier = Modifier.fillMaxWidth()) { Text("閉じる") }
+                AppButton("閉じる", onFinished, Modifier.fillMaxWidth(), size = ButtonSize.Big)
                 return@Column
             }
             result?.let { Band(it.text, ok = false) }
@@ -148,37 +154,38 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
                 if (content.error == null) Band("共有できる内容がありませんでした", ok = false)
                 return@Column
             }
-            Text(
-                "送り先",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp, top = 6.dp),
-            )
-            Target(
-                AppIcons.Chat,
-                "相談する",
-                if (file != null) "添付して、メッセージを添えて送信します" else "新しい相談に読み込み、メッセージを添えて送信します",
-                enabled = !busy,
-                main = true,
-                onClick = onConsult,
-            )
-            if (text != null) Target(AppIcons.EditNote, "一言にする", "今日の日記に時刻付きで記録します", enabled = !busy) { note(text) }
-            if (file != null) {
-                if (sizeWarned) Band(
-                    "PDF 以外で 5MB を超えています。保存すると Obsidian Sync の容量（全体 1GB）を消費し、1ファイルの上限（5MB）も超えるため" +
-                        "同期されない可能性があります。Vault の git の履歴にも残ります。読ませるだけなら「相談する」が向いています。",
-                    ok = false,
-                )
+            Column {
+                Text("送り先", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 Target(
-                    AppIcons.Folder,
-                    if (sizeWarned) "それでも資料として保存" else "資料として保存",
-                    "資料フォルダに保存し、後で Claude が整理します",
+                    AppIcons.Chat,
+                    "相談する",
+                    if (file != null) "添付して、メッセージを添えて送信します" else "新しい相談に読み込み、メッセージを添えて送信します",
                     enabled = !busy,
-                ) { inbox(file) }
+                    onClick = onConsult,
+                )
+                if (text != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Target(AppIcons.Edit, "一言にする", "今日の日記に時刻付きで記録します", enabled = !busy) { note(text) }
+                }
+                if (file != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (sizeWarned) Band(
+                        "PDF 以外で 5MB を超えています。保存すると Obsidian Sync の容量（全体 1GB）を消費し、1ファイルの上限（5MB）も超えるため" +
+                            "同期されない可能性があります。Vault の git の履歴にも残ります。読ませるだけなら「相談する」が向いています。",
+                        ok = false,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                    Target(
+                        AppIcons.Folder,
+                        if (sizeWarned) "それでも資料として保存" else "資料として保存",
+                        "資料フォルダに保存し、後で Claude が整理します",
+                        enabled = !busy,
+                    ) { inbox(file) }
+                }
             }
             if (busy) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("送信中…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ThinProgress()
+                Text("送信中…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             // 使えない送り先は、押せないボタンで並べずに1行で知らせる
             val hint = when {
@@ -189,10 +196,8 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
             hint?.let {
                 Text(
                     it,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 )
             }
         }
@@ -203,63 +208,35 @@ fun ShareSheet(container: AppContainer, content: SharedContent?, onConsult: () -
 @Composable
 private fun Preview(icon: ImageVector, title: String, detail: String?, thumb: ImageBitmap? = null) {
     val c = MaterialTheme.colorScheme
-    GroupCard {
-        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = c.primaryContainer, contentColor = c.primary, shape = RoundedCornerShape(10.dp)) {
-                Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-                    if (thumb != null) Image(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    else Icon(icon, contentDescription = null)
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+    Surface(color = c.well, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (thumb != null) Image(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)))
+            else Icon(icon, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(ICON))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis) }
             }
         }
     }
 }
 
-/** 送り先の1つ。[main] は藍色で目立たせる */
+/** 送り先の1つ */
 @Composable
-private fun Target(icon: ImageVector, title: String, note: String, enabled: Boolean, main: Boolean = false, onClick: () -> Unit) {
+private fun Target(icon: ImageVector, title: String, note: String, enabled: Boolean, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        color = if (main) c.primaryContainer else c.card,
-        contentColor = if (main) c.onPrimaryContainer else c.onSurface,
-        shape = RoundedCornerShape(16.dp),
-        border = if (main) null else BorderStroke(1.dp, c.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
+    Row(
+        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(
-                color = if (main) c.primary else c.surfaceContainer,
-                contentColor = if (main) c.onPrimary else c.onSurface,
-                shape = RoundedCornerShape(10.dp),
-            ) { Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp)) } }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                Text(note, style = MaterialTheme.typography.bodySmall, color = if (main) c.onPrimaryContainer else c.onSurfaceVariant)
-            }
-            Icon(AppIcons.ChevronRight, contentDescription = null)
+        Icon(icon, contentDescription = null, modifier = Modifier.size(ICON))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(note, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
         }
+        Icon(AppIcons.ChevronRight, contentDescription = null, tint = c.onSurfaceVariant, modifier = Modifier.size(ICON))
     }
 }
 
 /** 結果・注意の帯。[ok] なら緑、違えば赤 */
 @Composable
-private fun Band(text: String, ok: Boolean) {
-    val c = MaterialTheme.colorScheme
-    Surface(
-        color = if (ok) c.tertiaryContainer else c.errorContainer,
-        contentColor = if (ok) c.onTertiaryContainer else c.onErrorContainer,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(if (ok) AppIcons.CheckCircle else AppIcons.Warning, contentDescription = null, modifier = Modifier.size(20.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
+private fun Band(text: String, ok: Boolean, modifier: Modifier = Modifier) = NoticeBand(Notice(text, ok), modifier)

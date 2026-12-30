@@ -1,16 +1,21 @@
 package ch.dri56.vault
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,10 +27,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -73,13 +82,13 @@ import kotlinx.serialization.Serializable
 /** 1つの会話（チャット）。id が null なら新しい会話（taskId があればタスクから始めた相談） */
 @Serializable data class ChatThreadRoute(val id: String? = null, val taskId: String? = null, val fromShare: Boolean = false, val draft: String? = null)
 
-private data class Tab(val label: String, val icon: ImageVector, val route: Any)
+private data class Tab(val label: String, val icon: ImageVector, val on: ImageVector, val route: Any)
 
 private val tabs = listOf(
-    Tab("今日", AppIcons.Sunny, TodayRoute),
-    Tab("プロジェクト", AppIcons.GridView, ProjectsRoute),
-    Tab("日記", AppIcons.EditNote, DiaryRoute),
-    Tab("相談", AppIcons.Chat, ChatRoute),
+    Tab("今日", AppIcons.Sunny, AppIcons.SunnyBold, TodayRoute),
+    Tab("プロジェクト", AppIcons.GridView, AppIcons.GridViewBold, ProjectsRoute),
+    Tab("日記", AppIcons.Edit, AppIcons.EditBold, DiaryRoute),
+    Tab("相談", AppIcons.Chat, AppIcons.ChatBold, ChatRoute),
 )
 
 /** 外（PC のショートカットキーなど）からの操作。はじめの4つは tabs と同じ順 */
@@ -174,32 +183,15 @@ fun App(container: AppContainer, fromShare: Boolean = false, commands: Flow<AppC
         Scaffold(
             topBar = { if (!fullScreen) UpdateBar(container.updater) },
             bottomBar = {
-                if (!fullScreen && !wide) NavigationBar {
-                    tabs.forEach { tab ->
-                        NavigationBarItem(
-                            selected = current?.hasRoute(tab.route::class) == true,
-                            onClick = { openTab(tab) },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.label) },
-                        )
-                    }
+                if (!fullScreen && !wide) Row(Modifier.fillMaxWidth().navigationBarsPadding().height(64.dp).selectableGroup()) {
+                    tabs.forEach { tab -> TabItem(tab, current?.hasRoute(tab.route::class) == true, Modifier.weight(1f).fillMaxHeight()) { openTab(tab) } }
                 }
             },
         ) { padding ->
             // 下のタブ・画面の端の分は取ったと伝える（キーボードを出したとき、imePadding が二重に空けないように）
             Row(Modifier.padding(padding).consumeWindowInsets(padding)) {
-                if (!fullScreen && wide) NavigationRail(Modifier.padding(start = 8.dp), containerColor = Color.Transparent, windowInsets = WindowInsets(0.dp)) {
-                    Spacer(Modifier.weight(1f))
-                    tabs.forEach { tab ->
-                        NavigationRailItem(
-                            selected = current?.hasRoute(tab.route::class) == true,
-                            onClick = { openTab(tab) },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.label) },
-                            modifier = Modifier.padding(vertical = 4.dp),
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
+                if (!fullScreen && wide) Column(Modifier.width(84.dp).fillMaxHeight().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+                    tabs.forEach { tab -> TabItem(tab, current?.hasRoute(tab.route::class) == true, Modifier.fillMaxWidth().height(64.dp)) { openTab(tab) } }
                 }
                 NavHost(
                     navController = navController,
@@ -334,4 +326,20 @@ fun App(container: AppContainer, fromShare: Boolean = false, commands: Flow<AppC
             }
         }
     } }
+}
+
+/** 下・左端のタブの1つ。選んでいるものは、濃い字と太い線のアイコン */
+@Composable
+private fun TabItem(tab: Tab, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).selectable(selected, role = Role.Tab, onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(if (selected) tab.on else tab.icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        Text(
+            tab.label, color = color, maxLines = 1,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+        )
+    }
 }
