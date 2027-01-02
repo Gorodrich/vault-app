@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.IntentCompat
 import ch.dri56.vault.platform.FilePicker
 import ch.dri56.vault.platform.MAX_FILE_BYTES
 import ch.dri56.vault.platform.PickedFile
@@ -58,7 +59,7 @@ suspend fun readShare(context: Context, intent: Intent): SharedContent? {
     val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
     val joined = listOfNotNull(subject?.takeIf { it.isNotBlank() && text?.contains(it) != true }, text).joinToString("\n").ifBlank { null }
-    val uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
     if (uri == null) return SharedContent(joined, null)
     val file = withContext(Dispatchers.IO) { readUri(context, uri, intent.type) }
     return SharedContent(joined, file.getOrNull(), file.exceptionOrNull()?.let { "ファイルを読み込めませんでした（${it.message}）" })

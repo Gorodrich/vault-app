@@ -33,7 +33,7 @@ android-compileSdk = "37"
 # Compose 1.13.0 が 37.1 以上を求める。37.2 は 2026-12-19 時点の正式版の最新
 android-compileSdkMinor = "2"
 android-targetSdk = "37"
-android-minSdk = "33"
+android-minSdk = "31"
 
 [libraries]
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }

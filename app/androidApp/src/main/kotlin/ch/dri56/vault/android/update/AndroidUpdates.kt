@@ -10,6 +10,7 @@ import android.content.pm.PackageInstaller
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import ch.dri56.vault.android.MainActivity
 import ch.dri56.vault.platform.UpdatePlatform
@@ -98,7 +99,7 @@ class InstallReceiver : BroadcastReceiver() {
         if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != id) return
         when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
                 if (confirm == null) done.complete("インストールの確認画面を開けませんでした")
                 else context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
