@@ -271,7 +271,7 @@ fun ChatScreen(container: AppContainer, chatId: String?, taskId: String?, fromSh
 private fun NewChatGuide(container: AppContainer, vm: ChatViewModel, routeTask: String?, onPrompt: () -> Unit) {
     val start = viewModel(key = "start") { ChatStartViewModel(container.api, container.days, routeTask) }
     val task = start.task
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp).readable()) {
         when {
             task != null -> TaskGuide(
                 task,

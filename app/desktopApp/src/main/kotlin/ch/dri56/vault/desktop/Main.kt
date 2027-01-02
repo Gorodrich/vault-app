@@ -47,6 +47,7 @@ fun main() {
         nameWindowsAfterMain()
         followCaretWithCandidates()
     }
+    if (isWindows) keepCandidatesOffText()
     start(dataDir())
 }
 
